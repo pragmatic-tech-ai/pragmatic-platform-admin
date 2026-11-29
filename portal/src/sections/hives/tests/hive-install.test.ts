@@ -209,4 +209,28 @@ describe('Hive agent install', () =>
         assert.equal(fx.Dialogs.Shown.length, 0)
         assert.deepEqual(fx.Api.Reissued, [])
     })
+
+    it('the image pulls of the hive are revoked and restored from its page', async () =>
+    {
+        const fx = new InstallFixture()
+        const detail = await fx.Detail()
+        assert.equal(detail.ImagePullsLabel, 'Served through the platform proxy')
+        assert.equal(detail.TogglePullsLabel, 'Revoke image pulls')
+        detail.TogglePullsCommand.Execute()
+        await Tick.Settle()
+        assert.deepEqual(fx.Api.RegistryCalls, [['revoke', 'acme-hive']])
+        assert.equal(detail.ImagePullsLabel, 'Revoked: no new grant, the proxy refuses it')
+        assert.equal(detail.TogglePullsLabel, 'Restore image pulls')
+        detail.TogglePullsCommand.Execute()
+        await Tick.Settle()
+        assert.deepEqual(fx.Api.RegistryCalls, [['revoke', 'acme-hive'], ['restore', 'acme-hive']])
+        assert.equal(detail.TogglePullsLabel, 'Revoke image pulls')
+    })
+
+    it('a read-only operator cannot toggle the image pulls', async () =>
+    {
+        const fx = new InstallFixture(OperatorContext.ReadOnlyWireRole)
+        const detail = await fx.Detail()
+        assert.equal(detail.TogglePullsCommand.CanExecute(), false)
+    })
 })

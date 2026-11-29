@@ -280,6 +280,19 @@ resources HivesResources {
                         }
                     }
 
+                    // Image pulls: whether the platform's image proxy serves this enrolled hive (C3.5); the operator may revoke it.
+                    StackPanel [ Orientation = Vertical, Visibility = $IsEnrolled << ToVisibility ] {
+                        TextBlock [ Text = "Image pulls", Style = @UiLabel, Foreground = @Fg1, Margin = (0,0,0,6) ]
+                        Border [ Fill = @Bg1, Stroke = Pen [ Brush = @Border ], Padding = (12,10,12,10), Margin = (0,0,0,16) ] {
+                            DockPanel {
+                                Button [ DockPanel.Dock = Right, Variant = Secondary, Command = $TogglePullsCommand, VerticalAlignment = Top ] {
+                                    TextBlock [ Text = $TogglePullsLabel ]
+                                }
+                                TextBlock [ Text = $ImagePullsLabel, Foreground = @Fg0, TextWrapping = Wrap, VerticalAlignment = Center ]
+                            }
+                        }
+                    }
+
                     // Intents: a hive managed by pulls is told what to do by signed intents it pulls (C3.4).
                     ContentControl [ Content = $Intents, Visibility = $TakesIntents << ToVisibility, Margin = (0,0,0,16) ]
 

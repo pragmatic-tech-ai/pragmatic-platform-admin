@@ -19,6 +19,7 @@ import { ServiceAccountKeysHandler } from '../hive-identity/service-account-keys
 import type { ServiceAccountIssuers } from '../hive-identity/service-account-issuers.js'
 import type { HiveNameBook } from '../hive-names/hive-names.js'
 import { DnsChallengeClearHandler, DnsChallengeHandler, type DnsChallenges } from '../dns/dns-challenge-handler.js'
+import { RegistryGrantHandler } from '../registry/registry-grant-handler.js'
 
 /** What the signed agent exchange is composed from. */
 export interface HiveChannelParts
@@ -51,6 +52,8 @@ export interface HiveChannelParts
     Dns?: { Changed(): void }
     /** The ACME DNS-01 answers (C5.2); absent, the challenge kinds are not taken. */
     Challenges?: DnsChallenges
+    /** The image proxy's pull grants (C3.5): on, a hive's registry-grant request is answered (or, revoked, acknowledged). */
+    RegistryGrants?: boolean
 }
 
 /**
@@ -87,6 +90,7 @@ export class HiveChannel
             new HiveKeyRotationHandler(parts.Hives),
             ...(parts.Issuers === undefined ? [] : [new ServiceAccountKeysHandler(parts.Hives, parts.Issuers)]),
             ...(parts.Challenges === undefined ? [] : [new DnsChallengeHandler(parts.Challenges), new DnsChallengeClearHandler(parts.Challenges)]),
+            ...(parts.RegistryGrants === true ? [new RegistryGrantHandler(parts.Hives, clock)] : []),
             ...(parts.Hosts?.Handlers(signer, signer.PublicKey, parts.ChannelUrl) ?? []),
         ], graceVerifier)
     }

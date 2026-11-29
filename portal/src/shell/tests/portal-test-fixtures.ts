@@ -985,6 +985,8 @@ export class FakeControlPlane
     public Intents: IntentDto[] = []
     public readonly PublishedIntents: Array<[string, Record<string, unknown>, number]> = []
     public readonly SelectedReleases: Array<[string, string]> = []
+    // The hives whose image pulls were revoked or restored, in call order.
+    public readonly RegistryCalls: Array<[string, string]> = []
     public IntentFailure: Error | undefined
 
     public async ListHiveIntents(_hiveId: string): Promise<IntentDto[]>
@@ -1015,6 +1017,18 @@ export class FakeControlPlane
         old.supersededBy = fresh.id
         this.Intents.unshift(fresh)
         return { ...fresh }
+    }
+
+    public async RevokeHiveRegistry(hiveId: string): Promise<void>
+    {
+        this.RegistryCalls.push(['revoke', hiveId])
+        this.Hives = this.Hives.map(h => h.id === hiveId ? { ...h, registryRevoked: true } : h)
+    }
+
+    public async RestoreHiveRegistry(hiveId: string): Promise<void>
+    {
+        this.RegistryCalls.push(['restore', hiveId])
+        this.Hives = this.Hives.map(h => h.id === hiveId ? { ...h, registryRevoked: undefined } : h)
     }
 
     public async SelectHiveRelease(hiveId: string, version: string): Promise<void>

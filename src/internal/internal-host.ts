@@ -12,6 +12,8 @@ import { ServiceAccountIssuerRoutes } from '../hive-identity/service-account-iss
 import type { ServiceAccountIssuers } from '../hive-identity/service-account-issuers.js'
 import { TunnelAdmitRoute } from '../hive-names/tunnel-admit-route.js'
 import type { TunnelAdmission } from '../hive-names/tunnel-admission.js'
+import { RegistryAuthorizeRoute } from '../registry/registry-authorize-route.js'
+import type { RegistryAuthorizer } from '../registry/registry-authorizer.js'
 import { InternalSettings } from './internal-settings.js'
 
 /** What the internal listener answers with. The entitlements and customer parts are needed only for their links: a
@@ -29,6 +31,8 @@ export interface InternalHostParts
     Issuers?: ServiceAccountIssuers
     /** Admission of the agents' tunnels (C5.2); absent, `/internal/v1/tunnel/admit` is absent (404). */
     Tunnels?: TunnelAdmission
+    /** The image proxy's authorisation (C3.5); absent, `/internal/v1/registry/authorize` is absent (404). */
+    Registry?: RegistryAuthorizer
 }
 
 /** A link's setting is on but the composition gave the host no part to answer it with. */
@@ -53,6 +57,7 @@ export enum InternalLink
     AgentExchange = 'agent-exchange',
     ServiceAccountIssuers = 'service-account-issuers',
     TunnelAdmit = 'tunnel-admit',
+    RegistryAuthorize = 'registry-authorize',
 }
 
 /**
@@ -110,6 +115,11 @@ export class InternalHost
         {
             new TunnelAdmitRoute(parts.Tunnels).MountOn(routes, guard)
             links.push(InternalLink.TunnelAdmit)
+        }
+        if (parts.Registry !== undefined)
+        {
+            new RegistryAuthorizeRoute(parts.Registry).MountOn(routes, guard)
+            links.push(InternalLink.RegistryAuthorize)
         }
         const entitlements = settings.EntitlementsCredential()
         if (entitlements !== undefined)

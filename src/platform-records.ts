@@ -70,6 +70,8 @@ export type PlatformHiveRecord = HiveRecord & {
      *  acknowledgement was lost can ask again under it. */
     previousPublicKey?: string
     previousKeyId?: string
+    /** The operator stopped the hive's image pulls (C3.5): no new registry grant, and the image proxy refuses it. Absent is not revoked. */
+    registryRevoked?: boolean
 }
 
 /** An enrolled hive's console address (the hive protocol's ConsoleAddress, kept in the record's own casing). */

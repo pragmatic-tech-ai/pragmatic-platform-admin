@@ -98,6 +98,8 @@ export type HiveDto =
     engineVersion?: string
     consoleAddress?: { Option: string; Host: string; IngressAddress: string | null }
     enrolledAt?: string
+    // Set once the operator stopped the hive's image pulls (C3.5).
+    registryRevoked?: boolean
 }
 
 export type HiveLevelDto = 'standalone' | 'enrolled' | 'delegated' | 'hosted'

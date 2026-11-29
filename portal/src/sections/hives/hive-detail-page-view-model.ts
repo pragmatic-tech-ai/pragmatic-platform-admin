@@ -194,6 +194,12 @@ export class HiveDetailPageViewModel extends PortalPageViewModel
     private static readonly ReissueMessage = 'A new one-time token replaces the current one at once. The running agent (and the tenant-admin pod, if installed) is locked out until the new token is in its Secret and they restart.'
     private static readonly ReissueLabel = 'Reissue'
     private static readonly NoToken = ''
+    private static readonly ImagePullsServed = 'Served through the platform proxy'
+    private static readonly ImagePullsRevoked = 'Revoked: no new grant, the proxy refuses it'
+    private static readonly RevokePullsLabel = 'Revoke image pulls'
+    private static readonly RestorePullsLabel = 'Restore image pulls'
+    private static readonly ImagePullsLabelProperty = 'ImagePullsLabel'
+    private static readonly TogglePullsLabelProperty = 'TogglePullsLabel'
     private static readonly DisplayNameProperty = 'DisplayName'
     private static readonly OwnerLabelProperty = 'OwnerLabel'
     private static readonly IsEnrolledProperty = 'IsEnrolled'
@@ -256,6 +262,7 @@ export class HiveDetailPageViewModel extends PortalPageViewModel
     // The code of that failure (which cluster work failed), for the delete anyway warning.
     private deleteAnywayCode = ''
     private readonly reissueTokenCommand: RelayCommand
+    private readonly togglePullsCommand: RelayCommand
     private readonly install: HiveInstallViewModel
     private readonly agentInstall: HiveAgentInstallViewModel
     private readonly console: HiveConsoleViewModel
@@ -272,6 +279,7 @@ export class HiveDetailPageViewModel extends PortalPageViewModel
         this.deleteAnywayCommand = this.MutatingCommand(() => this.DeleteAnyway(), () => this.CanDeleteAnyway)
         // A reissue while an automatic install runs would revoke the token the install just stored.
         this.reissueTokenCommand = this.MutatingCommand(() => this.ReissueToken(), () => !this.agentInstall.IsInstalling)
+        this.togglePullsCommand = this.MutatingCommand(() => this.TogglePulls())
         this.install = new HiveInstallViewModel(session, section, HiveInstallMode.FirstInstall)
         this.agentInstall = new HiveAgentInstallViewModel(session, Id, section.PollScheduler)
         this.console = new HiveConsoleViewModel(session, Id, section, section.PollScheduler)
@@ -495,6 +503,25 @@ export class HiveDetailPageViewModel extends PortalPageViewModel
         return this.reissueTokenCommand
     }
 
+    // Whether the platform's image proxy serves this enrolled hive (C3.5).
+    public get ImagePullsLabel(): string
+    {
+        const P = HiveDetailPageViewModel
+        return this.hive?.registryRevoked === true ? P.ImagePullsRevoked : P.ImagePullsServed
+    }
+
+    public get TogglePullsLabel(): string
+    {
+        const P = HiveDetailPageViewModel
+        return this.hive?.registryRevoked === true ? P.RestorePullsLabel : P.RevokePullsLabel
+    }
+
+    // Revokes the hive's image pulls, or restores them when revoked.
+    public get TogglePullsCommand(): RelayCommand
+    {
+        return this.togglePullsCommand
+    }
+
     // The agent's install bundle and the commands that apply it.
     public get Install(): HiveInstallViewModel
     {
@@ -665,6 +692,8 @@ export class HiveDetailPageViewModel extends PortalPageViewModel
             LevelLabel: this.LevelLabel,
             KeyIdLabel: this.KeyIdLabel,
             ConsoleAddressLabel: this.ConsoleAddressLabel,
+            ImagePullsLabel: this.ImagePullsLabel,
+            TogglePullsLabel: this.TogglePullsLabel,
             EnrolledLabel: this.EnrolledLabel,
             ClusterLabel: this.ClusterLabel,
             ConnectionLabel: this.ConnectionLabel,
@@ -693,6 +722,8 @@ export class HiveDetailPageViewModel extends PortalPageViewModel
         this.RaisePropertyChanged(P.KeyIdLabelProperty, b.KeyIdLabel, this.KeyIdLabel)
         this.RaisePropertyChanged(P.ConsoleAddressLabelProperty, b.ConsoleAddressLabel, this.ConsoleAddressLabel)
         this.RaisePropertyChanged(P.EnrolledLabelProperty, b.EnrolledLabel, this.EnrolledLabel)
+        this.RaisePropertyChanged(P.ImagePullsLabelProperty, b.ImagePullsLabel, this.ImagePullsLabel)
+        this.RaisePropertyChanged(P.TogglePullsLabelProperty, b.TogglePullsLabel, this.TogglePullsLabel)
         this.RaisePropertyChanged(P.ClusterLabelProperty, b.ClusterLabel, this.ClusterLabel)
         this.RaisePropertyChanged(P.ConnectionLabelProperty, b.ConnectionLabel, this.ConnectionLabel)
         this.RaisePropertyChanged(P.LastSeenLabelProperty, b.LastSeenLabel, this.LastSeenLabel)
@@ -726,6 +757,19 @@ export class HiveDetailPageViewModel extends PortalPageViewModel
         {
             target.Add(item)
         }
+    }
+
+    private async TogglePulls(): Promise<void>
+    {
+        if (this.hive?.registryRevoked === true)
+        {
+            await this.Session.Client.RestoreHiveRegistry(this.Id)
+        }
+        else
+        {
+            await this.Session.Client.RevokeHiveRegistry(this.Id)
+        }
+        await this.Refresh()
     }
 
     private ReissueToken(): Promise<void>
@@ -837,6 +881,8 @@ interface HiveDetailSnapshot
     readonly LevelLabel: string
     readonly KeyIdLabel: string
     readonly ConsoleAddressLabel: string
+    readonly ImagePullsLabel: string
+    readonly TogglePullsLabel: string
     readonly EnrolledLabel: string
     readonly ClusterLabel: string
     readonly ConnectionLabel: string

@@ -32,6 +32,7 @@ import { Channel, ReleaseApp } from '@pragmatic-tech-ai/pragmatic-release-toolki
 import { OperatorSocketRegistry } from './operator-socket-registry.js'
 import type { HostRoutes } from './hosts/host-routes.js'
 import type { OperatorIntentRoutes } from './intents/operator-intent-routes.js'
+import type { RegistryOperatorRoutes } from './registry/registry-operator-routes.js'
 import { HiveReach } from './hive-reach.js'
 import type { PlatformDirectory } from './platform-directory.js'
 import { HiveBootstrapBundle } from './hive-bootstrap-bundle.js'
@@ -205,6 +206,8 @@ export interface ControlPlaneHostOptions
     Hosts?: HostRoutes
     /** The intents of hives managed by pulls (C3.4: list, publish, reissue, release selection); undefined leaves them unmounted. */
     Intents?: OperatorIntentRoutes
+    /** The operator's revoke and restore of a hive's image pulls (C3.5). */
+    Registry?: RegistryOperatorRoutes
 }
 
 /**
@@ -599,6 +602,7 @@ export class ControlPlaneHost
         // Hosts (C5.1).
         this.options.Hosts?.Register((pattern, handler) => read(pattern, handler), (method, pattern, handler) => write(method, pattern, handler))
         this.options.Intents?.Register(table)
+        this.options.Registry?.Register(table)
         // Environments and graphs.
         read(C.EnvironmentsPath, async ctx => ctx.WriteJson(C.StatusOk, (await this.options.Service.ListReconciled()).map(r => EnvironmentDtoMapper.ToDto(r))))
         read(C.LoadedGraphPath, async ctx => ctx.WriteJson(C.StatusOk, await this.options.Graphs.GetLoaded(ctx.Param(C.EnvParam))))

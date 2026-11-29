@@ -409,6 +409,20 @@ export class PlatformDeploymentRegistry
         return this.ManifestsFor(hive.tenantId).filter(m => m.release === undefined && this.BlockReasonFor(hive.tenantId, hive.id, m) === undefined)
     }
 
+    /**
+     * The releases (registry releases included) the hive's release policy admits (C3.5: what the image proxy serves it):
+     * gated for its tenant and passing every rule (withdrawn, hold, channels, floor). Empty for an unknown hive.
+     */
+    public AdmittedFor(hiveId: string): readonly ManifestRecord[]
+    {
+        const hive = this.hives.GetHive(hiveId)
+        if (hive === undefined)
+        {
+            return []
+        }
+        return this.ManifestsFor(hive.tenantId).filter(m => this.BlockReasonFor(hive.tenantId, hive.id, m) === undefined)
+    }
+
     /** Gated versions that also pass every release-policy rule (withdrawn, hold, channels, floor); registry releases excluded (R4). */
     public AdoptableForTenant(tenantId: string): readonly ManifestRecord[]
     {

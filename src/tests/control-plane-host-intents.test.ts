@@ -16,6 +16,8 @@ import { HiveLevel, SigningKeyPair } from '@pragmatic-tech-ai/pragmatic-hive-pro
 import { FakeHiveAgent } from '@pragmatic-tech-ai/pragmatic-hive-protocol/testing'
 import { HiveChannelWorld } from '../hive-channel/tests/hive-channel-world.js'
 import { OperatorIntentRoutes, type OperatorIntentDto } from '../intents/operator-intent-routes.js'
+import { RegistryOperatorRoutes } from '../registry/registry-operator-routes.js'
+import type { PlatformHiveRecord } from '../platform-records.js'
 import { RolloutIntents } from '../intents/rollout-intents.js'
 import { HiveAgentUninstaller } from '../hive-agent-uninstaller.js'
 import { PlatformHiveOrchestratorFactory } from '../platform-hive-orchestrator-factory.js'
@@ -119,6 +121,7 @@ describe('ControlPlaneHost intent routes (C3.4)', () =>
     let world: HiveChannelWorld
     let hiveId: string
     let factory: CountingFactory
+    let operator: FakeOperator
 
     beforeEach(async () =>
     {
@@ -132,11 +135,12 @@ describe('ControlPlaneHost intent routes (C3.4)', () =>
         hiveId = agent.Self.Id
         await world.Directory.CreateHive({ id: 'hosted1', tenantId: HiveChannelWorld.TenantB, displayName: 'H', cluster: { backend: HiveBackend.Local, mode: InfraMode.Attach }, registry: { mode: InfraMode.Provision } })
         factory = new CountingFactory(undefined, parent)
+        operator = new FakeOperator()
         const deployments = await RolloutFixture.Create(parent, world.Directory, factory, new RolloutIntents(world.Publisher, world.Intents))
         const sessions = await HostSessions.With(FakeOperator.Token, FakeOperator.Principal())
-        host = new ControlPlaneHost({ Service: {} as IEnvironmentService, Graphs: {} as IGraphService, PortalRoot: root, Operator: new FakeOperator(), Sessions: sessions.Sessions,
+        host = new ControlPlaneHost({ Service: {} as IEnvironmentService, Graphs: {} as IGraphService, PortalRoot: root, Operator: operator, Sessions: sessions.Sessions,
             Directory: world.Directory, Entitlements: TestEntitlements.Gate(world.Directory), Deployments: deployments, Provisioning: new FakeProvisioning(world.Directory).AsService(),
-            Observations: RolloutFixture.Observations(parent), Intents: new OperatorIntentRoutes(world.Publisher, world.Intents, deployments),
+            Observations: RolloutFixture.Observations(parent), Intents: new OperatorIntentRoutes(world.Publisher, world.Intents, deployments), Registry: new RegistryOperatorRoutes(world.Directory),
             AgentUninstaller: new HiveAgentUninstaller(factory) })
         await host.Listen(0, '127.0.0.1')
     })
@@ -207,5 +211,19 @@ describe('ControlPlaneHost intent routes (C3.4)', () =>
         assert.equal(world.Directory.GetHive(hiveId), undefined)
         assert.equal(factory.Calls, 0, 'no cluster step ran')
     })
-})
 
+    it('the operator revokes and restores the image pulls of a hive; a read-only operator and an unknown hive are refused', async () =>
+    {
+        const revoked = (): boolean | undefined => (world.Directory.GetHive(hiveId) as PlatformHiveRecord).registryRevoked
+        assert.equal((await Harness.Send(host, 'POST', '/api/hives/' + hiveId + '/registry/revoke')).status, 204)
+        assert.equal(revoked(), true)
+        assert.equal((await Harness.Send(host, 'POST', '/api/hives/' + hiveId + '/registry/revoke')).status, 204, 'revoking twice is the same')
+        assert.equal((await Harness.Send(host, 'POST', '/api/hives/' + hiveId + '/registry/restore')).status, 204)
+        assert.equal(revoked(), undefined)
+        assert.equal((await Harness.Send(host, 'POST', '/api/hives/nohive/registry/revoke')).status, 404)
+        assert.equal((await Harness.Send(host, 'POST', '/api/hives/' + hiveId + '/registry/revoke', undefined, false)).status, 401)
+        operator.Role = OperatorRole.ReadOnly
+        assert.equal((await Harness.Send(host, 'POST', '/api/hives/' + hiveId + '/registry/revoke')).status, 403)
+        assert.equal(revoked(), undefined)
+    })
+})

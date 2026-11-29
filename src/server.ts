@@ -4,6 +4,8 @@ import { CloudflareDnsClient } from './dns/cloudflare-dns-client.js'
 import { HiveDnsPublisher } from './dns/hive-dns-publisher.js'
 import { HiveDnsSettings } from './dns/hive-dns-settings.js'
 import { DnsChallenges } from './dns/dns-challenge-handler.js'
+import { RegistryAuthorizer } from './registry/registry-authorizer.js'
+import { RegistryOperatorRoutes } from './registry/registry-operator-routes.js'
 import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { mkdir, rename, writeFile } from 'node:fs/promises'
 import { isIP } from 'node:net'
@@ -430,11 +432,11 @@ export class ControlPlaneServer
         const dnsChallenges = dnsApi === undefined ? undefined : new DnsChallenges(dnsApi, directory)
         const exchange = internalSettings === undefined ? undefined : await HiveChannel.Compose({
             Session: database.Session, Hives: directory, Intents: intents, Sequences: intentSequences, Codes: codes, Observations: observations, Keys: keys, KeyRef: signing.PlatformSigner.KeyRef, ChannelUrl: agentChannelUrl,
-            Hosts: hostChannel, Issuers: issuers, Names: hiveNames, ...(hiveDns === undefined ? {} : { Dns: hiveDns }), ...(dnsChallenges === undefined ? {} : { Challenges: dnsChallenges }),
+            Hosts: hostChannel, Issuers: issuers, Names: hiveNames, ...(hiveDns === undefined ? {} : { Dns: hiveDns }), ...(dnsChallenges === undefined ? {} : { Challenges: dnsChallenges }), RegistryGrants: true,
         })
         const internalStart = internalSettings === undefined ? undefined
             : new InternalHost(internalSettings, {
-                Agent: agentBackend, Discovery: discoveryBackend, Sink: entitlements, Customer: customerApi, Exchange: exchange, Issuers: issuers, ...(exchange === undefined ? {} : { Tunnels: new TunnelAdmission(exchange, hiveNames) }),
+                Agent: agentBackend, Discovery: discoveryBackend, Sink: entitlements, Customer: customerApi, Exchange: exchange, Issuers: issuers, ...(exchange === undefined ? {} : { Tunnels: new TunnelAdmission(exchange, hiveNames) }), Registry: new RegistryAuthorizer(directory, deployments, observations),
                 Verifier: internalSettings.Central === undefined ? undefined : CentralLoginVerifiers.Create(internalSettings.Central),
             })
         // Installs a Local hive's tenant console through the same cluster access.
@@ -453,7 +455,7 @@ export class ControlPlaneServer
             OperatorSignIn: staffSignIn?.SignIn, StaffOperators: staffSignIn?.Directory,
             Entitlements: new OperatorEntitlementGate(entitlements, usage, clientLock),
             Hosts: new HostRoutes(hostRegistry, hostedPlacements, codes),
-            Intents: new OperatorIntentRoutes(intentPublisher, intents, deployments),
+            Intents: new OperatorIntentRoutes(intentPublisher, intents, deployments), Registry: new RegistryOperatorRoutes(directory),
         })
         const port = ControlPlaneServer.ResolvePort(process.env[ControlPlaneServer.PortEnvVar])
         // Resolve (and validate) the tenant port + bind BEFORE binding the operator listener, so a misconfigured

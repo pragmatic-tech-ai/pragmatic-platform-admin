@@ -84,6 +84,28 @@ export class HiveObservationRegistry extends JsonRecordStore<HiveObservationReco
         return this.LatestRecord(hiveId)?.environments ?? []
     }
 
+    /**
+     * The release versions the hive's latest signed report names (its engine version and each component's), or
+     * undefined when it has sent none (a snapshot from the push path names no release).
+     */
+    public RunningVersionsOf(hiveId: string): readonly string[] | undefined
+    {
+        const record = this.LatestRecord(hiveId)
+        if (record?.engineVersion === undefined)
+        {
+            return undefined
+        }
+        const versions = new Set<string>([record.engineVersion])
+        for (const component of record.components ?? [])
+        {
+            if (component.version !== null)
+            {
+                versions.add(component.version)
+            }
+        }
+        return [...versions]
+    }
+
     public LatestRecord(hiveId: string): HiveObservationRecord | undefined
     {
         return this.AscendingFor(hiveId).at(-1)

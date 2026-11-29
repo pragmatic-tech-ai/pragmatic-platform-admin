@@ -497,6 +497,27 @@ export class PlatformDirectory implements ITenantRecordSource
     }
 
     /**
+     * Revokes (or restores) the hive's image pulls (C3.5): a revoked hive gets no registry grant and the image proxy's
+     * authorisation refuses it. Kept the same when it already is. UnknownHiveError for an unknown id.
+     */
+    public async SetRegistryRevoked(hiveId: string, revoked: boolean): Promise<PlatformHiveRecord>
+    {
+        const hive = this.hives.Get(hiveId) as PlatformHiveRecord | undefined
+        if (hive === undefined)
+        {
+            throw new UnknownHiveError(hiveId)
+        }
+        if ((hive.registryRevoked === true) === revoked)
+        {
+            return hive
+        }
+        const { registryRevoked: _previous, ...rest } = hive
+        const updated: PlatformHiveRecord = revoked ? { ...rest, registryRevoked: true } : rest
+        await this.hives.Put(updated)
+        return updated
+    }
+
+    /**
      * A hosted hive's cluster (C5.1): the hive enrolled from placement `placementId`, which the host placed, is driven by
      * push through its own credential (`configRef`, the sealed store's `clusters/<placement>`). Kept the same when it
      * already is. UnknownHiveError for an unknown id.

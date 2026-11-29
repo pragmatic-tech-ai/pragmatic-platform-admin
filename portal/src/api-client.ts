@@ -94,6 +94,8 @@ export class ControlPlaneClient extends AppSessionClient
     private static readonly IntentsRoute = '/api/intents'
     private static readonly ReissueSegment = 'reissue'
     private static readonly ReleaseSegment = 'release'
+    private static readonly RegistryRevokeSegment = 'registry/revoke'
+    private static readonly RegistryRestoreSegment = 'registry/restore'
     private static readonly ActionKey = 'action'
     private static readonly LifetimeDaysKey = 'lifetimeDays'
     private static readonly ChannelsSegment = 'channels'
@@ -480,6 +482,18 @@ export class ControlPlaneClient extends AppSessionClient
     public async SelectHiveRelease(hiveId: string, version: string): Promise<void>
     {
         await this.Post<unknown>(this.HiveSubRoute(hiveId, ControlPlaneClient.ReleaseSegment), { [ControlPlaneClient.VersionKey]: version })
+    }
+
+    // Stops the platform's image proxy serving the hive and issuing it new pull grants (operator.full).
+    public async RevokeHiveRegistry(hiveId: string): Promise<void>
+    {
+        await this.Post<unknown>(this.HiveSubRoute(hiveId, ControlPlaneClient.RegistryRevokeSegment))
+    }
+
+    // Lets the hive pull images through the platform's proxy again.
+    public async RestoreHiveRegistry(hiveId: string): Promise<void>
+    {
+        await this.Post<unknown>(this.HiveSubRoute(hiveId, ControlPlaneClient.RegistryRestoreSegment))
     }
 
     private HiveSubRoute(hiveId: string, segment: string): string

@@ -31,6 +31,7 @@ caller, each with its own secret file (at least 32 bytes; a refusal names the se
 | The clients ledger's entitlement statements | `PRAGMATIC_ADMIN_ENTITLEMENTS_SECRET_FILE` (the ledger's `PRAGMATIC_LEDGER_ENTITLEMENTS_SECRET_FILE`) | `POST /internal/entitlements/v1/statements` |
 | The customer API the edge relays for the personal cabinet | `PRAGMATIC_ADMIN_CUSTOMER_API_SECRET_FILE` (the edge's `PRAGMATIC_EDGE_CUSTOMER_API_SECRET_FILE`) | `POST /internal/customer/v1/<operation>` |
 | The agents' tunnel admission (C5.2; with the signed exchange) | `PRAGMATIC_INTERNAL_API_SECRET_FILE` | `POST /internal/v1/tunnel/admit` (the edge relays an agent's signed `TunnelHello`; admitted names only) |
+| The image proxy's authorisation (C3.5) | `PRAGMATIC_INTERNAL_API_SECRET_FILE` | `POST /internal/v1/registry/authorize` `{ HiveId, Repository, Digest }` → `{ Allowed, Reason? }` (the edge's read-only OCI proxy asks per manifest digest; the hive's signed `RegistryGrantRequest` is answered with a 24 h `RegistryGrant`; operators revoke or restore a hive's pulls with `POST /api/hives/:id/registry/revoke` and `.../restore`, `operator.full`) |
 
 Hive subdomains (C5.2): `PRAGMATIC_ADMIN_CLOUDFLARE_TOKEN_FILE` (a Cloudflare token with DNS Write on the hive zone only),
 `PRAGMATIC_ADMIN_HIVES_ZONE_ID` and `PRAGMATIC_ADMIN_RELAY_ADDRESS` (the frontdoor's address, where relayed names point) turn
