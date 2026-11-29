@@ -40,6 +40,8 @@ export enum PlatformAdminRegistry
     PlacementQueue = 'placement_queue',
     /** Each hive's signed intents (C3.4: IntentStore). */
     HiveIntents = 'hive_intents',
+    /** Each Hosted hive's newest signed service-account key set, under its label (workload identity). */
+    ServiceAccountIssuers = 'service_account_issuers',
     /** The ledger's entitlement statements: SqlEntitlementSink's own rows (an EntitlementRecord per client, written
      *  version-conditionally through SqlRecordStore, not the record-map row form); listed here so the importer refuses a
      *  database that already holds statements. */

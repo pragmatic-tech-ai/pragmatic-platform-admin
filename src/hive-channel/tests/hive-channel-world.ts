@@ -27,6 +27,8 @@ import { HiveIntentPulls, PullHandler } from '../../intents/pull-handler.js'
 import { SqlIntentSequences } from '../../intents/sql-intent-sequences.js'
 import { PreviousKeyGrace } from '../previous-key-grace.js'
 import { PreviousKeyGraceVerifier } from '../platform-agent-exchange.js'
+import { ServiceAccountIssuers, ServiceAccountIssuerStore, type IHiveIssuerLabels } from '../../hive-identity/service-account-issuers.js'
+import { ServiceAccountKeysHandler } from '../../hive-identity/service-account-keys-handler.js'
 import { PgSession } from '@pragmatic-tech-ai/pragmatic-realm-adapters'
 import { SqlTestSessions } from '@pragmatic-tech-ai/pragmatic-realm-adapters/testing'
 
@@ -111,6 +113,9 @@ export class HiveChannelWorld
     public Publisher!: IntentPublisher
     public Sequences!: SqlIntentSequences
     public IntentStore!: IntentStore
+    /** The label each hive's placement gave it (the platform's own record of its issuer path). */
+    public readonly Labels = new Map<string, string>()
+    public Issuers!: ServiceAccountIssuers
 
     public static async Create(nonces?: INonceLedger): Promise<HiveChannelWorld>
     {
@@ -152,6 +157,10 @@ export class HiveChannelWorld
         this.Intents = new IntentOutbox(this.IntentStore, () => this.Clock.Now())
         this.Sequences = await SqlIntentSequences.Open(new PgSession(SqlTestSessions.MemPool()))
         this.Publisher = new IntentPublisher(this.Intents, this.Directory, signer, this.Sequences)
+        const issuerStore = new ServiceAccountIssuerStore(new MemoryRecordMap())
+        await issuerStore.Load()
+        const labels: IHiveIssuerLabels = { LabelOfHive: hiveId => this.Labels.get(hiveId) }
+        this.Issuers = new ServiceAccountIssuers(issuerStore, labels, () => this.Clock.Now())
         const grace = new PreviousKeyGrace(this.Directory, () => this.Clock.Now())
         this.Exchange = new PlatformAgentExchange(verifier, signer, [
             new HiveEnrolmentHandler({ Codes: this.Codes, Hives: this.Directory, Reports: this.Observations, Ids: ids, TrustRoot: this.TrustRoot.PublicKey, ChannelUrl: W.ChannelUrl }),
@@ -159,6 +168,7 @@ export class HiveChannelWorld
             new PullHandler([new HiveIntentPulls(this.Directory, this.Intents, this.Sequences)]),
             new IntentDecisionHandler(this.Directory, this.Intents),
             new HiveKeyRotationHandler(this.Directory),
+            new ServiceAccountKeysHandler(this.Directory, this.Issuers),
         ], new PreviousKeyGraceVerifier(grace, new EnvelopeVerifier({ Self: Participant.Platform, Keys: grace, Nonces: this.Nonces, Clock: this.Clock })))
         this.Channel = new WorldChannel(this.Exchange)
     }

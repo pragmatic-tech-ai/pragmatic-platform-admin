@@ -207,6 +207,7 @@
     "hosts": {},
     "placement_queue": {},
     "hive_intents": {},
+    "service_account_issuers": {},
     "entitlements": {}
   },
   "audit": [

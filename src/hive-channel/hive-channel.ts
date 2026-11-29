@@ -15,6 +15,8 @@ import { HiveIntentPulls, PullHandler, type IPullSource } from '../intents/pull-
 import type { IIntentSequences } from '../intents/sql-intent-sequences.js'
 import { PreviousKeyGrace, type IPreviousKeyHives } from './previous-key-grace.js'
 import { PreviousKeyGraceVerifier } from './platform-agent-exchange.js'
+import { ServiceAccountKeysHandler } from '../hive-identity/service-account-keys-handler.js'
+import type { ServiceAccountIssuers } from '../hive-identity/service-account-issuers.js'
 
 /** What the signed agent exchange is composed from. */
 export interface HiveChannelParts
@@ -39,6 +41,8 @@ export interface HiveChannelParts
     Warn?: (line: string) => void
     /** The host side (C5.1): host enrolment, reports, placement pulls and results, credential handovers. */
     Hosts?: HostChannel
+    /** The Hosted hives' service-account issuers (workload identity): the hives' signed key sets land here. */
+    Issuers?: ServiceAccountIssuers
 }
 
 /**
@@ -73,6 +77,7 @@ export class HiveChannel
             new PullHandler([new HiveIntentPulls(parts.Hives, parts.Intents, parts.Sequences), ...(parts.PullSources ?? [])]),
             new IntentDecisionHandler(parts.Hives, parts.Intents),
             new HiveKeyRotationHandler(parts.Hives),
+            ...(parts.Issuers === undefined ? [] : [new ServiceAccountKeysHandler(parts.Hives, parts.Issuers)]),
             ...(parts.Hosts?.Handlers(signer, signer.PublicKey, parts.ChannelUrl) ?? []),
         ], graceVerifier)
     }

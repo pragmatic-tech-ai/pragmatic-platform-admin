@@ -33,6 +33,7 @@ import { HostedKubeconfig } from './hosted-kubeconfig.js'
 import { PrivateKubeconfig, type IClusterCredentialSource } from './hosted-cluster-kubectl.js'
 import { HostChannel } from './hosts/host-channel.js'
 import { HostStore } from './hosts/host-record.js'
+import { ServiceAccountIssuers, ServiceAccountIssuerStore, type IHiveIssuerLabels } from './hive-identity/service-account-issuers.js'
 import { HostRegistry } from './hosts/host-registry.js'
 import { HostRoutes } from './hosts/host-routes.js'
 import { PlatformSealingKey } from './hosts/platform-sealing-key.js'
@@ -373,9 +374,13 @@ export class ControlPlaneServer
         const placementStore = new PlacementStore(await database.Map(PlatformAdminRegistry.Placements))
         const hostStore = new HostStore(await database.Map(PlatformAdminRegistry.Hosts))
         const placementQueue = new PlacementQueueStore(await database.Map(PlatformAdminRegistry.PlacementQueue))
-        await Promise.all([enrolmentCodes.Load(), placementStore.Load(), hostStore.Load(), placementQueue.Load()])
+        const issuerStore = new ServiceAccountIssuerStore(await database.Map(PlatformAdminRegistry.ServiceAccountIssuers))
+        await Promise.all([enrolmentCodes.Load(), placementStore.Load(), hostStore.Load(), placementQueue.Load(), issuerStore.Load()])
         const codes = new EnrolmentCodeIssuer(enrolmentCodes)
         const hostedPlacements = new PlacementRegistry(placementStore)
+        // A Hosted hive's issuer path is the label of the placement it enrolled from: the platform's own record, never the hive's say-so.
+        const issuerLabels: IHiveIssuerLabels = { LabelOfHive: hiveId => hostedPlacements.OfHive(hiveId)?.label }
+        const issuers = new ServiceAccountIssuers(issuerStore, issuerLabels)
         // Hosts and hosted placements (C5.1): host agents enrol, report and pull their placements over the signed exchange; the
         // scheduler fills their queues with the release the platform offers each tenant.
         const hostRegistry = new HostRegistry(hostStore)
@@ -408,11 +413,11 @@ export class ControlPlaneServer
         // signing key (the trust root every enrolled hive adopts).
         const exchange = internalSettings === undefined ? undefined : await HiveChannel.Compose({
             Session: database.Session, Hives: directory, Intents: intents, Sequences: intentSequences, Codes: codes, Observations: observations, Keys: keys, KeyRef: signing.PlatformSigner.KeyRef, ChannelUrl: agentChannelUrl,
-            Hosts: hostChannel,
+            Hosts: hostChannel, Issuers: issuers,
         })
         const internalStart = internalSettings === undefined ? undefined
             : new InternalHost(internalSettings, {
-                Agent: agentBackend, Discovery: discoveryBackend, Sink: entitlements, Customer: customerApi, Exchange: exchange,
+                Agent: agentBackend, Discovery: discoveryBackend, Sink: entitlements, Customer: customerApi, Exchange: exchange, Issuers: issuers,
                 Verifier: internalSettings.Central === undefined ? undefined : CentralLoginVerifiers.Create(internalSettings.Central),
             })
         // Installs a Local hive's tenant console through the same cluster access.
