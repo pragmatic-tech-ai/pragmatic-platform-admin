@@ -5,9 +5,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, it } from 'node:test'
 import { InternalApiCredential } from '@pragmatic-tech-ai/pragmatic-app-host'
-import { AgentExchangeRefusal, HiveLevel, ServiceAccountKeys } from '@pragmatic-tech-ai/pragmatic-hive-protocol'
+import { AgentExchangeRefusal, HiveLevel, MessageKind, PlacementFailure, ServiceAccountKeys } from '@pragmatic-tech-ai/pragmatic-hive-protocol'
 import { FakeHiveAgent } from '@pragmatic-tech-ai/pragmatic-hive-protocol/testing'
 import { HiveLevel as CustomerHiveLevel } from '@pragmatic-tech-ai/pragmatic-customer-api-contract'
+import { ServiceAccountIssuers } from '../service-account-issuers.js'
 import { InternalHost, InternalLink } from '../../internal/internal-host.js'
 import { InternalSettings } from '../../internal/internal-settings.js'
 import { HiveChannelWorld, WorldRefusalError } from '../../hive-channel/tests/hive-channel-world.js'
@@ -38,7 +39,7 @@ class IssuerCases
         await agent.Enrol(await world.IssueCode(tenant, CustomerHiveLevel.Hosted), tenant, HiveLevel.Hosted)
         if (label !== undefined)
         {
-            world.Labels.set(agent.Self.Id, label)
+            await world.PlaceHive(agent.Self.Id, label, tenant)
         }
         return agent
     }
@@ -85,21 +86,72 @@ describe('ServiceAccountKeysHandler and ServiceAccountIssuers', () =>
         const world = await HiveChannelWorld.Create()
         const agent = new FakeHiveAgent(world.Channel, world.Clock)
         await agent.Enrol(await world.IssueCode(), HiveChannelWorld.TenantA, HiveLevel.Enrolled)
-        world.Labels.set(agent.Self.Id, IssuerCases.LabelA)
+        await world.PlaceHive(agent.Self.Id, IssuerCases.LabelA)
         await assert.rejects(agent.ReportServiceAccountKeys(IssuerCases.Keys(IssuerCases.LabelA, 'k')), (error: unknown) => error instanceof WorldRefusalError && error.Code === AgentExchangeRefusal.UnsupportedKind)
         assert.equal(world.Issuers.JwksOf(IssuerCases.LabelA), undefined)
     })
 
-    it('a hive its customer left is refused, and the newest report replaces the older', async () =>
+    it('the newest report replaces the older, and a delayed older report never replaces a newer one', async () =>
     {
         const world = await HiveChannelWorld.Create()
         const agent = await IssuerCases.HostedHive(world, IssuerCases.LabelA)
         await agent.ReportServiceAccountKeys(IssuerCases.Keys(IssuerCases.LabelA, 'k1'))
+        world.Clock.Advance(1000)
         await agent.ReportServiceAccountKeys(IssuerCases.Keys(IssuerCases.LabelA, 'k1', 'k2'))
         assert.deepEqual(world.Issuers.JwksOf(IssuerCases.LabelA)?.keys.map(key => key.kid), ['k1', 'k2'])
-        await world.Directory.MarkHiveLeft(agent.Self.Id)
-        await assert.rejects(agent.ReportServiceAccountKeys(IssuerCases.Keys(IssuerCases.LabelA, 'late')), (error: unknown) => error instanceof WorldRefusalError && error.Code === AgentExchangeRefusal.HiveGone)
+        await world.Issuers.Record(agent.Self.Id, IssuerCases.Keys(IssuerCases.LabelA, 'stale'), new Date(world.Clock.Now().getTime() - 60_000))
         assert.deepEqual(world.Issuers.JwksOf(IssuerCases.LabelA)?.keys.map(key => key.kid), ['k1', 'k2'])
+    })
+
+    it('a hive its customer left is refused, and its keys are withdrawn', async () =>
+    {
+        const world = await HiveChannelWorld.Create()
+        const agent = await IssuerCases.HostedHive(world, IssuerCases.LabelA)
+        await agent.ReportServiceAccountKeys(IssuerCases.Keys(IssuerCases.LabelA, 'k1'))
+        assert.ok(world.Issuers.JwksOf(IssuerCases.LabelA) !== undefined)
+        await world.Directory.MarkHiveLeft(agent.Self.Id)
+        assert.equal(world.Issuers.JwksOf(IssuerCases.LabelA), undefined)
+        assert.equal(world.Issuers.DiscoveryOf(IssuerCases.LabelA), undefined)
+        await assert.rejects(agent.ReportServiceAccountKeys(IssuerCases.Keys(IssuerCases.LabelA, 'late')), (error: unknown) => error instanceof WorldRefusalError && error.Code === AgentExchangeRefusal.HiveGone)
+    })
+
+    it('keys are withdrawn once the placement of the hive is removing, removed or failed, and nothing is accepted for it', async () =>
+    {
+        const world = await HiveChannelWorld.Create()
+        const agent = await IssuerCases.HostedHive(world, IssuerCases.LabelA)
+        await agent.ReportServiceAccountKeys(IssuerCases.Keys(IssuerCases.LabelA, 'k1'))
+        const placement = world.Placements.OfHive(agent.Self.Id)!
+        await world.Placements.BeginRemoval(placement.id)
+        assert.equal(world.Issuers.JwksOf(IssuerCases.LabelA), undefined)
+        await assert.rejects(agent.ReportServiceAccountKeys(IssuerCases.Keys(IssuerCases.LabelA, 'k2')), (error: unknown) => error instanceof WorldRefusalError && error.Code === AgentExchangeRefusal.Mismatch)
+        await world.Placements.MarkRemoved(placement.id)
+        assert.equal(world.Issuers.DiscoveryOf(IssuerCases.LabelA), undefined)
+        const failed = await IssuerCases.HostedHive(world, IssuerCases.LabelB, HiveChannelWorld.TenantB)
+        await failed.ReportServiceAccountKeys(IssuerCases.Keys(IssuerCases.LabelB, 'b1'))
+        await world.Placements.MarkFailed(world.Placements.OfHive(failed.Self.Id)!.id, PlacementFailure.EnrolmentFailed)
+        assert.equal(world.Issuers.JwksOf(IssuerCases.LabelB), undefined)
+    })
+
+    it('keys no report has refreshed for three days are withdrawn, and the next report brings them back', async () =>
+    {
+        const world = await HiveChannelWorld.Create()
+        const agent = await IssuerCases.HostedHive(world, IssuerCases.LabelA)
+        await agent.ReportServiceAccountKeys(IssuerCases.Keys(IssuerCases.LabelA, 'k1'))
+        world.Clock.Advance(ServiceAccountIssuers.MaxAgeMs - 1000)
+        assert.ok(world.Issuers.JwksOf(IssuerCases.LabelA) !== undefined)
+        world.Clock.Advance(2000)
+        assert.equal(world.Issuers.JwksOf(IssuerCases.LabelA), undefined)
+        await agent.ReportServiceAccountKeys(IssuerCases.Keys(IssuerCases.LabelA, 'k1'))
+        assert.deepEqual(world.Issuers.JwksOf(IssuerCases.LabelA)?.keys.map(key => key.kid), ['k1'])
+    })
+
+    it('a key set carrying private key material is refused at decode and nothing is stored', async () =>
+    {
+        const world = await HiveChannelWorld.Create()
+        const agent = await IssuerCases.HostedHive(world, IssuerCases.LabelA)
+        const poisoned = { ToJson: () => ({ Issuer: IssuerCases.IssuerOf(IssuerCases.LabelA), Keys: [{ kty: 'RSA', kid: 'k', use: 'sig', alg: 'RS256', n: IssuerCases.Modulus, e: 'AQAB', d: 'AQAB' }] }) }
+        await assert.rejects(agent.Send(MessageKind.ServiceAccountKeys, poisoned), (error: unknown) => error instanceof WorldRefusalError && error.Code === AgentExchangeRefusal.Malformed)
+        assert.equal(world.Issuers.JwksOf(IssuerCases.LabelA), undefined)
     })
 
     it('the discovery document names the issuer and jwks_uri exactly', async () =>
@@ -112,6 +164,18 @@ describe('ServiceAccountKeysHandler and ServiceAccountIssuers', () =>
         assert.equal(document?.issuer, 'https://agent.pragmatic-tech.ai/hives/acme-ab2c/sa')
         assert.equal(document?.jwks_uri, 'https://agent.pragmatic-tech.ai/hives/acme-ab2c/sa/keys')
         assert.deepEqual(document?.id_token_signing_alg_values_supported, ['RS256'])
+    })
+
+    it('the discovery document advertises the algorithms of the keys the hive reported, not a fixed one', async () =>
+    {
+        const world = await HiveChannelWorld.Create()
+        const agent = await IssuerCases.HostedHive(world, IssuerCases.LabelA)
+        const ec = ServiceAccountKeys.Create({
+            Issuer: IssuerCases.IssuerOf(IssuerCases.LabelA),
+            Keys: [{ kty: 'EC', kid: 'e1', use: 'sig', alg: 'ES256', crv: 'P-256', x: 'f83OJ3D2xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvRVEU', y: 'x_FEzRu9m36HLN_tue659LNpXW6pCyStikYjKIWI5a0' }],
+        })
+        await agent.ReportServiceAccountKeys(ec)
+        assert.deepEqual(world.Issuers.DiscoveryOf(IssuerCases.LabelA)?.id_token_signing_alg_values_supported, ['ES256'])
     })
 })
 
@@ -186,11 +250,5 @@ describe('ServiceAccountIssuerRoutes', () =>
         assert.equal((await Get('/internal/v1/hives/nobody-zzzz/sa/openid-configuration')).status, 404)
         assert.equal((await Get('/internal/v1/hives/' + IssuerCases.LabelA + '/sa/keys', null)).status, 401)
         assert.equal((await Get('/internal/v1/hives/' + IssuerCases.LabelA + '/sa/keys', 'wrong')).status, 401)
-    })
-
-    it('carries no private key material the hive could have slipped in', () =>
-    {
-        const key = { kty: 'RSA', kid: 'k', use: 'sig', alg: 'RS256', n: IssuerCases.Modulus, e: 'AQAB', d: 'AQAB' }
-        assert.throws(() => ServiceAccountKeys.Create({ Issuer: IssuerCases.IssuerOf(IssuerCases.LabelA), Keys: [key] }))
     })
 })

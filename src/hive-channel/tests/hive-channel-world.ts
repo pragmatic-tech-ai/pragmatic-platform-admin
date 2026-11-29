@@ -27,7 +27,10 @@ import { HiveIntentPulls, PullHandler } from '../../intents/pull-handler.js'
 import { SqlIntentSequences } from '../../intents/sql-intent-sequences.js'
 import { PreviousKeyGrace } from '../previous-key-grace.js'
 import { PreviousKeyGraceVerifier } from '../platform-agent-exchange.js'
-import { ServiceAccountIssuers, ServiceAccountIssuerStore, type IHiveIssuerLabels } from '../../hive-identity/service-account-issuers.js'
+import { ServiceAccountIssuers, ServiceAccountIssuerStore } from '../../hive-identity/service-account-issuers.js'
+import { PlacementIssuerLabels } from '../../hive-identity/placement-issuer-labels.js'
+import { PlacementRegistry } from '../../placement/placement-registry.js'
+import { PlacementStore, type PlacementRecord } from '../../placement/placement-record.js'
 import { ServiceAccountKeysHandler } from '../../hive-identity/service-account-keys-handler.js'
 import { PgSession } from '@pragmatic-tech-ai/pragmatic-realm-adapters'
 import { SqlTestSessions } from '@pragmatic-tech-ai/pragmatic-realm-adapters/testing'
@@ -113,8 +116,8 @@ export class HiveChannelWorld
     public Publisher!: IntentPublisher
     public Sequences!: SqlIntentSequences
     public IntentStore!: IntentStore
-    /** The label each hive's placement gave it (the platform's own record of its issuer path). */
-    public readonly Labels = new Map<string, string>()
+    /** The hosted placements: the platform's own record of each Hosted hive's label (its issuer path). */
+    public Placements!: PlacementRegistry
     public Issuers!: ServiceAccountIssuers
 
     public static async Create(nonces?: INonceLedger): Promise<HiveChannelWorld>
@@ -127,6 +130,14 @@ export class HiveChannelWorld
     public async IssueCode(tenant: string = HiveChannelWorld.TenantA, level: CustomerHiveLevel = CustomerHiveLevel.Enrolled, kind: EnrolmentAgentKind = EnrolmentAgentKind.Hive): Promise<string>
     {
         return (await this.Codes.Issuer.Issue({ ClientId: HiveChannelWorld.ClientId, TenantId: tenant, Level: level, AgentKind: kind, IssuedBy: HiveChannelWorld.IssuedBy })).Code
+    }
+
+    /** A placement of `tenant` scheduled with `label` that the hive enrolled from (what the hosted enrolment does). */
+    public async PlaceHive(hiveId: string, label: string, tenant: string = HiveChannelWorld.TenantA): Promise<PlacementRecord>
+    {
+        const placement = await this.Placements.Request(HiveChannelWorld.ClientId, tenant, HiveChannelWorld.IssuedBy)
+        await this.Placements.Schedule(placement.id, { HostId: 'hsaaaaaaaaaa', Label: label, HiveHostName: label + '.hives.pragmatic-tech.ai', EngineVersion: '0.1.0', ChartDigest: 'sha256:' + 'a'.repeat(64) })
+        return this.Placements.LinkHive(placement.id, hiveId)
     }
 
     public LatestObservation(hiveId: string): HiveObservationRecord | undefined
@@ -159,8 +170,8 @@ export class HiveChannelWorld
         this.Publisher = new IntentPublisher(this.Intents, this.Directory, signer, this.Sequences)
         const issuerStore = new ServiceAccountIssuerStore(new MemoryRecordMap())
         await issuerStore.Load()
-        const labels: IHiveIssuerLabels = { LabelOfHive: hiveId => this.Labels.get(hiveId) }
-        this.Issuers = new ServiceAccountIssuers(issuerStore, labels, () => this.Clock.Now())
+        this.Placements = new PlacementRegistry(new PlacementStore(new MemoryRecordMap<PlacementRecord>()), () => this.Clock.Now())
+        this.Issuers = new ServiceAccountIssuers(issuerStore, new PlacementIssuerLabels(this.Placements, this.Directory), () => this.Clock.Now())
         const grace = new PreviousKeyGrace(this.Directory, () => this.Clock.Now())
         this.Exchange = new PlatformAgentExchange(verifier, signer, [
             new HiveEnrolmentHandler({ Codes: this.Codes, Hives: this.Directory, Reports: this.Observations, Ids: ids, TrustRoot: this.TrustRoot.PublicKey, ChannelUrl: W.ChannelUrl }),

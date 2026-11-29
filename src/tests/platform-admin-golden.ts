@@ -9,5 +9,5 @@ export class PlatformAdminGolden
 {
     public static readonly Fixture = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'pragmatic-platform-admin.component.json')
     /** At 0.1.12 (core.sealingKey since 0.1.12's C5.1: PRAGMATIC_ADMIN_SEALING_KEY_FILE). */
-    public static readonly Digest = 'sha256:d960b4758154077e01a70a89f78ccbd75fe215a64b1b7b484cfbf32d3b66d814'
+    public static readonly Digest = 'sha256:cecd39965216f362bd353f4e81364c022f97db8a9031bc762ea87340c32c96e3'
 }

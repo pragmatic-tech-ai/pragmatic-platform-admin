@@ -33,7 +33,7 @@ export class ServiceAccountKeysHandler implements IAgentMessageHandler<ServiceAc
         }
         try
         {
-            await this.issuers.Record(hive.id, message.Body)
+            await this.issuers.Record(hive.id, message.Body, message.Envelope.IssuedAt)
         }
         catch (error)
         {

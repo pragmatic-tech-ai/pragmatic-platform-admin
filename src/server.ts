@@ -33,7 +33,8 @@ import { HostedKubeconfig } from './hosted-kubeconfig.js'
 import { PrivateKubeconfig, type IClusterCredentialSource } from './hosted-cluster-kubectl.js'
 import { HostChannel } from './hosts/host-channel.js'
 import { HostStore } from './hosts/host-record.js'
-import { ServiceAccountIssuers, ServiceAccountIssuerStore, type IHiveIssuerLabels } from './hive-identity/service-account-issuers.js'
+import { ServiceAccountIssuers, ServiceAccountIssuerStore } from './hive-identity/service-account-issuers.js'
+import { PlacementIssuerLabels } from './hive-identity/placement-issuer-labels.js'
 import { HostRegistry } from './hosts/host-registry.js'
 import { HostRoutes } from './hosts/host-routes.js'
 import { PlatformSealingKey } from './hosts/platform-sealing-key.js'
@@ -378,9 +379,8 @@ export class ControlPlaneServer
         await Promise.all([enrolmentCodes.Load(), placementStore.Load(), hostStore.Load(), placementQueue.Load(), issuerStore.Load()])
         const codes = new EnrolmentCodeIssuer(enrolmentCodes)
         const hostedPlacements = new PlacementRegistry(placementStore)
-        // A Hosted hive's issuer path is the label of the placement it enrolled from: the platform's own record, never the hive's say-so.
-        const issuerLabels: IHiveIssuerLabels = { LabelOfHive: hiveId => hostedPlacements.OfHive(hiveId)?.label }
-        const issuers = new ServiceAccountIssuers(issuerStore, issuerLabels)
+        // A Hosted hive's issuer path is the label of the placement it enrolled from (the platform's own record, never the hive's say-so), for as long as the hive serves.
+        const issuers = new ServiceAccountIssuers(issuerStore, new PlacementIssuerLabels(hostedPlacements, directory))
         // Hosts and hosted placements (C5.1): host agents enrol, report and pull their placements over the signed exchange; the
         // scheduler fills their queues with the release the platform offers each tenant.
         const hostRegistry = new HostRegistry(hostStore)
