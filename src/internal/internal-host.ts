@@ -10,6 +10,8 @@ import type { IAgentChannel } from '@pragmatic-tech-ai/pragmatic-hive-protocol'
 import { AgentExchangeRoute } from '../hive-channel/agent-exchange-route.js'
 import { ServiceAccountIssuerRoutes } from '../hive-identity/service-account-issuer-routes.js'
 import type { ServiceAccountIssuers } from '../hive-identity/service-account-issuers.js'
+import { TunnelAdmitRoute } from '../hive-names/tunnel-admit-route.js'
+import type { TunnelAdmission } from '../hive-names/tunnel-admission.js'
 import { InternalSettings } from './internal-settings.js'
 
 /** What the internal listener answers with. The entitlements and customer parts are needed only for their links: a
@@ -25,6 +27,8 @@ export interface InternalHostParts
     Exchange?: IAgentChannel
     /** The Hosted hives' service-account issuers (workload identity); absent, their routes are absent (404). */
     Issuers?: ServiceAccountIssuers
+    /** Admission of the agents' tunnels (C5.2); absent, `/internal/v1/tunnel/admit` is absent (404). */
+    Tunnels?: TunnelAdmission
 }
 
 /** A link's setting is on but the composition gave the host no part to answer it with. */
@@ -48,6 +52,7 @@ export enum InternalLink
     CustomerApi = 'customer-api',
     AgentExchange = 'agent-exchange',
     ServiceAccountIssuers = 'service-account-issuers',
+    TunnelAdmit = 'tunnel-admit',
 }
 
 /**
@@ -100,6 +105,11 @@ export class InternalHost
         {
             new ServiceAccountIssuerRoutes(parts.Issuers).MountOn(routes, guard)
             links.push(InternalLink.ServiceAccountIssuers)
+        }
+        if (parts.Tunnels !== undefined)
+        {
+            new TunnelAdmitRoute(parts.Tunnels).MountOn(routes, guard)
+            links.push(InternalLink.TunnelAdmit)
         }
         const entitlements = settings.EntitlementsCredential()
         if (entitlements !== undefined)

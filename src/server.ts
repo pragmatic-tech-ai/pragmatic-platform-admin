@@ -1,3 +1,9 @@
+import { HiveNameBook } from './hive-names/hive-names.js'
+import { TunnelAdmission } from './hive-names/tunnel-admission.js'
+import { CloudflareDnsClient } from './dns/cloudflare-dns-client.js'
+import { HiveDnsPublisher } from './dns/hive-dns-publisher.js'
+import { HiveDnsSettings } from './dns/hive-dns-settings.js'
+import { DnsChallenges } from './dns/dns-challenge-handler.js'
 import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { mkdir, rename, writeFile } from 'node:fs/promises'
 import { isIP } from 'node:net'
@@ -411,13 +417,24 @@ export class ControlPlaneServer
         const internalSettings = InternalSettings.Of(process.env)
         // The signed agent exchange (C3.3): enrolment by one-time code and signed reports, answered under the platform
         // signing key (the trust root every enrolled hive adopts).
+        // Hive subdomains (C5.2): who holds which names, their DNS records and the ACME DNS-01 answers (the last two need the
+        // zone's token; without it a start warning says hive DNS is off).
+        const hiveNames = new HiveNameBook(directory, hostedPlacements)
+        const hiveDnsSettings = HiveDnsSettings.Of(process.env)
+        const dnsApi = hiveDnsSettings === undefined ? undefined : new CloudflareDnsClient(hiveDnsSettings.TokenFile, hiveDnsSettings.ZoneId)
+        if (hiveDnsSettings === undefined)
+        {
+            console.warn(HiveDnsSettings.OffWarning)
+        }
+        const hiveDns = hiveDnsSettings === undefined || dnsApi === undefined ? undefined : new HiveDnsPublisher(dnsApi, hiveDnsSettings.RelayAddress, directory, hostedPlacements)
+        const dnsChallenges = dnsApi === undefined ? undefined : new DnsChallenges(dnsApi, directory)
         const exchange = internalSettings === undefined ? undefined : await HiveChannel.Compose({
             Session: database.Session, Hives: directory, Intents: intents, Sequences: intentSequences, Codes: codes, Observations: observations, Keys: keys, KeyRef: signing.PlatformSigner.KeyRef, ChannelUrl: agentChannelUrl,
-            Hosts: hostChannel, Issuers: issuers,
+            Hosts: hostChannel, Issuers: issuers, Names: hiveNames, ...(hiveDns === undefined ? {} : { Dns: hiveDns }), ...(dnsChallenges === undefined ? {} : { Challenges: dnsChallenges }),
         })
         const internalStart = internalSettings === undefined ? undefined
             : new InternalHost(internalSettings, {
-                Agent: agentBackend, Discovery: discoveryBackend, Sink: entitlements, Customer: customerApi, Exchange: exchange, Issuers: issuers,
+                Agent: agentBackend, Discovery: discoveryBackend, Sink: entitlements, Customer: customerApi, Exchange: exchange, Issuers: issuers, ...(exchange === undefined ? {} : { Tunnels: new TunnelAdmission(exchange, hiveNames) }),
                 Verifier: internalSettings.Central === undefined ? undefined : CentralLoginVerifiers.Create(internalSettings.Central),
             })
         // Installs a Local hive's tenant console through the same cluster access.
@@ -464,6 +481,13 @@ export class ControlPlaneServer
             releases.Poll.Start()
             ControlPlaneServer.StopOnShutdown(releases.Poll)
         }
+        hiveDns?.Start()
+        dnsChallenges?.Start()
+        process.once(ControlPlaneServer.ExitEvent, () =>
+        {
+            hiveDns?.Stop()
+            dnsChallenges?.Stop()
+        })
         // The placement scheduler (composed with the exchange when hosts are on); its timer is unref'd too.
         const scheduler = hostChannel.Scheduler
         if (scheduler !== undefined)

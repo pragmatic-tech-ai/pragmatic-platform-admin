@@ -1,7 +1,7 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import {
-    AgentExchangeRefusal, EnvelopeSigner, HiveKeyRotation, HiveKeyRotationAck, HiveLevel, HiveReport, MessageKind, Participant, SigningKeyPair,
+    AgentExchangeRefusal, ConsoleAddress, EnvelopeSigner, HiveKeyRotation, HiveKeyRotationAck, HiveLevel, HiveReport, MessageKind, Participant, SigningKeyPair,
 } from '@pragmatic-tech-ai/pragmatic-hive-protocol'
 import { FakeHiveAgent } from '@pragmatic-tech-ai/pragmatic-hive-protocol/testing'
 import type { PlatformHiveRecord } from '../../platform-records.js'
@@ -11,10 +11,13 @@ import { HiveChannelWorld, WorldRefusalError } from './hive-channel-world.js'
 
 class RotationCases
 {
+    private static count = 0
+
     public static async Hive(world: HiveChannelWorld): Promise<FakeHiveAgent>
     {
         const agent = new FakeHiveAgent(world.Channel, world.Clock, world.TrustRoot.PublicKey)
-        await agent.Enrol(await world.IssueCode(), HiveChannelWorld.TenantA, HiveLevel.Enrolled)
+        RotationCases.count += 1
+        await agent.Enrol(await world.IssueCode(), HiveChannelWorld.TenantA, HiveLevel.Enrolled, ConsoleAddress.RelayedHiveSubdomain('acme-' + String(RotationCases.count)))
         return agent
     }
 

@@ -127,6 +127,15 @@ export class PlatformAgentExchange implements IAgentChannel
         return answer === null ? null : this.signer.Sign(answer.Kind, request.Issuer, answer.Body)
     }
 
+    /**
+     * Verifies a message of `kind` under its issuer's registered key (the previous-key grace included) without
+     * dispatching it: for the routes that act on a verified envelope themselves (C5.2: a tunnel's admission).
+     */
+    public Verify<T>(request: SignedEnvelope, kind: MessageKind, decoder: IBodyDecoder<T>): Promise<VerifiedMessage<T>>
+    {
+        return this.VerifyKeyed(request, { Kind: kind, Decoder: decoder, Handle: () => Promise.resolve(null) }) as Promise<VerifiedMessage<T>>
+    }
+
     private static KeyOf(kind: MessageKind, issuer: string): string
     {
         return kind + PlatformAgentExchange.KeySeparator + issuer

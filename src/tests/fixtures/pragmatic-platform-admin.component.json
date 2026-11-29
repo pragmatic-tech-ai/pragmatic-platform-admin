@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "component": "pragmatic-platform-admin",
-  "version": "0.1.13",
+  "version": "0.1.14",
   "options": [
     {
       "name": "core",
@@ -270,6 +270,33 @@
           "required": false,
           "secret": false,
           "description": "PRAGMATIC_ADMIN_OIDC_CA_BUNDLE: A PEM CA bundle trusted for the discovery and keys of the central login (a realm on a private CA)."
+        }
+      ]
+    },
+    {
+      "name": "hiveDns",
+      "description": "The hive subdomains' DNS (C5.2): the platform publishes the records of <label>.hives.pragmatic-tech.ai and <label>-idp.hives.pragmatic-tech.ai in Cloudflare and answers the ACME DNS-01 challenges of the hives' own names (off unless enabled).",
+      "settings": [
+        {
+          "name": "cloudflareToken",
+          "type": "string",
+          "required": true,
+          "secret": true,
+          "description": "PRAGMATIC_ADMIN_CLOUDFLARE_TOKEN_FILE: A Cloudflare API token with DNS Write on the hive zone only (a mounted secret file)."
+        },
+        {
+          "name": "hivesZoneId",
+          "type": "string",
+          "required": true,
+          "secret": false,
+          "description": "PRAGMATIC_ADMIN_HIVES_ZONE_ID: The Cloudflare zone id of the hive zone (32 hex digits)."
+        },
+        {
+          "name": "relayAddress",
+          "type": "string",
+          "required": true,
+          "secret": false,
+          "description": "PRAGMATIC_ADMIN_RELAY_ADDRESS: The IP address relayed hive names point at: the frontdoor, where the edge's SNI relay answers."
         }
       ]
     },

@@ -1,6 +1,6 @@
 import { HiveLevel as CustomerHiveLevel } from '@pragmatic-tech-ai/pragmatic-customer-api-contract'
 import {
-    AgentExchangeRefusal, HiveEnrolmentRequest, HiveEnrolmentResponse, MessageKind,
+    AgentExchangeRefusal, ConsoleAddressOption, HiveEnrolmentRequest, HiveEnrolmentResponse, MessageKind,
     type HiveLevel, type IBodyDecoder, type SigningPublicKey, type VerifiedMessage,
 } from '@pragmatic-tech-ai/pragmatic-hive-protocol'
 import { EnrolmentCodeRefusal, EnrolmentCodeRefusedError, type EnrolmentCodeExpectation } from '../enrolment/enrolment-code-issuer.js'
@@ -8,6 +8,7 @@ import { EnrolmentAgentKind, type EnrolmentCodeRecord } from '../enrolment/enrol
 import type { EnrolledHiveInput } from '../platform-directory.js'
 import { PlatformHiveRecords, type PlatformHiveRecord } from '../platform-records.js'
 import type { IPlacementEnrolments } from '../placement/placement-hive-link.js'
+import { HiveNames, type HiveNameBook } from '../hive-names/hive-names.js'
 import type { HiveIdAllocator } from './hive-id-allocator.js'
 import { AgentAnswer, AgentExchangeRefusedError, type IAgentMessageHandler } from './platform-agent-exchange.js'
 
@@ -45,6 +46,10 @@ export interface HiveEnrolmentHandlerParts
     ChannelUrl: string
     /** Hosted placements (C5.1): a hive enrolled with a placement's code is linked to it. Without it such a code is refused. */
     Placements?: IPlacementEnrolments
+    /** Who holds which hive names (C5.2): a hive whose console or sign-in name another hive or placement holds is refused `mismatch`. */
+    Names?: HiveNameBook
+    /** Told when a hive was recorded, so its DNS records are published soon (C5.2). */
+    Dns?: { Changed(): void }
 }
 
 /**
@@ -103,6 +108,11 @@ export class HiveEnrolmentHandler implements IAgentMessageHandler<HiveEnrolmentR
         {
             throw new AgentExchangeRefusedError(AgentExchangeRefusal.Mismatch)
         }
+        // One name belongs to one holder (C5.2): checked before the code is spent, like the placement's.
+        if (this.parts.Names?.Collides(HiveEnrolmentHandler.NamesOf(request), existing?.id, placementId) === true)
+        {
+            throw new AgentExchangeRefusedError(AgentExchangeRefusal.Mismatch)
+        }
         const code = await this.Redeem(request, level)
         if (code.placementId !== placementId)
         {
@@ -124,6 +134,7 @@ export class HiveEnrolmentHandler implements IAgentMessageHandler<HiveEnrolmentR
         {
             await this.parts.Placements?.HiveEnrolled(code.placementId, hive.id)
         }
+        this.parts.Dns?.Changed()
         const response = HiveEnrolmentResponse.Create({
             HiveId: hive.id, Tenant: request.Tenant, Level: request.Level, TrustRoot: this.parts.TrustRoot, ChannelUrl: this.parts.ChannelUrl, RequestNonce: message.Envelope.Nonce,
         })
@@ -151,6 +162,12 @@ export class HiveEnrolmentHandler implements IAgentMessageHandler<HiveEnrolmentR
             }
             throw error
         }
+    }
+
+    /** The names the request's console address takes on our domain (none on the customer's own). */
+    private static NamesOf(request: HiveEnrolmentRequest): readonly string[]
+    {
+        return request.ConsoleAddress.Option === ConsoleAddressOption.OwnDomain ? [] : HiveNames.OfHost(request.ConsoleAddress.HostName)
     }
 
     /** The customer API's level of the same wire value (the two enums share their values). */

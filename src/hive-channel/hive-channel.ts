@@ -17,6 +17,8 @@ import { PreviousKeyGrace, type IPreviousKeyHives } from './previous-key-grace.j
 import { PreviousKeyGraceVerifier } from './platform-agent-exchange.js'
 import { ServiceAccountKeysHandler } from '../hive-identity/service-account-keys-handler.js'
 import type { ServiceAccountIssuers } from '../hive-identity/service-account-issuers.js'
+import type { HiveNameBook } from '../hive-names/hive-names.js'
+import { DnsChallengeClearHandler, DnsChallengeHandler, type DnsChallenges } from '../dns/dns-challenge-handler.js'
 
 /** What the signed agent exchange is composed from. */
 export interface HiveChannelParts
@@ -43,6 +45,12 @@ export interface HiveChannelParts
     Hosts?: HostChannel
     /** The Hosted hives' service-account issuers (workload identity): the hives' signed key sets land here. */
     Issuers?: ServiceAccountIssuers
+    /** Who holds which hive names (C5.2): enrolment refuses a name another holder has. */
+    Names?: HiveNameBook
+    /** The hive zone's DNS publisher (C5.2): told when a hive was enrolled. */
+    Dns?: { Changed(): void }
+    /** The ACME DNS-01 answers (C5.2); absent, the challenge kinds are not taken. */
+    Challenges?: DnsChallenges
 }
 
 /**
@@ -72,12 +80,13 @@ export class HiveChannel
         const grace = new PreviousKeyGrace(parts.Hives, () => clock.Now())
         const graceVerifier = new PreviousKeyGraceVerifier(grace, new EnvelopeVerifier({ Self: Participant.Platform, Keys: grace, Nonces: nonces, Clock: clock }))
         return new PlatformAgentExchange(verifier, signer, [
-            new HiveEnrolmentHandler({ Codes: parts.Codes, Hives: parts.Hives, Reports: parts.Observations, Ids: ids, TrustRoot: signer.PublicKey, ChannelUrl: parts.ChannelUrl, ...placements }),
+            new HiveEnrolmentHandler({ Codes: parts.Codes, Hives: parts.Hives, Reports: parts.Observations, Ids: ids, TrustRoot: signer.PublicKey, ChannelUrl: parts.ChannelUrl, ...placements, ...(parts.Names === undefined ? {} : { Names: parts.Names }), ...(parts.Dns === undefined ? {} : { Dns: parts.Dns }) }),
             new HiveReportHandler(parts.Hives, parts.Observations, parts.Intents),
             new PullHandler([new HiveIntentPulls(parts.Hives, parts.Intents, parts.Sequences), ...(parts.PullSources ?? [])]),
             new IntentDecisionHandler(parts.Hives, parts.Intents),
             new HiveKeyRotationHandler(parts.Hives),
             ...(parts.Issuers === undefined ? [] : [new ServiceAccountKeysHandler(parts.Hives, parts.Issuers)]),
+            ...(parts.Challenges === undefined ? [] : [new DnsChallengeHandler(parts.Challenges), new DnsChallengeClearHandler(parts.Challenges)]),
             ...(parts.Hosts?.Handlers(signer, signer.PublicKey, parts.ChannelUrl) ?? []),
         ], graceVerifier)
     }

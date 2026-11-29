@@ -15,6 +15,7 @@ class EnrolmentCases
 {
     public static readonly Version = '0.1.7'
     public static readonly ConsoleHost = 'console.acme.example'
+    public static readonly OtherAddress = ConsoleAddress.RelayedHiveSubdomain('acme-other')
     public static readonly OtherAdmin = 'https://login.example.test/realms/central\nsub-2'
 
     public static async CodeOf(work: Promise<unknown>): Promise<AgentExchangeRefusal>
@@ -95,11 +96,11 @@ describe('HiveEnrolmentHandler', () =>
         const world = await HiveChannelWorld.Create()
         const code = await world.IssueCode()
         await new FakeHiveAgent(world.Channel, world.Clock).Enrol(code, HiveChannelWorld.TenantA, HiveLevel.Enrolled)
-        assert.equal(await EnrolmentCases.CodeOf(new FakeHiveAgent(world.Channel, world.Clock).Enrol(code, HiveChannelWorld.TenantA, HiveLevel.Enrolled)), AgentExchangeRefusal.InvalidCode)
+        assert.equal(await EnrolmentCases.CodeOf(new FakeHiveAgent(world.Channel, world.Clock).Enrol(code, HiveChannelWorld.TenantA, HiveLevel.Enrolled, EnrolmentCases.OtherAddress)), AgentExchangeRefusal.InvalidCode)
         const expiring = await world.IssueCode()
         world.Clock.Advance(31 * 60 * 1000)
-        assert.equal(await EnrolmentCases.CodeOf(new FakeHiveAgent(world.Channel, world.Clock).Enrol(expiring, HiveChannelWorld.TenantA, HiveLevel.Enrolled)), AgentExchangeRefusal.InvalidCode)
-        assert.equal(await EnrolmentCases.CodeOf(new FakeHiveAgent(world.Channel, world.Clock).Enrol('pe1-AAAAAAAAAAAAAAAAAAAAAAAAAA', HiveChannelWorld.TenantA, HiveLevel.Enrolled)), AgentExchangeRefusal.InvalidCode)
+        assert.equal(await EnrolmentCases.CodeOf(new FakeHiveAgent(world.Channel, world.Clock).Enrol(expiring, HiveChannelWorld.TenantA, HiveLevel.Enrolled, EnrolmentCases.OtherAddress)), AgentExchangeRefusal.InvalidCode)
+        assert.equal(await EnrolmentCases.CodeOf(new FakeHiveAgent(world.Channel, world.Clock).Enrol('pe1-AAAAAAAAAAAAAAAAAAAAAAAAAA', HiveChannelWorld.TenantA, HiveLevel.Enrolled, EnrolmentCases.OtherAddress)), AgentExchangeRefusal.InvalidCode)
         assert.equal(world.Directory.ListHives().length, 1)
     })
 

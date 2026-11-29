@@ -1,6 +1,6 @@
 import { HiveLevel as CustomerHiveLevel } from '@pragmatic-tech-ai/pragmatic-customer-api-contract'
 import {
-    AgentExchangeLink, AgentExchangeRefusal, EnvelopeSigner, EnvelopeVerifier, InMemoryNonceLedger, Participant, SignedEnvelope, SigningKeyPair,
+    AgentExchangeLink, AgentExchangeRefusal, ConsoleAddress, EnvelopeSigner, EnvelopeVerifier, InMemoryNonceLedger, Participant, SignedEnvelope, SigningKeyPair,
     type IAgentChannel, type INonceLedger,
 } from '@pragmatic-tech-ai/pragmatic-hive-protocol'
 import { FakeClock } from '@pragmatic-tech-ai/pragmatic-hive-protocol/testing'
@@ -16,7 +16,7 @@ import { TenantRegistry } from '../../tenant-registry.js'
 import { HiveEnrolmentHandler } from '../hive-enrolment-handler.js'
 import { HiveIdAllocator } from '../hive-id-allocator.js'
 import { HiveReportHandler } from '../hive-report-handler.js'
-import { AgentExchangeRefusedError, PlatformAgentExchange } from '../platform-agent-exchange.js'
+import { AgentExchangeRefusedError, PlatformAgentExchange, type IAgentMessageHandler } from '../platform-agent-exchange.js'
 import { PlatformKeyDirectory } from '../platform-key-directory.js'
 import { HiveKeyRotationHandler } from '../hive-key-rotation-handler.js'
 import { IntentOutbox } from '../../intents/intent-outbox.js'
@@ -32,6 +32,7 @@ import { PlacementIssuerLabels } from '../../hive-identity/placement-issuer-labe
 import { PlacementRegistry } from '../../placement/placement-registry.js'
 import { PlacementStore, type PlacementRecord } from '../../placement/placement-record.js'
 import { ServiceAccountKeysHandler } from '../../hive-identity/service-account-keys-handler.js'
+import { HiveNameBook } from '../../hive-names/hive-names.js'
 import { PgSession } from '@pragmatic-tech-ai/pragmatic-realm-adapters'
 import { SqlTestSessions } from '@pragmatic-tech-ai/pragmatic-realm-adapters/testing'
 
@@ -119,6 +120,19 @@ export class HiveChannelWorld
     /** The hosted placements: the platform's own record of each Hosted hive's label (its issuer path). */
     public Placements!: PlacementRegistry
     public Issuers!: ServiceAccountIssuers
+    /** Who holds which hive names (C5.2) and how often enrolment told the DNS publisher something changed. */
+    public Names!: HiveNameBook
+    public DnsChanged = 0
+    private composed: { Verifier: EnvelopeVerifier, Signer: EnvelopeSigner, Handlers: IAgentMessageHandler[], Grace: PreviousKeyGraceVerifier } | undefined
+
+    private static addresses = 0
+
+    /** A relayed hive subdomain no other call has used: one name belongs to one hive, so hives of one tenant need their own. */
+    public static UniqueAddress(): ConsoleAddress
+    {
+        HiveChannelWorld.addresses += 1
+        return ConsoleAddress.RelayedHiveSubdomain('hive-' + String(HiveChannelWorld.addresses))
+    }
 
     public static async Create(nonces?: INonceLedger): Promise<HiveChannelWorld>
     {
@@ -172,15 +186,27 @@ export class HiveChannelWorld
         await issuerStore.Load()
         this.Placements = new PlacementRegistry(new PlacementStore(new MemoryRecordMap<PlacementRecord>()), () => this.Clock.Now())
         this.Issuers = new ServiceAccountIssuers(issuerStore, new PlacementIssuerLabels(this.Placements, this.Directory), () => this.Clock.Now())
+        this.Names = new HiveNameBook(this.Directory, this.Placements)
         const grace = new PreviousKeyGrace(this.Directory, () => this.Clock.Now())
-        this.Exchange = new PlatformAgentExchange(verifier, signer, [
-            new HiveEnrolmentHandler({ Codes: this.Codes, Hives: this.Directory, Reports: this.Observations, Ids: ids, TrustRoot: this.TrustRoot.PublicKey, ChannelUrl: W.ChannelUrl }),
+        const handlers: IAgentMessageHandler[] = [
+            new HiveEnrolmentHandler({ Codes: this.Codes, Hives: this.Directory, Reports: this.Observations, Ids: ids, TrustRoot: this.TrustRoot.PublicKey, ChannelUrl: W.ChannelUrl, Names: this.Names, Dns: { Changed: () => { this.DnsChanged += 1 } } }),
             new HiveReportHandler(this.Directory, this.Observations, this.Intents),
             new PullHandler([new HiveIntentPulls(this.Directory, this.Intents, this.Sequences)]),
             new IntentDecisionHandler(this.Directory, this.Intents),
             new HiveKeyRotationHandler(this.Directory),
             new ServiceAccountKeysHandler(this.Directory, this.Issuers),
-        ], new PreviousKeyGraceVerifier(grace, new EnvelopeVerifier({ Self: Participant.Platform, Keys: grace, Nonces: this.Nonces, Clock: this.Clock })))
+        ]
+        const graceVerifier = new PreviousKeyGraceVerifier(grace, new EnvelopeVerifier({ Self: Participant.Platform, Keys: grace, Nonces: this.Nonces, Clock: this.Clock }))
+        this.composed = { Verifier: verifier, Signer: signer, Handlers: handlers, Grace: graceVerifier }
+        this.Exchange = new PlatformAgentExchange(verifier, signer, handlers, graceVerifier)
+        this.Channel = new WorldChannel(this.Exchange)
+    }
+
+    /** The exchange again with more handlers (a part composed from the world's own stores, like the DNS challenges). */
+    public AddHandlers(extra: readonly IAgentMessageHandler[]): void
+    {
+        const c = this.composed as NonNullable<HiveChannelWorld['composed']>
+        this.Exchange = new PlatformAgentExchange(c.Verifier, c.Signer, [...c.Handlers, ...extra], c.Grace)
         this.Channel = new WorldChannel(this.Exchange)
     }
 }

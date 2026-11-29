@@ -25,7 +25,7 @@ class IntentCases
     public static async Hive(world: HiveChannelWorld, level: HiveLevel = HiveLevel.Enrolled): Promise<FakeHiveAgent>
     {
         const agent = new FakeHiveAgent(world.Channel, world.Clock, world.TrustRoot.PublicKey)
-        await agent.Enrol(await world.IssueCode(HiveChannelWorld.TenantA, level as string as CustomerHiveLevel), HiveChannelWorld.TenantA, level)
+        await agent.Enrol(await world.IssueCode(HiveChannelWorld.TenantA, level as string as CustomerHiveLevel), HiveChannelWorld.TenantA, level, HiveChannelWorld.UniqueAddress())
         return agent
     }
 
@@ -392,7 +392,7 @@ describe('C3.4 review fixes', () =>
     {
         const world = await HiveChannelWorld.Create()
         const hosted = new FakeHiveAgent(world.Channel, world.Clock, world.TrustRoot.PublicKey)
-        await hosted.Enrol(await world.IssueCode(HiveChannelWorld.TenantA, CustomerHiveLevel.Hosted), HiveChannelWorld.TenantA, HiveLevel.Hosted)
+        await hosted.Enrol(await world.IssueCode(HiveChannelWorld.TenantA, CustomerHiveLevel.Hosted), HiveChannelWorld.TenantA, HiveLevel.Hosted, HiveChannelWorld.UniqueAddress())
         await assert.rejects(hosted.PullIntents(), (error: unknown) => error instanceof WorldRefusalError && error.Code === AgentExchangeRefusal.UnsupportedKind)
         const hive = await IntentCases.Hive(world)
         const done = await world.Publisher.Publish(hive.Self.Id, IntentCases.Create('done'), IntentCases.Operator)

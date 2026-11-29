@@ -12,7 +12,7 @@ export class PlatformAdminComponent
 {
     public static readonly Name = 'pragmatic-platform-admin'
     /** The descriptor version: this application's package version (the release test pins it to package.json). */
-    public static readonly Version = '0.1.13'
+    public static readonly Version = '0.1.14'
 
     private static readonly Declaration: ComponentDeclaration = {
         name: PlatformAdminComponent.Name,
@@ -79,6 +79,15 @@ export class PlatformAdminComponent
                     { name: 'centralIssuer', type: SettingType.Url, source: 'PRAGMATIC_ADMIN_CENTRAL_ISSUER', default: 'https://login.pragmatic-tech.ai/realms/central', description: 'The issuer of the central login whose tokens name the customer admins.' },
                     { name: 'centralAudience', type: SettingType.String, source: 'PRAGMATIC_ADMIN_CENTRAL_AUDIENCE', default: 'pragmatic-cabinet', description: 'The audience central-login tokens of customer admins must carry (the personal cabinet relays its own ID token).' },
                     { name: 'caBundle', type: SettingType.String, source: 'PRAGMATIC_ADMIN_OIDC_CA_BUNDLE', description: 'A PEM CA bundle trusted for the discovery and keys of the central login (a realm on a private CA).' },
+                ],
+            },
+            {
+                name: 'hiveDns',
+                description: 'The hive subdomains\' DNS (C5.2): the platform publishes the records of <label>.hives.pragmatic-tech.ai and <label>-idp.hives.pragmatic-tech.ai in Cloudflare and answers the ACME DNS-01 challenges of the hives\' own names (off unless enabled).',
+                settings: [
+                    { name: 'cloudflareToken', type: SettingType.String, source: 'PRAGMATIC_ADMIN_CLOUDFLARE_TOKEN_FILE', required: true, secret: true, description: 'A Cloudflare API token with DNS Write on the hive zone only (a mounted secret file).' },
+                    { name: 'hivesZoneId', type: SettingType.String, source: 'PRAGMATIC_ADMIN_HIVES_ZONE_ID', required: true, description: 'The Cloudflare zone id of the hive zone (32 hex digits).' },
+                    { name: 'relayAddress', type: SettingType.String, source: 'PRAGMATIC_ADMIN_RELAY_ADDRESS', required: true, description: 'The IP address relayed hive names point at: the frontdoor, where the edge\'s SNI relay answers.' },
                 ],
             },
             {

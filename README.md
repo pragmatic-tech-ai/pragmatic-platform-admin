@@ -30,6 +30,14 @@ caller, each with its own secret file (at least 32 bytes; a refusal names the se
 | The edge's internal API (agent channel, desktop discovery) | `PRAGMATIC_INTERNAL_API_SECRET_FILE` (required) | `POST /internal/v1/agent`, `POST /internal/v1/desktop/discover`, `GET /internal/v1/healthz` |
 | The clients ledger's entitlement statements | `PRAGMATIC_ADMIN_ENTITLEMENTS_SECRET_FILE` (the ledger's `PRAGMATIC_LEDGER_ENTITLEMENTS_SECRET_FILE`) | `POST /internal/entitlements/v1/statements` |
 | The customer API the edge relays for the personal cabinet | `PRAGMATIC_ADMIN_CUSTOMER_API_SECRET_FILE` (the edge's `PRAGMATIC_EDGE_CUSTOMER_API_SECRET_FILE`) | `POST /internal/customer/v1/<operation>` |
+| The agents' tunnel admission (C5.2; with the signed exchange) | `PRAGMATIC_INTERNAL_API_SECRET_FILE` | `POST /internal/v1/tunnel/admit` (the edge relays an agent's signed `TunnelHello`; admitted names only) |
+
+Hive subdomains (C5.2): `PRAGMATIC_ADMIN_CLOUDFLARE_TOKEN_FILE` (a Cloudflare token with DNS Write on the hive zone only),
+`PRAGMATIC_ADMIN_HIVES_ZONE_ID` and `PRAGMATIC_ADMIN_RELAY_ADDRESS` (the frontdoor's address, where relayed names point) turn
+on the zone's records (`<label>.hives.pragmatic-tech.ai` and `<label>-idp...`, DNS only, TTL 300; only records the console
+wrote are ever changed) and the ACME DNS-01 answers for a hive's own two names (`_acme-challenge.<name>` TXT, at most 4 open per
+hive, swept after 10 minutes). All three or none; none leaves both off with a start warning. One name belongs to one hive:
+an enrolment whose console or sign-in name another hive or placement holds is refused `mismatch`.
 
 Without a link's setting its routes answer 404. The customer API verifies the customer admin's own central-login token
 (header `x-pragmatic-customer-token`): issuer `PRAGMATIC_ADMIN_CENTRAL_ISSUER` (default the central realm), audience
