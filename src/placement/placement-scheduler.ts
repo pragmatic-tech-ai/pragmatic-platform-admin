@@ -6,6 +6,7 @@ import { EnrolmentAgentKind } from '../enrolment/enrolment-code-record.js'
 import type { HostRecord } from '../hosts/host-record.js'
 import type { PlatformHiveRecord } from '../platform-records.js'
 import { HostRegistry } from '../hosts/host-registry.js'
+import { HiveNames } from '../hive-names/hive-names.js'
 import { VersionOrder } from '../version-order.js'
 import type { IOfferedReleases } from './offered-releases.js'
 import type { PlacementHiveLink } from './placement-hive-link.js'
@@ -242,11 +243,19 @@ export class PlacementScheduler
         return candidates[0]?.host
     }
 
-    /** Whether an enrolled hive's console answers at this label already (its host name's first label). */
+    /** Whether an enrolled hive answers at this label's console or sign-in name already (one name has one holder, C5.2). */
     private HiveLabelTaken(label: string): boolean
     {
-        const prefix = label + PlacementScheduler.LabelHostSeparator
-        return (this.parts.Hives?.ListHives() ?? []).some(hive => hive.consoleAddress?.Host.startsWith(prefix) === true)
+        const wanted = new Set(HiveNames.OfHost(ConsoleAddress.SubdomainOf(label)))
+        return (this.parts.Hives?.ListHives() ?? []).some(hive => HiveNames.Of(hive).some(name => wanted.has(name)))
+    }
+
+    /** Whether a placement already holds the label, its sign-in name (`<label>-idp`) or the label this one would be the sign-in name of. */
+    private PlacementLabelTaken(label: string): boolean
+    {
+        const placements = this.parts.Placements
+        const idp = HiveNames.IdpSuffix
+        return placements.LabelTaken(label) || placements.LabelTaken(label + idp) || (label.endsWith(idp) && placements.LabelTaken(label.slice(0, label.length - idp.length)))
     }
 
     private NewLabel(tenantId: string): string
@@ -262,7 +271,7 @@ export class PlacementScheduler
                 suffix += S.LabelAlphabet[(bytes[i] as number) & S.Mask]
             }
             const label = tenantId + S.LabelSeparator + suffix
-            if (!this.parts.Placements.LabelTaken(label) && !this.HiveLabelTaken(label))
+            if (!this.PlacementLabelTaken(label) && !this.HiveLabelTaken(label))
             {
                 return label
             }

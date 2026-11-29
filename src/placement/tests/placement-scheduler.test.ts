@@ -229,4 +229,22 @@ describe('PlacementScheduler', () =>
         await world.Scheduler.Tick()
         assert.equal(world.Placement(placement.id).label, 'acme-bbbb')
     })
+
+    it('a new label never takes the sign-in name of an enrolled hive console, nor one a placement holds', async () =>
+    {
+        const world = await HostWorld.Create()
+        await world.ReportingHost()
+        let draw = 0
+        world.Random = (size: number) => Buffer.alloc(size, draw++ < 2 ? 0 : 1)
+        // A hive whose console label is acme-aaaa-idp: the sign-in name of the label acme-aaaa.
+        await world.Directory.EnrolHive({
+            id: 'hvaaaaaaaaaa', tenantId: HostWorld.TenantA, level: HostWorld.HostedLevel, publicKey: 'k', keyId: 'kid', engineVersion: '0.1.0',
+            consoleAddress: { Option: ConsoleAddressOption.RelayedHiveSubdomain, Host: 'acme-aaaa-idp.' + ConsoleAddress.HiveDomain, IngressAddress: null }, enrolledBy: 'x',
+        })
+        const first = await world.Request()
+        await world.Scheduler.Tick()
+        assert.equal(world.Placement(first.id).label, 'acme-bbbb', 'acme-aaaa would have answered at the hive console name acme-aaaa-idp')
+        // A placement holds acme-bbbb-idp's console: a label acme-bbbb-idp would collide with acme-bbbb's sign-in name.
+        assert.ok(world.Placements.LabelTaken('acme-bbbb'))
+    })
 })

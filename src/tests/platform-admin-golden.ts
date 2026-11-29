@@ -8,6 +8,6 @@ import { fileURLToPath } from 'node:url'
 export class PlatformAdminGolden
 {
     public static readonly Fixture = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'pragmatic-platform-admin.component.json')
-    /** At 0.1.14 (option hiveDns since C5.2: the hive zone DNS and the ACME DNS-01 answers). */
-    public static readonly Digest = 'sha256:23703d81bb252f9d5ab039c76a7869b6ee60216b4a162460887cbc9a9d9e02ff'
+    /** At 0.1.15 (option hiveDns since C5.2: the hive zone DNS and the ACME DNS-01 answers). */
+    public static readonly Digest = 'sha256:d7389892dcc8a277da455a90008773f353fd295d37e6309ceaaa84eafbc449e5'
 }
