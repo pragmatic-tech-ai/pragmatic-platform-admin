@@ -19,6 +19,8 @@ export interface EnrolledHiveInput
     engineVersion: string
     consoleAddress: EnrolledConsoleAddress
     enrolledBy: string
+    /** The console the hive serves, when enrolment itself enables it (a relayed Hosted hive); unset leaves the hive's console as it was. */
+    console?: HiveConsoleSpec
 }
 
 export interface IEnvironmentLookup
@@ -383,6 +385,7 @@ export class PlatformDirectory implements ITenantRecordSource
             consoleAddress: input.consoleAddress,
             enrolledAt: stamp,
             enrolledBy: input.enrolledBy,
+            ...(input.console === undefined ? {} : { console: input.console }),
         }
         await this.hives.Put(record)
         return record
@@ -404,7 +407,7 @@ export class PlatformDirectory implements ITenantRecordSource
         {
             throw new UnknownHiveError(id)
         }
-        const updated: PlatformHiveRecord = { ...hive, engineVersion: input.engineVersion, consoleAddress: input.consoleAddress, enrolledAt: this.Stamp(), enrolledBy: input.enrolledBy }
+        const updated: PlatformHiveRecord = { ...hive, engineVersion: input.engineVersion, consoleAddress: input.consoleAddress, enrolledAt: this.Stamp(), enrolledBy: input.enrolledBy, ...(input.console === undefined ? {} : { console: input.console }) }
         await this.hives.Put(updated)
         return updated
     }

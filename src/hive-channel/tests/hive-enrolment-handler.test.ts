@@ -6,6 +6,8 @@ import {
     HiveReport, Participant, ParticipantRole, SignedEnvelope, SigningKeyPair,
 } from '@pragmatic-tech-ai/pragmatic-hive-protocol'
 import { FakeAgentChannel, FakeHiveAgent, FakePlatform } from '@pragmatic-tech-ai/pragmatic-hive-protocol/testing'
+import { IngressTlsSource } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
+import { HiveConsoleSpecs } from '../../hive-console-spec.js'
 import { EnrolmentAgentKind } from '../../enrolment/enrolment-code-record.js'
 import type { PlatformHiveRecord } from '../../platform-records.js'
 import { HiveIdAllocator } from '../hive-id-allocator.js'
@@ -16,6 +18,7 @@ class EnrolmentCases
     public static readonly Version = '0.1.7'
     public static readonly ConsoleHost = 'console.acme.example'
     public static readonly OtherAddress = ConsoleAddress.RelayedHiveSubdomain('acme-other')
+    public static readonly RelayedLabel = 'relay-abc'
     public static readonly OtherAdmin = 'https://login.example.test/realms/central\nsub-2'
 
     public static async CodeOf(work: Promise<unknown>): Promise<AgentExchangeRefusal>
@@ -46,6 +49,24 @@ class EnrolmentCases
 
 describe('HiveEnrolmentHandler', () =>
 {
+    it('enrolling a relayed Hosted hive sets hive.console with host = the relayed subdomain', async () =>
+    {
+        const world = await HiveChannelWorld.Create()
+        const address = ConsoleAddress.RelayedHiveSubdomain(EnrolmentCases.RelayedLabel)
+        const response = await new FakeHiveAgent(world.Channel, world.Clock).Enrol(await world.IssueCode(), HiveChannelWorld.TenantA, HiveLevel.Enrolled, address)
+        const hive = world.Directory.GetHive(response.HiveId) as PlatformHiveRecord
+        assert.ok(hive.console !== undefined)
+        assert.equal(HiveConsoleSpecs.HostOf(hive.console, HiveChannelWorld.TenantA), address.HostName)
+        assert.equal(hive.console.tls.source, IngressTlsSource.Development)
+    })
+
+    it('enrolling a non-relayed (own-domain) hive leaves hive.console undefined', async () =>
+    {
+        const world = await HiveChannelWorld.Create()
+        const response = await new FakeHiveAgent(world.Channel, world.Clock).Enrol(await world.IssueCode(), HiveChannelWorld.TenantA, HiveLevel.Enrolled, ConsoleAddress.OwnDomain(EnrolmentCases.ConsoleHost))
+        assert.equal((world.Directory.GetHive(response.HiveId) as PlatformHiveRecord).console, undefined)
+    })
+
     it('a valid request creates one hive record with the public half only and answers a response the FakeHiveAgent accepts', async () =>
     {
         const world = await HiveChannelWorld.Create()
