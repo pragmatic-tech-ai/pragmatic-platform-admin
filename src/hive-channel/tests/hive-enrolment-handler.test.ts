@@ -10,6 +10,7 @@ import { IngressTlsSource } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
 import { HiveConsoleSpecs } from '../../hive-console-spec.js'
 import { EnrolmentAgentKind } from '../../enrolment/enrolment-code-record.js'
 import type { PlatformHiveRecord } from '../../platform-records.js'
+import { HostWorld } from '../../hosts/tests/host-world.js'
 import { HiveIdAllocator } from '../hive-id-allocator.js'
 import { HiveChannelWorld, WorldRefusalError } from './hive-channel-world.js'
 
@@ -49,15 +50,26 @@ class EnrolmentCases
 
 describe('HiveEnrolmentHandler', () =>
 {
-    it('enrolling a relayed Hosted hive sets hive.console with host = the relayed subdomain', async () =>
+    it('enrolling a placed relayed Hosted hive sets hive.console with host = the relayed subdomain', async () =>
     {
-        const world = await HiveChannelWorld.Create()
-        const address = ConsoleAddress.RelayedHiveSubdomain(EnrolmentCases.RelayedLabel)
-        const response = await new FakeHiveAgent(world.Channel, world.Clock).Enrol(await world.IssueCode(), HiveChannelWorld.TenantA, HiveLevel.Enrolled, address)
+        const world = await HostWorld.Create()
+        const agent = await world.ReportingHost()
+        const placement = await world.Request()
+        await world.Scheduler.Tick()
+        const code = (await agent.PullPlacements())[0]?.Body.EnrolmentCode as string
+        const address = ConsoleAddress.RelayedHiveSubdomain(world.Placement(placement.id).label as string)
+        const response = await new FakeHiveAgent(world.Channel, world.Clock, world.TrustRoot.PublicKey).Enrol(code, HostWorld.TenantA, HiveLevel.Hosted, address)
         const hive = world.Directory.GetHive(response.HiveId) as PlatformHiveRecord
         assert.ok(hive.console !== undefined)
-        assert.equal(HiveConsoleSpecs.HostOf(hive.console, HiveChannelWorld.TenantA), address.HostName)
+        assert.equal(HiveConsoleSpecs.HostOf(hive.console, HostWorld.TenantA), address.HostName)
         assert.equal(hive.console.tls.source, IngressTlsSource.Development)
+    })
+
+    it('enrolling a relayed hive without a placement (the connected path) leaves hive.console undefined', async () =>
+    {
+        const world = await HiveChannelWorld.Create()
+        const response = await new FakeHiveAgent(world.Channel, world.Clock).Enrol(await world.IssueCode(), HiveChannelWorld.TenantA, HiveLevel.Enrolled, ConsoleAddress.RelayedHiveSubdomain(EnrolmentCases.RelayedLabel))
+        assert.equal((world.Directory.GetHive(response.HiveId) as PlatformHiveRecord).console, undefined)
     })
 
     it('enrolling a non-relayed (own-domain) hive leaves hive.console undefined', async () =>

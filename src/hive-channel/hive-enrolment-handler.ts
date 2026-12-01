@@ -134,8 +134,8 @@ export class HiveEnrolmentHandler implements IAgentMessageHandler<HiveEnrolmentR
             consoleAddress: { Option: request.ConsoleAddress.Option, Host: request.ConsoleAddress.HostName, IngressAddress: request.ConsoleAddress.IngressAddress },
             enrolledBy: code.issuedBy,
         }
-        // A relayed hive's console is enabled with the hive, so the signed console advert is accepted for it.
-        if (request.ConsoleAddress.Option === ConsoleAddressOption.RelayedHiveSubdomain)
+        // A host-agent-placed (Hosted) hive's console is enabled with the hive, so the signed console advert is accepted for it.
+        if (code.placementId !== undefined && request.ConsoleAddress.Option === ConsoleAddressOption.RelayedHiveSubdomain)
         {
             input.console = HiveEnrolmentHandler.RelayedConsoleOf(request.ConsoleAddress.HostName)
         }
@@ -175,7 +175,7 @@ export class HiveEnrolmentHandler implements IAgentMessageHandler<HiveEnrolmentR
         }
     }
 
-    /** The console a relayed hive serves: its relayed subdomain, self-signed (the relay fronts it). */
+    /** The console a placed hive serves: its relayed subdomain, self-signed (the relay fronts it). */
     private static RelayedConsoleOf(host: string): HiveConsoleSpec
     {
         return HiveConsoleSpecs.Parse({ [HiveEnrolmentHandler.BaseDomainKey]: host, [HiveEnrolmentHandler.HostKey]: host, [HiveEnrolmentHandler.TlsKey]: { [HiveEnrolmentHandler.SourceKey]: IngressTlsSource.Development } })
