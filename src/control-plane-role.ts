@@ -1,6 +1,6 @@
 /**
  * Which process the console is asked to be (`PRAGMATIC_CONTROL_PLANE_ROLE`). `admin` (the default and the image's value)
- * runs the operator host, the internal API for the edge and the tenant plane. The agent channel is the platform edge's
+ * runs the operator host and the internal API for the edge (the co-hosted tenant plane is retired). The agent channel is the platform edge's
  * (bin/pragmatic-platform-edged, the pragmatic-platform-edge image), which answers through that internal API. `edge` and
  * the retired `all` (the single dev process that also served the agent channel) are recognised only to be refused, so a
  * stale unit asking the console for either fails loudly.
@@ -18,7 +18,6 @@ export interface IControlPlaneListenerStarts
     StartOperatorHost(): Promise<void>
     /** Admin's internal API for the edge (started only when PRAGMATIC_ADMIN_INTERNAL_PORT is set). */
     StartInternalApi(): Promise<void>
-    StartTenantPlane(): Promise<void>
 }
 
 /** The role variable holds a value that is not a known role (the value itself is never echoed). */
@@ -98,13 +97,12 @@ export class ControlPlaneRoles
     }
 }
 
-/** The start sequence of the console: operator host, internal API, then tenant plane. */
+/** The start sequence of the console: operator host, then internal API. */
 export class ControlPlaneStart
 {
     public async Run(listeners: IControlPlaneListenerStarts): Promise<void>
     {
         await listeners.StartOperatorHost()
         await listeners.StartInternalApi()
-        await listeners.StartTenantPlane()
     }
 }

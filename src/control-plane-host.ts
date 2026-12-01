@@ -237,6 +237,9 @@ export class ControlPlaneHost
     private static readonly ChangedType = 'environments-changed'
     // Routes.
     private static readonly PingPath = '/api/ping'
+    /** What the retired co-hosted tenant plane served: a stale desktop session of that plane is answered here, never with a 500. */
+    private static readonly RetiredPlanePaths: readonly string[] = ['/tenant-api/*', '/desktop/*']
+    private static readonly RetiredPlaneMethods: readonly HttpMethod[] = Object.values(HttpMethod)
     private static readonly LoginPath = '/api/login'
     private static readonly SessionPath = '/api/session'
     private static readonly LogoutPath = '/api/logout'
@@ -522,6 +525,15 @@ export class ControlPlaneHost
         }
         // Public.
         table.Add({ Method: HttpMethod.Get, Pattern: C.PingPath, Auth: RouteAuth.Public, Handler: async ctx => ctx.WriteJson(C.StatusOk, { ok: true }) })
+        // The retired tenant plane's API and desktop surface: no session of that plane is an operator session, so the gate answers 401 (an operator
+        // session reaching it gets 404, the route is gone).
+        for (const pattern of C.RetiredPlanePaths)
+        {
+            for (const method of C.RetiredPlaneMethods)
+            {
+                table.Add({ Method: method, Pattern: pattern, Auth: RouteAuth.Session, AppRole: any, Handler: async ctx => ctx.WriteJson(C.StatusNotFound, { error: C.NotFoundMessage }) })
+            }
+        }
         // Break-glass: the operator password sign-in stays whatever else is configured.
         new PasswordLoginEndpoint(new OperatorPasswordAuthenticator(this.options.Operator, this.audit, C.LoginPath), this.gate, this.sessions.LoginThrottle).Register(table, C.LoginPath)
         this.options.OperatorSignIn?.Register(table)

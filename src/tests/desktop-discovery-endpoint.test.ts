@@ -74,6 +74,7 @@ class DiscoveryFixture
     public static readonly ThrottleLimit = 10
 
     public static readonly Console = 'https://console-acme.localtest.me'
+    public static readonly PlaneField = 'tenantPlaneUrl'
 
     public static Tenant(id: string, displayName: string, emailDomains?: string[]): TenantRecord
     {
@@ -90,10 +91,10 @@ class DiscoveryFixture
         }
     }
 
-    public static Advert(tenantId: string, hiveId: string): ConsoleAdvertRecord
+    public static Advert(tenantId: string, hiveId: string, emailDomains: string[] = [], consoleUrl: string = DiscoveryFixture.Console): ConsoleAdvertRecord
     {
         return {
-            id: tenantId, tenantId, hiveId, consoleUrl: DiscoveryFixture.Console, fingerprints: [], emailDomains: [],
+            id: tenantId, tenantId, hiveId, consoleUrl, fingerprints: [], emailDomains,
             firstReportedAt: '2026-11-04T10:00:00.000Z', reportedAt: '2026-11-04T10:00:00.000Z'
         }
     }
@@ -130,10 +131,10 @@ describe('DesktopDiscoveryEndpoint', () =>
     let index: TenantAccountIndex
     let server: Server
 
-    async function Start(url: string | undefined, tenants: readonly TenantRecord[], hives: readonly HiveRecord[] = [], adverts: readonly ConsoleAdvertRecord[] = [],
+    async function Start(tenants: readonly TenantRecord[], hives: readonly HiveRecord[] = [], adverts: readonly ConsoleAdvertRecord[] = [],
         approved: ReadonlyMap<string, readonly string[]> = new Map(), platform?: IPlatformEnvironmentSource): Promise<void>
     {
-        const backend = new LocalDesktopDiscoveryBackend(index, new FakeDirectory(tenants, hives), url, new FakeAdverts(adverts),
+        const backend = new LocalDesktopDiscoveryBackend(index, new FakeDirectory(tenants, hives), new FakeAdverts(adverts),
             undefined, { StandingOf: tenantId => ({ approved: approved.get(tenantId) ?? [], revoked: [], verified: [] }) }, platform)
         const endpoint = new DesktopDiscoveryEndpoint(backend, DesktopDiscoveryEndpoint.NewThrottle())
         server = createServer((req, res) =>
@@ -157,56 +158,63 @@ describe('DesktopDiscoveryEndpoint', () =>
         await rm(dir, { recursive: true, force: true })
     })
 
-    it('answers 200 with the tenants and the tenant plane url', async () =>
+    it('answers 200 with the in-hive tenants and no tenantPlaneUrl', async () =>
     {
-        await Start(DiscoveryFixture.Url, [DiscoveryFixture.Tenant('acme', 'Acme')])
+        await Start([DiscoveryFixture.Tenant('acme', 'Acme')], [DiscoveryFixture.ConsoleHive('h1', 'acme')], [DiscoveryFixture.Advert('acme', 'h1')])
         const reply = await DiscoveryFixture.Post(server, DiscoveryFixture.Email(DiscoveryFixture.Ann))
         assert.equal(reply.status, 200)
-        assert.deepEqual(reply.body, { tenants: [{ id: 'acme', displayName: 'Acme', consoleUrl: DiscoveryFixture.Url }], tenantPlaneUrl: DiscoveryFixture.Url })
+        assert.deepEqual(reply.body, { tenants: [{ id: 'acme', displayName: 'Acme', consoleUrl: DiscoveryFixture.Console }] })
+        assert.equal(DiscoveryFixture.PlaneField in (reply.body as object), false)
     })
 
     it('sorts tenants by display name and skips unknown tenant ids', async () =>
     {
+        const other = 'https://console-zed.localtest.me'
         await index.Record('zed', 'owner', DiscoveryFixture.Ann)
         await index.Record('gone', 'owner', DiscoveryFixture.Ann)
-        await Start(DiscoveryFixture.Url, [DiscoveryFixture.Tenant('zed', 'Aardvark'), DiscoveryFixture.Tenant('acme', 'Acme')])
+        await Start([DiscoveryFixture.Tenant('zed', 'Aardvark'), DiscoveryFixture.Tenant('acme', 'Acme')],
+            [DiscoveryFixture.ConsoleHive('h1', 'acme'), DiscoveryFixture.ConsoleHive('h2', 'zed')],
+            [DiscoveryFixture.Advert('acme', 'h1'), DiscoveryFixture.Advert('zed', 'h2', [], other)])
         const reply = await DiscoveryFixture.Post(server, DiscoveryFixture.Email(DiscoveryFixture.Ann))
         assert.deepEqual((reply.body as { tenants: unknown[] }).tenants, [
-            { id: 'zed', displayName: 'Aardvark', consoleUrl: DiscoveryFixture.Url },
-            { id: 'acme', displayName: 'Acme', consoleUrl: DiscoveryFixture.Url }
+            { id: 'zed', displayName: 'Aardvark', consoleUrl: other },
+            { id: 'acme', displayName: 'Acme', consoleUrl: DiscoveryFixture.Console }
         ])
     })
 
     it('orders account matches before domain matches, then by display name', async () =>
     {
+        const other = 'https://console-zed.localtest.me'
+        const third = 'https://console-aard.localtest.me'
         await index.Record('zed', 'owner', DiscoveryFixture.Ann)
-        await Start(DiscoveryFixture.Url, [
-            DiscoveryFixture.Tenant('aard', 'Aardvark', ['acme.test']),
+        await Start([
+            DiscoveryFixture.Tenant('aard', 'Aardvark'),
             DiscoveryFixture.Tenant('zed', 'Zebra'),
             DiscoveryFixture.Tenant('acme', 'Acme')
-        ], [], [], new Map([['aard', ['acme.test']]]))
+        ], [DiscoveryFixture.ConsoleHive('h1', 'acme'), DiscoveryFixture.ConsoleHive('h2', 'zed'), DiscoveryFixture.ConsoleHive('h3', 'aard')],
+        [DiscoveryFixture.Advert('acme', 'h1'), DiscoveryFixture.Advert('zed', 'h2', [], other), DiscoveryFixture.Advert('aard', 'h3', ['acme.test'], third)], new Map([['aard', ['acme.test']]]))
         const reply = await DiscoveryFixture.Post(server, DiscoveryFixture.Email(DiscoveryFixture.Ann))
         assert.deepEqual((reply.body as { tenants: { id: string }[] }).tenants.map(t => t.id), ['acme', 'zed', 'aard'])
     })
 
     it('leaves out a control-plane tenant whose record domain is not approved', async () =>
     {
-        await Start(DiscoveryFixture.Url, [DiscoveryFixture.Tenant('evil', 'Evil', ['victim.test'])])
+        await Start([DiscoveryFixture.Tenant('evil', 'Evil', ['victim.test'])])
         const reply = await DiscoveryFixture.Post(server, DiscoveryFixture.Email('someone@victim.test'))
         assert.equal(reply.status, 404)
     })
 
     it('returns the in-hive console url for an advertised tenant', async () =>
     {
-        await Start(DiscoveryFixture.Url, [DiscoveryFixture.Tenant('acme', 'Acme')], [DiscoveryFixture.ConsoleHive('h1', 'acme')], [DiscoveryFixture.Advert('acme', 'h1')])
+        await Start([DiscoveryFixture.Tenant('acme', 'Acme')], [DiscoveryFixture.ConsoleHive('h1', 'acme')], [DiscoveryFixture.Advert('acme', 'h1')])
         const reply = await DiscoveryFixture.Post(server, DiscoveryFixture.Email(DiscoveryFixture.Ann))
         assert.equal(reply.status, 200)
-        assert.deepEqual(reply.body, { tenants: [{ id: 'acme', displayName: 'Acme', consoleUrl: DiscoveryFixture.Console }], tenantPlaneUrl: DiscoveryFixture.Url })
+        assert.deepEqual(reply.body, { tenants: [{ id: 'acme', displayName: 'Acme', consoleUrl: DiscoveryFixture.Console }] })
     })
 
     it('marks an in-hive tenant with platform environments', async () =>
     {
-        await Start(DiscoveryFixture.Url, [DiscoveryFixture.Tenant('acme', 'Acme')], [DiscoveryFixture.ConsoleHive('h1', 'acme')], [DiscoveryFixture.Advert('acme', 'h1')], new Map(),
+        await Start([DiscoveryFixture.Tenant('acme', 'Acme')], [DiscoveryFixture.ConsoleHive('h1', 'acme')], [DiscoveryFixture.Advert('acme', 'h1')], new Map(),
             { HasEnvironmentsOf: tenantId => tenantId === 'acme' })
         const reply = await DiscoveryFixture.Post(server, DiscoveryFixture.Email(DiscoveryFixture.Ann))
         assert.equal((reply.body as { tenants: { platformEnvironments?: boolean }[] }).tenants[0].platformEnvironments, true)
@@ -214,29 +222,29 @@ describe('DesktopDiscoveryEndpoint', () =>
 
     it('leaves the mark out for an in-hive tenant without platform environments', async () =>
     {
-        await Start(DiscoveryFixture.Url, [DiscoveryFixture.Tenant('acme', 'Acme')], [DiscoveryFixture.ConsoleHive('h1', 'acme')], [DiscoveryFixture.Advert('acme', 'h1')], new Map(),
+        await Start([DiscoveryFixture.Tenant('acme', 'Acme')], [DiscoveryFixture.ConsoleHive('h1', 'acme')], [DiscoveryFixture.Advert('acme', 'h1')], new Map(),
             { HasEnvironmentsOf: () => false })
         const reply = await DiscoveryFixture.Post(server, DiscoveryFixture.Email(DiscoveryFixture.Ann))
         assert.equal('platformEnvironments' in (reply.body as { tenants: object[] }).tenants[0], false)
     })
 
-    it('never marks a control-plane tenant', async () =>
+    it('leaves a control-plane tenant out even when the platform manages its environments', async () =>
     {
-        await Start(DiscoveryFixture.Url, [DiscoveryFixture.Tenant('acme', 'Acme')], [], [], new Map(), { HasEnvironmentsOf: () => true })
+        await Start([DiscoveryFixture.Tenant('acme', 'Acme')], [], [], new Map(), { HasEnvironmentsOf: () => true })
         const reply = await DiscoveryFixture.Post(server, DiscoveryFixture.Email(DiscoveryFixture.Ann))
-        assert.equal('platformEnvironments' in (reply.body as { tenants: object[] }).tenants[0], false)
+        assert.equal(reply.status, 404)
     })
 
     it('leaves the mark out when no source is composed', async () =>
     {
-        await Start(DiscoveryFixture.Url, [DiscoveryFixture.Tenant('acme', 'Acme')], [DiscoveryFixture.ConsoleHive('h1', 'acme')], [DiscoveryFixture.Advert('acme', 'h1')])
+        await Start([DiscoveryFixture.Tenant('acme', 'Acme')], [DiscoveryFixture.ConsoleHive('h1', 'acme')], [DiscoveryFixture.Advert('acme', 'h1')])
         const reply = await DiscoveryFixture.Post(server, DiscoveryFixture.Email(DiscoveryFixture.Ann))
         assert.equal('platformEnvironments' in (reply.body as { tenants: object[] }).tenants[0], false)
     })
 
     it('answers 404 no-account for an in-hive tenant that has not advertised yet', async () =>
     {
-        await Start(DiscoveryFixture.Url, [DiscoveryFixture.Tenant('acme', 'Acme')], [DiscoveryFixture.ConsoleHive('h1', 'acme')])
+        await Start([DiscoveryFixture.Tenant('acme', 'Acme')], [DiscoveryFixture.ConsoleHive('h1', 'acme')])
         const reply = await DiscoveryFixture.Post(server, DiscoveryFixture.Email(DiscoveryFixture.Ann))
         assert.equal(reply.status, 404)
         assert.deepEqual(reply.body, { error: 'no-account' })
@@ -244,7 +252,7 @@ describe('DesktopDiscoveryEndpoint', () =>
 
     it('answers 404 no-account for an unknown email', async () =>
     {
-        await Start(DiscoveryFixture.Url, [DiscoveryFixture.Tenant('acme', 'Acme')])
+        await Start([DiscoveryFixture.Tenant('acme', 'Acme')])
         const reply = await DiscoveryFixture.Post(server, DiscoveryFixture.Email(DiscoveryFixture.Nobody))
         assert.equal(reply.status, 404)
         assert.deepEqual(reply.body, { error: 'no-account' })
@@ -252,7 +260,7 @@ describe('DesktopDiscoveryEndpoint', () =>
 
     it('answers 400 invalid-email for a missing, non-string or oversized email', async () =>
     {
-        await Start(DiscoveryFixture.Url, [DiscoveryFixture.Tenant('acme', 'Acme')])
+        await Start([DiscoveryFixture.Tenant('acme', 'Acme')])
         for (const payload of ['{}', '{"email":5}', 'not json', DiscoveryFixture.Email('a'.repeat(255))])
         {
             const reply = await DiscoveryFixture.Post(server, payload)
@@ -261,17 +269,9 @@ describe('DesktopDiscoveryEndpoint', () =>
         }
     })
 
-    it('without a tenant plane url, answers the in-hive tenants with no tenantPlaneUrl field', async () =>
+    it('a control-plane-only tenant is left out: 404 no-account', async () =>
     {
-        await Start(undefined, [DiscoveryFixture.Tenant('acme', 'Acme')], [DiscoveryFixture.ConsoleHive('h1', 'acme')], [DiscoveryFixture.Advert('acme', 'h1')])
-        const reply = await DiscoveryFixture.Post(server, DiscoveryFixture.Email(DiscoveryFixture.Ann))
-        assert.equal(reply.status, 200)
-        assert.deepEqual(reply.body, { tenants: [{ id: 'acme', displayName: 'Acme', consoleUrl: DiscoveryFixture.Console }] })
-    })
-
-    it('without a tenant plane url, a control-plane-only tenant is left out: 404 no-account', async () =>
-    {
-        await Start(undefined, [DiscoveryFixture.Tenant('acme', 'Acme')])
+        await Start([DiscoveryFixture.Tenant('acme', 'Acme')])
         const reply = await DiscoveryFixture.Post(server, DiscoveryFixture.Email(DiscoveryFixture.Ann))
         assert.equal(reply.status, 404)
         assert.deepEqual(reply.body, { error: 'no-account' })
@@ -279,7 +279,7 @@ describe('DesktopDiscoveryEndpoint', () =>
 
     it('answers 403 when an Origin header is present and does not count it against the throttle', async () =>
     {
-        await Start(DiscoveryFixture.Url, [DiscoveryFixture.Tenant('acme', 'Acme')])
+        await Start([DiscoveryFixture.Tenant('acme', 'Acme')], [DiscoveryFixture.ConsoleHive('h1', 'acme')], [DiscoveryFixture.Advert('acme', 'h1')])
         for (let i = 0; i < DiscoveryFixture.ThrottleLimit + 5; i++)
         {
             assert.equal((await DiscoveryFixture.Post(server, DiscoveryFixture.Email(DiscoveryFixture.Ann), { origin: DiscoveryFixture.EvilOrigin })).status, 403)
@@ -289,7 +289,7 @@ describe('DesktopDiscoveryEndpoint', () =>
 
     it('throttles the 11th request in a minute from one address with Retry-After', async () =>
     {
-        await Start(DiscoveryFixture.Url, [DiscoveryFixture.Tenant('acme', 'Acme')])
+        await Start([DiscoveryFixture.Tenant('acme', 'Acme')])
         for (let i = 0; i < DiscoveryFixture.ThrottleLimit; i++)
         {
             assert.equal((await DiscoveryFixture.Post(server, DiscoveryFixture.Email(DiscoveryFixture.Nobody))).status, 404)

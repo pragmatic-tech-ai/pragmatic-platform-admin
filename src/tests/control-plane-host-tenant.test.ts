@@ -179,10 +179,12 @@ describe('ControlPlaneHost operator-only surface', () =>
         assert.equal(authed.status, 200)
     })
 
-    it('does not route /tenant-api: it is an unmatched operator path (404)', async () =>
+    it('answers a retired /tenant-api path 401 without an operator session and 404 with one (the tenant plane is gone)', async () =>
     {
-        const r = await Harness.Raw(host, HttpMethod.Get, Harness.TenantApiHivesPath, { [Harness.HostHeader]: Harness.LocalHost })
-        assert.equal(r.status, 404)
+        const anon = await Harness.Raw(host, HttpMethod.Get, Harness.TenantApiHivesPath, { [Harness.HostHeader]: Harness.LocalHost })
+        assert.equal(anon.status, 401)
+        const authed = await Harness.Raw(host, HttpMethod.Get, Harness.TenantApiHivesPath, { [Harness.HostHeader]: Harness.LocalHost, [Harness.CookieHeader]: Harness.OperatorCookie })
+        assert.equal(authed.status, 404)
     })
 
     it('forbids a non-loopback host with 403', async () =>

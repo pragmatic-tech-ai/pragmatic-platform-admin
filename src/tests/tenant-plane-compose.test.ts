@@ -1,32 +1,12 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { tmpdir } from 'node:os'
 import { Readable } from 'node:stream'
-import { InMemoryAuditRepository } from '@pragmatic-tech-ai/pragmatic-app-host'
 import { InMemoryOidcFlowStateStore } from '@pragmatic-tech-ai/pragmatic-identity-source-oidc'
 import { MapSecretStore } from '@pragmatic-tech-ai/pragmatic-identity-source-oidc/testing'
-import { ControlPlaneServer } from '../server.js'
-import { TenantPlaneComposer, type TenantPlaneParts, TenantAdminClientRegistry, DesktopRelay, AuditRegistry, type IEnvironmentService, type IGraphService, EnvStatus, EnvType, Template, type EnvironmentRecord, type ITenantDirectory, TenantGraphAccess, type TenantPlane, type TenantSession, TenantSessions, TenantPrincipalSessions, TenantHostResolver, TenantConsoleHost, type IEnvStatusReconciler, type IHiveLister, MemoryRecordMap } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
+import { TenantPlaneComposer, type TenantPlaneParts, TenantAdminClientRegistry, DesktopRelay, AuditRegistry, type IEnvironmentService, type IGraphService, EnvStatus, EnvType, Template, type EnvironmentRecord, type ITenantDirectory, TenantGraphAccess, type TenantPlane, type TenantSession, TenantSessions, TenantPrincipalSessions, TenantHostResolver, MemoryRecordMap } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
 import { ResRecorder } from './res-recorder.js'
 import { TenantApiDispatch } from './tenant-test-sessions.js'
-
-describe('ControlPlaneServer.ExternalPortWarning', () =>
-{
-    it('warns once when the tenant listener is not on 80/443 and no external port is set', () =>
-    {
-        assert.match(ControlPlaneServer.ExternalPortWarning(7002, undefined) ?? '', /PRAGMATIC_TENANT_ADMIN_EXTERNAL_PORT/)
-        assert.match(ControlPlaneServer.ExternalPortWarning(7002, undefined) ?? '', /without a proxy/)
-    })
-
-    it('is silent on 80 / 443 or when an external port is set', () =>
-    {
-        assert.equal(ControlPlaneServer.ExternalPortWarning(443, undefined), undefined)
-        assert.equal(ControlPlaneServer.ExternalPortWarning(80, undefined), undefined)
-        assert.equal(ControlPlaneServer.ExternalPortWarning(7002, 7002), undefined)
-        assert.equal(ControlPlaneServer.ExternalPortWarning(7002, 443), undefined)
-    })
-})
 
 describe('TenantPlaneComposer.TenantExternalPort', () =>
 {
@@ -145,8 +125,6 @@ describe('TenantPlaneComposer.ParseHealthProbeTimeoutMs', () =>
 class PlaneParts
 {
     public static readonly BaseDomain = 'admin.example.com'
-    public static readonly Port = '7100'
-    public static readonly TenantEnv = { PRAGMATIC_TENANT_ADMIN_PORT: PlaneParts.Port, PRAGMATIC_TENANT_ADMIN_BASE_DOMAIN: PlaneParts.BaseDomain } as NodeJS.ProcessEnv
     private static readonly Stub = {} as unknown as never
 
     public static Of(extra: Partial<TenantPlaneParts> = {}): Omit<TenantPlaneParts, 'Resolver'>
@@ -166,25 +144,10 @@ class PlaneParts
     {
         return new TenantHostResolver(PlaneParts.BaseDomain, 'https', { GetTenant: () => undefined } as unknown as ITenantDirectory)
     }
-
-    public static async Start(env: NodeJS.ProcessEnv, extra: Partial<TenantPlaneParts> = {}): Promise<Awaited<ReturnType<typeof ControlPlaneServer.TenantPlaneStartOf>>>
-    {
-        return await ControlPlaneServer.TenantPlaneStartOf(env, tmpdir(), PlaneParts.Of(extra), { ListHives: () => [] } as unknown as IHiveLister, { ListReconciled: async () => [] } as unknown as IEnvStatusReconciler, new InMemoryAuditRepository())
-    }
 }
 
-describe('ControlPlaneServer.TenantPlaneStartOf', () =>
+describe('TenantPlaneComposer.BuildTenantPlane', () =>
 {
-    it('composes the co-hosted tenant listener when the tenant env is set: the desktop surface on, the port and bind validated', async () =>
-    {
-        const start = await PlaneParts.Start(PlaneParts.TenantEnv)
-        assert.ok(start !== undefined)
-        assert.equal(start.port, 7100)
-        assert.equal(start.bind, '127.0.0.1')
-        assert.equal(start.baseDomain, PlaneParts.BaseDomain)
-        assert.ok(start.host instanceof TenantConsoleHost)
-    })
-
     it('mounts the desktop relay only when the relay wiring is supplied, and the desktop sign-out closes that relay', async () =>
     {
         const bare = TenantPlaneComposer.BuildTenantPlane({ ...PlaneParts.Of(), Resolver: PlaneParts.Resolver(), Desktop: true })
@@ -210,12 +173,6 @@ describe('ControlPlaneServer.TenantPlaneStartOf', () =>
         const parts = PlaneParts.Of()
         const principals = new TenantPrincipalSessions(parts.Sessions.Store)
         assert.equal(TenantPlaneComposer.BuildTenantPlane({ ...parts, Principals: principals, Resolver: PlaneParts.Resolver() }).principals, principals)
-    })
-
-    it('is off (fail-closed) when the tenant port or the base domain env is unset', async () =>
-    {
-        assert.equal(await PlaneParts.Start({ PRAGMATIC_TENANT_ADMIN_BASE_DOMAIN: PlaneParts.BaseDomain } as NodeJS.ProcessEnv), undefined)
-        assert.equal(await PlaneParts.Start({ PRAGMATIC_TENANT_ADMIN_PORT: PlaneParts.Port } as NodeJS.ProcessEnv), undefined)
     })
 })
 

@@ -11,23 +11,20 @@ export interface IPlatformEnvironmentSource
 
 /**
  * Matching over the platform records (DesktopTenantMatcher; the fingerprint keys are sealed under the master key, so
- * this only ever runs on admin or `all`). Per tenant, the console to sign in at: an in-hive tenant's advertised console,
- * else the tenant plane. With no tenant plane configured, only in-hive tenants are answered and the reply carries no
- * `tenantPlaneUrl`.
+ * this only ever runs on admin). Per tenant, the console to sign in at: the tenant's advertised in-hive console. Only
+ * tenants with a console of their own are answered, and the reply never carries a `tenantPlaneUrl` (that plane is retired).
  */
 export class LocalDesktopDiscoveryBackend implements IDesktopDiscoveryBackend
 {
     private static readonly StatusNotFound = 404
     private static readonly NoAccountBody = { error: 'no-account' }
     private static readonly PlatformEnvironmentsField = 'platformEnvironments'
-    private static readonly NoTenantPlane = ''
 
     private readonly matcher: DesktopTenantMatcher
 
     public constructor(
         index: TenantAccountIndex,
         directory: IDiscoveryDirectory,
-        private readonly tenantPlaneUrl: string | undefined,
         adverts?: IConsoleAdvertLookup,
         keys?: IFingerprintKeySource,
         approvals?: IDomainApprovalSource,
@@ -39,9 +36,7 @@ export class LocalDesktopDiscoveryBackend implements IDesktopDiscoveryBackend
     public async Discover(email: string): Promise<DiscoveryReply>
     {
         const L = LocalDesktopDiscoveryBackend
-        const plane = this.tenantPlaneUrl
-        const tenants = (await this.matcher.Match(email, plane ?? L.NoTenantPlane))
-            .filter(d => plane !== undefined || d.inHive)
+        const tenants = (await this.matcher.Match(email))
             .map(d => ({
                 id: d.tenant.id, displayName: d.tenant.displayName, consoleUrl: d.consoleUrl,
                 ...(d.inHive && this.platformEnvironments?.HasEnvironmentsOf(d.tenant.id) === true ? { [L.PlatformEnvironmentsField]: true } : {})
@@ -50,6 +45,6 @@ export class LocalDesktopDiscoveryBackend implements IDesktopDiscoveryBackend
         {
             return { Status: L.StatusNotFound, Body: L.NoAccountBody }
         }
-        return { Status: PlaneHttp.StatusOk, Body: plane === undefined ? { tenants } : { tenants, tenantPlaneUrl: plane } }
+        return { Status: PlaneHttp.StatusOk, Body: { tenants } }
     }
 }

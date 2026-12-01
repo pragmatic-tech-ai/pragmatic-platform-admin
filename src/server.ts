@@ -10,7 +10,7 @@ import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { mkdir, rename, writeFile } from 'node:fs/promises'
 import { isIP } from 'node:net'
 import { dirname, join, resolve } from 'node:path'
-import { AuditRegistry, TenantIdpMode, TenantAccountIndex, UserSeeder, AdminProxy, WsAdminConnector, type IEnvironmentService, HiveOrchestratorFactory, ClusterTunnelPool, EnvironmentEndpoints, ManifestRegistry, AdoptionLedgerRegistry, ConsoleFingerprintKeys, type ITenantEmailDomains, EnvironmentPlacement, BundleBuilderAdapter, UserSeederAdapter, DockerEnvironmentRuntime, EnvironmentRuntimeResolver, InClusterEnvironmentRuntime, EnvironmentRegistry, InClusterRegistry, K8sManifestBuilder, EnvironmentService, GraphService, NetPortProbe, PortAllocator, type IIdpService, IdpAdminClient, TenantSessions, TenantPrincipalSessions, TenantAdminClientRegistry, MasterKeyFile, TenantAdminEnv, TenantHostResolver, TenantGraphAccess, TenantPlaneComposer, type TenantPlaneParts, TenantConsoleHost, TenantHealthMonitor, type IEnvStatusReconciler, type IHiveLister, HiveHealthProducer, type TenantPlane, type ITenantDirectory, type IRolloutClient } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
+import { TenantIdpMode, TenantAccountIndex, UserSeeder, AdminProxy, WsAdminConnector, type IEnvironmentService, HiveOrchestratorFactory, ClusterTunnelPool, EnvironmentEndpoints, ManifestRegistry, AdoptionLedgerRegistry, ConsoleFingerprintKeys, type ITenantEmailDomains, EnvironmentPlacement, BundleBuilderAdapter, UserSeederAdapter, DockerEnvironmentRuntime, EnvironmentRuntimeResolver, InClusterEnvironmentRuntime, EnvironmentRegistry, InClusterRegistry, K8sManifestBuilder, EnvironmentService, GraphService, NetPortProbe, PortAllocator, type IIdpService, IdpAdminClient, TenantSessions, TenantPrincipalSessions, MasterKeyFile, TenantPlaneComposer } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
 import { SealedSecretStore } from './sealed-secret-store.js'
 import { LocalDesktopDiscoveryBackend } from './desktop-discovery-backend.js'
 import { DesktopDiscoveryEndpoint } from '@pragmatic-tech-ai/pragmatic-platform-link'
@@ -101,23 +101,12 @@ import { IdpRegistry } from './idp-registry.js'
 import { DockerIdpDriver } from './docker-idp-driver.js'
 import { IdpService } from './idp-service.js'
 import { TenantProvisioningService } from './tenant-provisioning-service.js'
-import { AuditTrail, OidcRelyingParty, type IAuditRepository } from '@pragmatic-tech-ai/pragmatic-app-host'
-import { InProcessRolloutClient } from './tenant-api/in-process-rollout-client.js'
+import { AuditTrail, OidcRelyingParty } from '@pragmatic-tech-ai/pragmatic-app-host'
 import { ControlPlaneRoles, ControlPlaneStart, type IControlPlaneListenerStarts } from './control-plane-role.js'
 import { ReleaseCatalogConfig, type IReleaseServices } from './release/release-catalog-config.js'
 import { ConsoleReleaseDescriptors } from './console-release-descriptors.js'
 import { PlatformReleaseCountersigner, type IReleaseCountersigner } from './release/release-countersigner.js'
 import type { ReleasePoll } from './release/release-poll.js'
-
-/** The composed tenant listener, its port/bind already validated (so a bad tenant port fails before any socket binds). */
-interface ITenantPlaneStart
-{
-    host: TenantConsoleHost
-    port: number
-    bind: string
-    scheme: string
-    baseDomain: string
-}
 
 /** The operator side of the composed console. */
 interface IOperatorSideStart
@@ -125,7 +114,6 @@ interface IOperatorSideStart
     host: ControlPlaneHost
     port: number
     bind: string
-    tenant: ITenantPlaneStart | undefined
 }
 
 /** What ControlPlaneServer.Main composed for each listener, started in ControlPlaneStart's order. */
@@ -133,11 +121,9 @@ class ComposedListeners implements IControlPlaneListenerStarts
 {
     private static readonly ListeningPrefix = 'Control plane listening on http://localhost:'
     private static readonly ListeningSuffix = '/'
-    private static readonly TenantListeningPrefix = 'Tenant plane listening on '
     private static readonly InternalListeningPrefix = 'Internal API listening on '
     private static readonly LinksPrefix = ', links: '
     private static readonly LinkSeparator = ', '
-    private static readonly SchemeHostSeparator = '://'
     private static readonly HostPortSeparator = ':'
 
     public constructor(private readonly operator: IOperatorSideStart, private readonly internal?: InternalHost)
@@ -156,7 +142,7 @@ class ComposedListeners implements IControlPlaneListenerStarts
         console.log(ComposedListeners.InternalListeningPrefix + address.address + ComposedListeners.HostPortSeparator + String(address.port) + ComposedListeners.LinksPrefix + i.Links.join(ComposedListeners.LinkSeparator))
     }
 
-    /** No tenant route is mounted on the operator listener. It binds PRAGMATIC_ADMIN_BIND (default loopback); a
+    /** No tenant route is mounted on the operator listener (the co-hosted tenant plane is retired). It binds PRAGMATIC_ADMIN_BIND (default loopback); a
      *  container publishes it on host loopback only. */
     public async StartOperatorHost(): Promise<void>
     {
@@ -164,17 +150,6 @@ class ComposedListeners implements IControlPlaneListenerStarts
         console.log(ComposedListeners.ListeningPrefix + String(this.operator.port) + ComposedListeners.ListeningSuffix)
     }
 
-    public async StartTenantPlane(): Promise<void>
-    {
-        const L = ComposedListeners
-        const t = this.operator.tenant
-        if (t === undefined)
-        {
-            return
-        }
-        await t.host.Listen(t.port, t.bind)
-        console.log(L.TenantListeningPrefix + t.scheme + L.SchemeHostSeparator + t.baseDomain + L.HostPortSeparator + String(t.port) + L.ListeningSuffix)
-    }
 }
 
 /** Operator sign-in through the realm, composed: the sign-in routes and the operator directory they record into. */
@@ -214,7 +189,6 @@ export class ControlPlaneServer
     /** The operator portal SPA is served from PRAGMATIC_ADMIN_PORTAL_DIR, by default `<compiled control plane>/../portal/dist`. */
     public static readonly PortalSegment = 'portal'
     private static readonly PortalDirEnvVar = 'PRAGMATIC_ADMIN_PORTAL_DIR'
-    private static readonly TenantPortalDirEnvVar = 'PRAGMATIC_TENANT_PORTAL_DIR'
     private static readonly PortalIndexFile = 'index.html'
     private static readonly PortalMissingWarning = '[control-plane] no operator portal bundle (index.html) in the portal folder; the console serves its API only: '
     private static readonly MasterKeyEnvVar = 'PRAGMATIC_ADMIN_MASTER_KEY_FILE'
@@ -233,14 +207,6 @@ export class ControlPlaneServer
     private static readonly TrustedProxyEnvVar = 'PRAGMATIC_ADMIN_TRUSTED_PROXY'
     private static readonly AllowedHostsEnvVar = 'PRAGMATIC_ADMIN_ALLOWED_HOSTS'
     private static readonly ListSeparator = ','
-    private static readonly TenantPortEnvVar = 'PRAGMATIC_TENANT_ADMIN_PORT'
-    private static readonly TenantBindEnvVar = 'PRAGMATIC_TENANT_ADMIN_BIND'
-    private static readonly TenantBaseDomainEnvVar = 'PRAGMATIC_TENANT_ADMIN_BASE_DOMAIN'
-    private static readonly TenantSchemeEnvVar = 'PRAGMATIC_TENANT_ADMIN_EXTERNAL_SCHEME'
-    private static readonly TenantExternalPortEnvVar = 'PRAGMATIC_TENANT_ADMIN_EXTERNAL_PORT'
-    private static readonly ExternalPortWarningPrefix = '[control-plane] tenant listener on port '
-    private static readonly ExternalPortWarningSuffix = ' with PRAGMATIC_TENANT_ADMIN_EXTERNAL_PORT unset: without a proxy on 80/443, the OIDC callback and the Origin checks need PRAGMATIC_TENANT_ADMIN_EXTERNAL_PORT set to the port browsers use.'
-    private static readonly ProxyPorts: ReadonlySet<number> = new Set([80, 443])
     /** Sentinel returned by ParseAgentChannelPort when the agent channel is not configured (or the port is invalid). */
     public static readonly AgentChannelDisabled = 0
     private static readonly AgentChannelPortEnvVar = 'PRAGMATIC_AGENT_CHANNEL_PORT'
@@ -249,17 +215,20 @@ export class ControlPlaneServer
     private static readonly AgentChannelUrlInvalidWarning = 'Ignoring invalid PRAGMATIC_AGENT_CHANNEL_URL (expected an absolute http(s) URL); hive install bundles are unavailable: '
     // How a pod in Docker Desktop's Kubernetes reaches this machine; override with PRAGMATIC_AGENT_CHANNEL_URL elsewhere.
     private static readonly DefaultAgentChannelUrlPrefix = 'http://host.docker.internal:'
-    private static readonly SecretTtlEnvVar = 'PRAGMATIC_TENANT_ADMIN_SECRET_TTL_HOURS'
-    private static readonly HealthProbeMsEnvVar = 'PRAGMATIC_TENANT_ADMIN_HEALTH_PROBE_MS'
-    private static readonly HealthProbeTimeoutMsEnvVar = 'PRAGMATIC_TENANT_ADMIN_HEALTH_PROBE_TIMEOUT_MS'
-    public static readonly DesktopTenantPlaneUrlEnvVar = 'PRAGMATIC_DESKTOP_TENANT_PLANE_URL'
-    private static readonly LoopbackHttpPrefix = 'http://127.0.0.1:'
+    private static readonly RetiredTenantPlaneSettings: readonly string[] = [
+        'PRAGMATIC_TENANT_ADMIN_PORT', 'PRAGMATIC_TENANT_ADMIN_BIND', 'PRAGMATIC_TENANT_ADMIN_BASE_DOMAIN',
+        'PRAGMATIC_TENANT_ADMIN_EXTERNAL_SCHEME', 'PRAGMATIC_TENANT_ADMIN_EXTERNAL_PORT', 'PRAGMATIC_TENANT_ADMIN_SECRET_TTL_HOURS',
+        'PRAGMATIC_TENANT_ADMIN_HEALTH_PROBE_MS', 'PRAGMATIC_TENANT_ADMIN_HEALTH_PROBE_TIMEOUT_MS', 'PRAGMATIC_DESKTOP_TENANT_PLANE_URL'
+    ]
+    private static readonly RetiredSettingPrefix = 'The co-hosted tenant plane is retired, so '
+    private static readonly RetiredSettingSuffix = ' no longer does anything: remove it from the environment. Tenants sign in at the console that runs in their own hive (the in-hive console).'
 
     public static async Main(): Promise<void>
     {
         // The role is read first, so an unknown role, `edge` (it has its own entry) or the retired `all` fails before any
         // state is touched. The agent-channel port only names the edge's channel in hive bundles: the console never listens on it.
         ControlPlaneRoles.RequireConsole(ControlPlaneRoles.Of(process.env))
+        ControlPlaneServer.RequireNoRetiredTenantPlaneSettings(process.env)
         const agentChannelPort = ControlPlaneServer.ParseAgentChannelPort(process.env[ControlPlaneServer.AgentChannelPortEnvVar])
         const here = dirname(fileURLToPath(import.meta.url))
         const dataRoot = ControlPlaneServer.DataRootOf(process.env, here)
@@ -335,21 +304,18 @@ export class ControlPlaneServer
         const graphService = new GraphService(registry, proxy, service)
         const portalRoot = ControlPlaneServer.PortalRootOf(process.env, here)
         const audit = await database.Audit()
-        const desktopAudit = new AuditRegistry(await database.Map(PlatformAdminRegistry.DesktopAudit))
-        const graphAudit = new AuditRegistry(await database.Map(PlatformAdminRegistry.GraphAudit))
         const gating = new GatingRegistry(await database.Map(PlatformAdminRegistry.Gating))
         const selections = new SelectionRegistry(await database.Map(PlatformAdminRegistry.Selections))
         const observations = new HiveObservationRegistry(await database.Map(PlatformAdminRegistry.HiveObservations))
         const registrations = new RolloutRegistrationRegistry(await database.Map(PlatformAdminRegistry.RolloutRegistrations))
         const policies = new ReleasePolicyRegistry(await database.Map(PlatformAdminRegistry.ReleasePolicies))
         const ledger = new AdoptionLedgerRegistry(await database.Map(PlatformAdminRegistry.AdoptionLedger))
-        const adminClientRegistry = new TenantAdminClientRegistry(await database.Map(PlatformAdminRegistry.TenantAdminClients))
         const accountIndex = new TenantAccountIndex(await database.Map(PlatformAdminRegistry.TenantAccounts))
         const adverts = new ConsoleAdvertRegistry(await database.Map(PlatformAdminRegistry.ConsoleAdverts))
         const approvals = new ConsoleDomainApprovals(await database.Map(PlatformAdminRegistry.ConsoleDomainApprovals))
         // Operator Owner resets of in-hive consoles: recorded by the console installer, answered to the console in its advert.
         const ownerResets = new ConsoleOwnerResets(await database.Map(PlatformAdminRegistry.ConsoleOwnerResets))
-        await Promise.all([manifests.Load(), desktopAudit.Load(), graphAudit.Load(), gating.Load(), selections.Load(), observations.Load(), registrations.Load(), policies.Load(), ledger.Load(), adminClientRegistry.Load(), accountIndex.Load(), adverts.Load(), approvals.Load(), ownerResets.Load()])
+        await Promise.all([manifests.Load(), gating.Load(), selections.Load(), observations.Load(), registrations.Load(), policies.Load(), ledger.Load(), accountIndex.Load(), adverts.Load(), approvals.Load(), ownerResets.Load()])
         await accountIndex.BackfillFrom(directory)
         // Each pulling hive's signed intents (C3.4), signed under the platform signing key (the trust root hives adopted).
         const intentStore = new IntentStore(await database.Map(PlatformAdminRegistry.HiveIntents))
@@ -404,8 +370,7 @@ export class ControlPlaneServer
             Activity: new AuditTrail(audit, { MaxTargetLength: ControlPlaneHost.MaxAuditTargetLength }),
         })
         const agentBackend = ControlPlaneServer.AgentChannelBackendOf(deployments, directory, adverts, ownerResets, emailDomains)
-        // One tenant session layer for the tenant plane and the Owner password reset (which ends the Owner's sessions), over the
-        // console's own session tables (each plane's gate refuses the other's sessions).
+        // One tenant session layer for the Owner password reset (which ends the Owner's sessions), over the console's own session tables.
         const tenantSessions = new TenantSessions(await database.SessionRepositories(), opts.secureCookie)
         const principalSessions = new TenantPrincipalSessions(tenantSessions.Store)
         const provisioning = new TenantProvisioningService(idpService, directory, conn => new IdpAdminClient(conn), principalSessions, accountIndex, tenantIdpMode)
@@ -413,7 +378,7 @@ export class ControlPlaneServer
         const agentInstaller = new HiveAgentInstaller(directory, orchestrators, deployments, observations, agentChannelUrl, new SystemInstallClock(), HiveAgentInstaller.DefaultTiming, platformImages)
         // Console keys and the dev CA are sealed under the master key; discovery and the console installer share one fingerprint-key source.
         const fingerprintKeys = new ConsoleFingerprintKeys(sealed)
-        const discoveryBackend = new LocalDesktopDiscoveryBackend(accountIndex, directory, ControlPlaneServer.DesktopTenantPlaneUrlOf(process.env),
+        const discoveryBackend = new LocalDesktopDiscoveryBackend(accountIndex, directory,
             adverts, fingerprintKeys, approvals, registry)
         const discovery = new DesktopDiscoveryEndpoint(discoveryBackend, DesktopDiscoveryEndpoint.NewThrottle())
         const internalSettings = InternalSettings.Of(process.env)
@@ -459,25 +424,8 @@ export class ControlPlaneServer
             Intents: new OperatorIntentRoutes(intentPublisher, intents, deployments), Registry: new RegistryOperatorRoutes(directory),
         })
         const port = ControlPlaneServer.ResolvePort(process.env[ControlPlaneServer.PortEnvVar])
-        // Resolve (and validate) the tenant port + bind BEFORE binding the operator listener, so a misconfigured
-        // tenant port fails fast at startup rather than after the operator socket is already live.
-        const tenantStart = await ControlPlaneServer.TenantPlaneStartOf(process.env, here, {
-            Idp: idpService,
-            Directory: directory,
-            Service: service,
-            Rollout: new InProcessRolloutClient(deployments),
-            Orchestrators: orchestrators,
-            Placement: placement,
-            Sessions: tenantSessions,
-            FlowStates: await database.FlowStates(),
-            ClientSecrets: { Store: await database.TenantPlaneSecrets(masterKey), Registry: adminClientRegistry, TtlMs: TenantPlaneComposer.SecretTtlMsOf(TenantPlaneComposer.ParseSecretTtlHours(process.env[ControlPlaneServer.SecretTtlEnvVar])) },
-            Principals: principalSessions,
-            Relay: { endpoints, audit: desktopAudit },
-            EmailDomains: emailDomains,
-            Graphs: new TenantGraphAccess(graphService, graphAudit),
-        }, directory, service, audit)
         // The channel URL derived above points hive bundles at the edge; the console answers the edge over the internal API.
-        await new ControlPlaneStart().Run(new ComposedListeners({ host, port, bind: ControlPlaneServer.AdminBindOf(process.env), tenant: tenantStart }, internalStart))
+        await new ControlPlaneStart().Run(new ComposedListeners({ host, port, bind: ControlPlaneServer.AdminBindOf(process.env) }, internalStart))
         // The poll's timer is unref'd, so it never holds the process open; it is also stopped on shutdown, beside the tunnels.
         if (releases?.Poll !== undefined)
         {
@@ -661,45 +609,6 @@ export class ControlPlaneServer
         return (raw ?? '').split(ControlPlaneServer.ListSeparator).map(h => h.trim()).filter(h => h.length > 0)
     }
 
-    /**
-     * Composes the optional tenant plane and its listener from the environment. The dedicated tenant listener activates only
-     * when both `PRAGMATIC_TENANT_ADMIN_PORT` and `PRAGMATIC_TENANT_ADMIN_BASE_DOMAIN` are present; otherwise the plane is
-     * off (fail-closed) and only the operator listener runs. The tenant and its OIDC callback are derived per request from
-     * the tenant subdomain host (TenantHostResolver). The control plane's tenant plane is the one Plexus talks to, so it
-     * carries the desktop surface; its mutations are audited into the console's own trail.
-     */
-    public static async TenantPlaneStartOf(env: NodeJS.ProcessEnv, here: string, parts: Omit<TenantPlaneParts, 'Resolver'>, hives: IHiveLister, reconciler: IEnvStatusReconciler, audit: IAuditRepository): Promise<ITenantPlaneStart | undefined>
-    {
-        const C = ControlPlaneServer
-        const portRaw = env[C.TenantPortEnvVar]
-        const baseDomain = env[C.TenantBaseDomainEnvVar]
-        if (portRaw === undefined || portRaw === '' || baseDomain === undefined || baseDomain === '')
-        {
-            return undefined
-        }
-        const scheme = TenantPlaneComposer.TenantScheme(env[C.TenantSchemeEnvVar])
-        const externalPort = TenantPlaneComposer.TenantExternalPort(env[C.TenantExternalPortEnvVar])
-        const resolver = new TenantHostResolver(baseDomain, scheme, parts.Directory, externalPort)
-        const trustedProxy = TenantPlaneComposer.ReadsTrue(env[TenantAdminEnv.TrustedProxy])
-        // Realm sign-in for desktops (E.s S4-S5) is off on the co-hosted plane unless the setting turns it on (the live loop).
-        const desktopRealmSignIn = TenantPlaneComposer.DesktopRealmSignInOf(env[TenantAdminEnv.DesktopRealmSignIn], false)
-        const plane = TenantPlaneComposer.BuildTenantPlane({ ...parts, Resolver: resolver, TrustedProxy: trustedProxy, Desktop: true, DesktopRealmSignIn: desktopRealmSignIn })
-        const probeMs = TenantPlaneComposer.ParseHealthProbeMs(env[C.HealthProbeMsEnvVar])
-        const probeTimeoutMs = TenantPlaneComposer.ParseHealthProbeTimeoutMs(env[C.HealthProbeTimeoutMsEnvVar])
-        const monitor = probeMs > 0
-            ? new TenantHealthMonitor(hives, new HiveHealthProducer(parts.Service, parts.Orchestrators, parts.Placement), plane.events, probeMs, probeTimeoutMs, reconciler)
-            : undefined
-        // The host attaches its sockets to plane.principals (the Owner reset's), so a reset closes them.
-        const host = new TenantConsoleHost({ Plane: plane, Resolver: resolver, Service: parts.Service, PortalRoot: C.TenantPortalRootOf(env, here), Monitor: monitor, Audit: audit, TrustedProxy: trustedProxy })
-        const port = TenantPlaneComposer.ResolveTenantPort(portRaw)
-        const portWarning = C.ExternalPortWarning(port, externalPort)
-        if (portWarning !== undefined)
-        {
-            console.warn(portWarning)
-        }
-        return { host, port, bind: TenantPlaneComposer.TenantBind(env[C.TenantBindEnvVar]), scheme, baseDomain }
-    }
-
     /** PRAGMATIC_ADMIN_BIND: the operator listener's address. Blank or unset = loopback (the laptop's default). */
     public static AdminBindOf(env: NodeJS.ProcessEnv): string
     {
@@ -730,17 +639,6 @@ export class ControlPlaneServer
             console.warn(C.PortalMissingWarning + root)
         }
         return root
-    }
-
-    /**
-     * Pure: the co-hosted tenant plane's SPA folder: PRAGMATIC_TENANT_PORTAL_DIR (resolved) when set, else
-     * `<compiled control plane>/../tenant-portal/dist`, a folder this repository does not hold (the tenant portal is
-     * pragmatic-tenant-admin's; the dev and live-loop stacks point this variable at that checkout's build).
-     */
-    public static TenantPortalRootOf(env: NodeJS.ProcessEnv, here: string): string
-    {
-        const raw = env[ControlPlaneServer.TenantPortalDirEnvVar]?.trim() ?? ''
-        return raw !== '' ? resolve(raw) : join(here, TenantPlaneComposer.ParentSegment, TenantPlaneComposer.TenantPortalSegment, TenantPlaneComposer.DistSegment)
     }
 
     /** Pure: the state folder; PRAGMATIC_ADMIN_DATA_ROOT (resolved) when set, so a test stack never shares the developer's `data` folder beside the server. */
@@ -793,32 +691,20 @@ export class ControlPlaneServer
     }
 
     /**
-     * Where the desktop app finds the tenant plane: `PRAGMATIC_DESKTOP_TENANT_PLANE_URL` when set, else the loopback
-     * tenant listener when the tenant plane is enabled (both port and base domain set), else undefined (discovery then
-     * answers without `tenantPlaneUrl` and lists only tenants with a console of their own).
+     * Refuses the start when a setting of the retired co-hosted tenant plane is still set: a silent ignore would leave an
+     * operator believing the plane is up. The message names the variable and points at the in-hive console.
      */
-    public static DesktopTenantPlaneUrlOf(env: NodeJS.ProcessEnv): string | undefined
+    public static RequireNoRetiredTenantPlaneSettings(env: NodeJS.ProcessEnv): void
     {
-        const explicit = env[ControlPlaneServer.DesktopTenantPlaneUrlEnvVar]
-        if (explicit !== undefined && explicit !== '')
+        const C = ControlPlaneServer
+        for (const name of C.RetiredTenantPlaneSettings)
         {
-            return explicit
+            const value = env[name]
+            if (value !== undefined && value !== '')
+            {
+                throw new Error(C.RetiredSettingPrefix + name + C.RetiredSettingSuffix)
+            }
         }
-        const port = env[ControlPlaneServer.TenantPortEnvVar]
-        const baseDomain = env[ControlPlaneServer.TenantBaseDomainEnvVar]
-        if (port === undefined || port === '' || baseDomain === undefined || baseDomain === '')
-        {
-            return undefined
-        }
-        return ControlPlaneServer.LoopbackHttpPrefix + port
-    }
-
-    /** Pure: the startup warning for a tenant listener off 80/443 with no external port set (a proxy-less run needs it); undefined otherwise. */
-    public static ExternalPortWarning(tenantPort: number, externalPort: number | undefined): string | undefined
-    {
-        return externalPort !== undefined || ControlPlaneServer.ProxyPorts.has(tenantPort)
-            ? undefined
-            : ControlPlaneServer.ExternalPortWarningPrefix + String(tenantPort) + ControlPlaneServer.ExternalPortWarningSuffix
     }
 
     /** The UI deploy actuator: pushes via the control-plane registry address and signs with the control plane's key store. */

@@ -1,14 +1,11 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { join, resolve } from 'node:path'
 import { AllRoleRetiredError, ControlPlaneRole, ControlPlaneRoleInvalidError, ControlPlaneRoles, ControlPlaneStart, EdgeRoleRefusedError, type IControlPlaneListenerStarts } from '../control-plane-role.js'
-import { ControlPlaneServer } from '../server.js'
 
 /** Records which listeners the start sequence asked for, in order. */
 class RecordingListeners implements IControlPlaneListenerStarts
 {
     public static readonly Operator = 'operator'
-    public static readonly Tenant = 'tenant'
     public static readonly Internal = 'internal'
 
     public readonly Started: string[] = []
@@ -23,20 +20,16 @@ class RecordingListeners implements IControlPlaneListenerStarts
         this.Started.push(RecordingListeners.Internal)
     }
 
-    public async StartTenantPlane(): Promise<void>
-    {
-        this.Started.push(RecordingListeners.Tenant)
-    }
 }
 
 describe('control-plane start sequence', () =>
 {
-    it('starts the operator host, then the internal API, then the tenant plane (never an agent channel: the edge serves it)', async () =>
+    it('starts the operator host, then the internal API (no tenant plane, never an agent channel: the edge serves it)', async () =>
     {
         const R = RecordingListeners
         const listeners = new R()
         await new ControlPlaneStart().Run(listeners)
-        assert.deepEqual(listeners.Started, [R.Operator, R.Internal, R.Tenant])
+        assert.deepEqual(listeners.Started, [R.Operator, R.Internal])
     })
 })
 
@@ -73,22 +66,5 @@ describe('control-plane role', () =>
             assert.doesNotMatch(err.message, /sneaky-value/)
             return true
         })
-    })
-})
-
-describe('ControlPlaneServer.TenantPortalRootOf', () =>
-{
-    const Here = join('R:', 'pragmatic-platform-admin', 'src')
-
-    it('serves the co-hosted tenant plane from PRAGMATIC_TENANT_PORTAL_DIR when set (resolved)', () =>
-    {
-        assert.equal(ControlPlaneServer.TenantPortalRootOf({ PRAGMATIC_TENANT_PORTAL_DIR: join('T:', 'tenant-portal', 'dist') }, Here), resolve(join('T:', 'tenant-portal', 'dist')))
-    })
-
-    it('falls back to tenant-portal/dist beside the compiled control plane when unset or blank', () =>
-    {
-        const fallback = join(Here, '..', 'tenant-portal', 'dist')
-        assert.equal(ControlPlaneServer.TenantPortalRootOf({}, Here), fallback)
-        assert.equal(ControlPlaneServer.TenantPortalRootOf({ PRAGMATIC_TENANT_PORTAL_DIR: ' ' }, Here), fallback)
     })
 })

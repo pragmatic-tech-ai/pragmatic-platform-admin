@@ -28,24 +28,23 @@ export enum DiscoveryMatch
     Domain = 'domain'
 }
 
-/** `inHive`: the tenant runs an in-hive console (an advert, or an in-hive index match); a control-plane tenant is false. */
+/** `inHive`: always true; discovery lists only tenants that run a console of their own (the co-hosted tenant plane is retired). */
 export type DiscoveredTenant = { tenant: TenantRecord; consoleUrl: string; match: DiscoveryMatch; inHive: boolean }
 
 /** How one tenant is reached: whether it runs an in-hive console, and the advert that counts for it (if any). */
 type TenantPlacement = { inHive: boolean; advert: ConsoleAdvertRecord | undefined }
 
 /**
- * Decides which tenants an email belongs to for desktop discovery. Three tiers are unioned, one entry per tenant
+ * Decides which tenants an email belongs to for desktop discovery. Two tiers are unioned, one entry per tenant
  * (an account match wins over a domain match):
  * - an in-hive console's usable advert: its fingerprints (account) and its advertised domains that count (domain), i.e. claimed AND (operator-approved OR verified and
  *   not contested) AND not revoked;
- * - the platform's TenantAccountIndex (account); an in-hive tenant is skipped until its console has advertised;
- * - a control-plane tenant record's emailDomains that count (domain); an in-hive tenant's record domains are ignored.
- * Both domain tiers use ConsoleDomainApprovals.EffectiveDomains: a domain counts when it is claimed AND (operator-approved, OR
- * verified and not contested by another tenant's claim) AND not revoked, so a claim alone never redirects an address. Contention is
- * read afresh on every Match (DomainClaims), so a verified domain enters or leaves discovery as other tenants' claims change.
- * An in-hive tenant points at its advertised console; every other tenant points at the tenant plane. Domains match
- * exactly (no parent-domain matching). Stale adverts are used as they are.
+ * - the platform's TenantAccountIndex (account); a tenant is skipped until its in-hive console has advertised.
+ * A tenant without a console of its own is never listed: there is no co-hosted tenant plane to point it at. The domain tier uses
+ * ConsoleDomainApprovals.EffectiveDomains: a domain counts when it is claimed AND (operator-approved, OR verified and not contested
+ * by another tenant's claim) AND not revoked, so a claim alone never redirects an address. Contention is read afresh on every Match
+ * (DomainClaims), so a verified domain enters or leaves discovery as other tenants' claims change. Every tenant points at its
+ * advertised console. Domains match exactly (no parent-domain matching). Stale adverts are used as they are.
  */
 export class DesktopTenantMatcher
 {
@@ -66,18 +65,14 @@ export class DesktopTenantMatcher
     }
 
     /** One entry per tenant, Account before Domain, then displayName (localeCompare). */
-    public async Match(email: string, tenantPlaneUrl: string): Promise<readonly DiscoveredTenant[]>
+    public async Match(email: string): Promise<readonly DiscoveredTenant[]>
     {
         const domain = EmailDomainPolicy.DomainOf(email)
         const found = new Map<string, DiscoveredTenant>()
         const placements = new Map<string, TenantPlacement>()
         const claims = DomainClaims.Collect(this.directory, this.adverts, this.approvals)
         await this.MatchAdverts(email, domain, claims, found, placements)
-        this.MatchIndex(email, tenantPlaneUrl, found, placements)
-        if (domain !== undefined)
-        {
-            this.MatchRecordDomains(domain, tenantPlaneUrl, claims, found, placements)
-        }
+        this.MatchIndex(email, found, placements)
         return [...found.values()].sort(DesktopTenantMatcher.Compare)
     }
 
@@ -112,7 +107,7 @@ export class DesktopTenantMatcher
         }
     }
 
-    private MatchIndex(email: string, tenantPlaneUrl: string, found: Map<string, DiscoveredTenant>, placements: Map<string, TenantPlacement>): void
+    private MatchIndex(email: string, found: Map<string, DiscoveredTenant>, placements: Map<string, TenantPlacement>): void
     {
         for (const tenantId of this.index.TenantsFor(email))
         {
@@ -122,27 +117,11 @@ export class DesktopTenantMatcher
                 continue
             }
             const placement = this.PlacementOf(tenantId, placements)
-            if (placement.inHive && placement.advert === undefined)
+            if (placement.advert === undefined)
             {
                 continue
             }
-            DesktopTenantMatcher.Add(found, { tenant, consoleUrl: placement.advert?.consoleUrl ?? tenantPlaneUrl, match: DiscoveryMatch.Account, inHive: placement.inHive })
-        }
-    }
-
-    private MatchRecordDomains(domain: string, tenantPlaneUrl: string, claims: DomainClaims, found: Map<string, DiscoveredTenant>, placements: Map<string, TenantPlacement>): void
-    {
-        for (const tenant of this.directory.ListTenants())
-        {
-            if (!this.EffectiveDomainsOf(tenant.id, tenant.emailDomains ?? [], claims).includes(domain))
-            {
-                continue
-            }
-            if (this.PlacementOf(tenant.id, placements).inHive)
-            {
-                continue
-            }
-            DesktopTenantMatcher.Add(found, { tenant, consoleUrl: tenantPlaneUrl, match: DiscoveryMatch.Domain, inHive: false })
+            DesktopTenantMatcher.Add(found, { tenant, consoleUrl: placement.advert.consoleUrl, match: DiscoveryMatch.Account, inHive: true })
         }
     }
 
