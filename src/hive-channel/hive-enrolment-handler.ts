@@ -5,7 +5,6 @@ import {
 } from '@pragmatic-tech-ai/pragmatic-hive-protocol'
 import { EnrolmentCodeRefusal, EnrolmentCodeRefusedError, type EnrolmentCodeExpectation } from '../enrolment/enrolment-code-issuer.js'
 import { EnrolmentAgentKind, type EnrolmentCodeRecord } from '../enrolment/enrolment-code-record.js'
-import { IngressTlsSource, type HiveConsoleSpec } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
 import { HiveConsoleSpecs } from '../hive-console-spec.js'
 import type { EnrolledHiveInput } from '../platform-directory.js'
 import { PlatformHiveRecords, type PlatformHiveRecord } from '../platform-records.js'
@@ -70,10 +69,6 @@ export class HiveEnrolmentHandler implements IAgentMessageHandler<HiveEnrolmentR
     public readonly Kind = MessageKind.HiveEnrolmentRequest
     public readonly Decoder: IBodyDecoder<HiveEnrolmentRequest> = HiveEnrolmentRequest
     private static readonly InvalidCodeReasons: ReadonlySet<EnrolmentCodeRefusal> = new Set([EnrolmentCodeRefusal.Unknown, EnrolmentCodeRefusal.Used, EnrolmentCodeRefusal.Expired])
-    private static readonly BaseDomainKey = 'baseDomain'
-    private static readonly HostKey = 'host'
-    private static readonly TlsKey = 'tls'
-    private static readonly SourceKey = 'source'
     private turn: Promise<unknown> = Promise.resolve()
 
     public constructor(private readonly parts: HiveEnrolmentHandlerParts)
@@ -137,7 +132,7 @@ export class HiveEnrolmentHandler implements IAgentMessageHandler<HiveEnrolmentR
         // A host-agent-placed (Hosted) hive's console is enabled with the hive, so the signed console advert is accepted for it.
         if (code.placementId !== undefined && request.ConsoleAddress.Option === ConsoleAddressOption.RelayedHiveSubdomain)
         {
-            input.console = HiveEnrolmentHandler.RelayedConsoleOf(request.ConsoleAddress.HostName)
+            input.console = HiveConsoleSpecs.DevelopmentOf(request.ConsoleAddress.HostName)
         }
         // The recovery keeps the hive (its id and key) and records this enrolment's details and who asked.
         const hive = existing === undefined ? await this.parts.Hives.EnrolHive(input) : await this.parts.Hives.ReEnrolHive(existing.id, input)
@@ -173,12 +168,6 @@ export class HiveEnrolmentHandler implements IAgentMessageHandler<HiveEnrolmentR
             }
             throw error
         }
-    }
-
-    /** The console a placed hive serves: its relayed subdomain, self-signed (the relay fronts it). */
-    private static RelayedConsoleOf(host: string): HiveConsoleSpec
-    {
-        return HiveConsoleSpecs.Parse({ [HiveEnrolmentHandler.BaseDomainKey]: host, [HiveEnrolmentHandler.HostKey]: host, [HiveEnrolmentHandler.TlsKey]: { [HiveEnrolmentHandler.SourceKey]: IngressTlsSource.Development } })
     }
 
     /** The names the request's console address takes on our domain (none on the customer's own). */

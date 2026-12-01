@@ -36,6 +36,13 @@ export class HiveConsoleSpecs
     private static readonly ReservedSecretName = "The TLS Secret name is reserved for the tenant's in-hive identity provider; choose another Secret name."
     private static readonly HostOutsideDomain = 'With development TLS the console host must be the base domain or a name under it.'
 
+    /** A self-signed (development TLS) console served at exactly `host`, validated like any other setting. */
+    public static DevelopmentOf(host: string): HiveConsoleSpec
+    {
+        const spec: HiveConsoleSpec = { baseDomain: host, host, tls: { source: IngressTlsSource.Development } }
+        return HiveConsoleSpecs.Parse(spec)
+    }
+
     public static Parse(body: unknown): HiveConsoleSpec
     {
         if (typeof body !== 'object' || body === null || Array.isArray(body))
