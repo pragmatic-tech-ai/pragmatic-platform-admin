@@ -1,9 +1,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { isAbsolute } from 'node:path'
-import { HiveOrchestratorFactory, ForeignHiveError, UnsupportedBackendError, KubectlHiveOrchestrator, KindClusterName, HiveBackend, InfraMode, type HiveRecord, InClusterHiveOrchestrator, type InClusterOrchestration, EnvNamespaceGuard } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
+import { HiveOrchestratorFactory, ForeignHiveError, UnsupportedBackendError, KubectlHiveOrchestrator, HiveBackend, InfraMode, type HiveRecord, InClusterHiveOrchestrator, type InClusterOrchestration, EnvNamespaceGuard } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
 import { KubectlCli, KubeApiClient } from '@pragmatic-tech-ai/pragmatic-kube'
-import { KindHiveOrchestrator } from '../kind-hive-orchestrator.js'
 import { PlatformHiveOrchestratorFactory } from '../platform-hive-orchestrator-factory.js'
 import { PinnedImageVerifier, CryptoImageVerifier, ImageVerificationError } from '@pragmatic-tech-ai/pragmatic-release-toolkit'
 
@@ -74,10 +73,12 @@ for (const [backend, mode] of FactoryFixture.Unsupported)
     })
 }
 
-test('Local + Provision resolves to a KindHiveOrchestrator on the platform factory', () =>
+test('Local + Provision is unsupported on the platform factory too: the platform provisions no cluster', () =>
 {
     const factory = new PlatformHiveOrchestratorFactory()
-    assert.ok(factory.For(FactoryFixture.Hive(HiveBackend.Local, InfraMode.Provision)) instanceof KindHiveOrchestrator)
+    assert.throws(
+        () => factory.For(FactoryFixture.Hive(HiveBackend.Local, InfraMode.Provision)),
+        (e: unknown) => e instanceof UnsupportedBackendError && e.message.includes(HiveBackend.Local) && e.message.includes(InfraMode.Provision))
 })
 
 test('the platform factory still drives an attached Local hive through kubectl', () =>
@@ -86,7 +87,7 @@ test('the platform factory still drives an attached Local hive through kubectl',
     assert.ok(factory.For(FactoryFixture.Hive(HiveBackend.Local, InfraMode.Attach)) instanceof KubectlHiveOrchestrator)
 })
 
-test('Local + Provision is unsupported without the kind driver (the in-hive tenant admin)', () =>
+test('Local + Provision is unsupported on the base factory', () =>
 {
     const factory = new HiveOrchestratorFactory()
     assert.throws(
@@ -102,16 +103,6 @@ test('off-pod, the base factory approves no image while the platform factory che
     await assert.rejects((base.verifier as PinnedImageVerifier).Verify('registry.local/pragmatic-server:1.0.0', undefined), ImageVerificationError)
     const platform = new PlatformHiveOrchestratorFactory().For(hive) as unknown as { verifier: unknown }
     assert.ok(platform.verifier instanceof CryptoImageVerifier)
-})
-
-test('two hives with different ids get different cluster names', () =>
-{
-    const factory = new PlatformHiveOrchestratorFactory()
-    const a = factory.For(FactoryFixture.HiveWithId('hive-a')) as KindHiveOrchestrator
-    const b = factory.For(FactoryFixture.HiveWithId('hive-b')) as KindHiveOrchestrator
-    assert.notEqual(a.ClusterName, b.ClusterName)
-    assert.equal(a.ClusterName, KindClusterName.For('hive-a'))
-    assert.equal(b.ClusterName, KindClusterName.For('hive-b'))
 })
 
 test('the default data root is absolute (independent of cwd)', () =>

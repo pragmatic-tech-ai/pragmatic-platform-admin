@@ -68,3 +68,15 @@ describe('control-plane role', () =>
         })
     })
 })
+
+describe('control-plane role start refusal', () =>
+{
+    it('PRAGMATIC_CONTROL_PLANE_ROLE other than admin refuses', () =>
+    {
+        for (const value of ['edge', 'all', 'sneaky-value'])
+        {
+            assert.throws(() => ControlPlaneRoles.RequireConsole(ControlPlaneRoles.Of({ PRAGMATIC_CONTROL_PLANE_ROLE: value })), (e: Error) => /PRAGMATIC_CONTROL_PLANE_ROLE/.test(e.message))
+        }
+        assert.doesNotThrow(() => ControlPlaneRoles.RequireConsole(ControlPlaneRoles.Of({ PRAGMATIC_CONTROL_PLANE_ROLE: 'admin' })))
+    })
+})

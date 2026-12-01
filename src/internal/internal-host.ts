@@ -1,5 +1,5 @@
-import { AgentChannelOperation, InternalApiRoutes } from '@pragmatic-tech-ai/pragmatic-platform-link'
-import type { AgentChannelRequest, IAgentChannelBackend, IDesktopDiscoveryBackend } from '@pragmatic-tech-ai/pragmatic-platform-link'
+import { InternalApiRoutes } from '@pragmatic-tech-ai/pragmatic-platform-link'
+import type { IDesktopDiscoveryBackend } from '@pragmatic-tech-ai/pragmatic-platform-link'
 import { AppHost, AppHostConfig, BadRequestProblem, HttpMethod, InternalApiGuard, JsonFields, ProblemMapper, RouteAuth, RouteTable } from '@pragmatic-tech-ai/pragmatic-app-host'
 import type { RequestContext } from '@pragmatic-tech-ai/pragmatic-app-host'
 import { CustomerCallAuthenticator, EntitlementReceiver } from '@pragmatic-tech-ai/pragmatic-entitlements-contract'
@@ -20,7 +20,6 @@ import { InternalSettings } from './internal-settings.js'
  *  link whose setting is on without its part refuses the start (InternalLinkPartMissingError), naming the setting. */
 export interface InternalHostParts
 {
-    Agent: IAgentChannelBackend
     Discovery: IDesktopDiscoveryBackend
     Sink?: IEntitlementSink
     Customer?: ICustomerApiService
@@ -62,7 +61,7 @@ export enum InternalLink
 
 /**
  * The console's internal listener (loopback, or the mesh; never public) on AppHost, carrying one link per caller, each
- * with its own bearer: the edge's internal API (agent channel and desktop discovery, carried verbatim: the reply's own
+ * with its own bearer: the edge's internal API (desktop discovery, carried verbatim: the reply's own
  * Status is inside the 200 body), the ledger's entitlement statements (EntitlementReceiver) and the customer API the
  * edge relays (CustomerApiRoutes, which verifies the customer's central-login token itself), and the signed agent
  * exchange (AgentExchangeRoute, under the internal bearer; the envelope is verified end to end), and the Hosted hives' public
@@ -72,25 +71,15 @@ export enum InternalLink
  */
 export class InternalHost
 {
-    /** The edge forwards hive bodies of up to 1 MiB raw inside a JSON string; escaping can grow each byte to a
-     *  six-character escape, so the agent route's limit covers the worst case plus the envelope. */
-    public static readonly AgentBodyLimit = 6 * 1048576 + 65536
     public static readonly DiscoverBodyLimit = 4096
     private static readonly ApiPrefix = '/internal/'
     private static readonly StatusOk = 200
     private static readonly MaxEmailLength = 254
     private static readonly EmailField = 'email'
-    private static readonly OperationField = 'Operation'
-    private static readonly HiveIdField = 'HiveId'
-    private static readonly TokenField = 'Token'
-    private static readonly BodyField = 'Body'
-    private static readonly QueryField = 'Query'
-    private static readonly BadAgentRequest = 'Not an agent-channel request'
     private static readonly BadDiscoverRequest = 'Body must be { email }'
     private static readonly OkBody = { ok: true }
     private static readonly LogPrefix = '[internal-api]'
     private static readonly FallbackErrorName = 'Error'
-    private static readonly Operations: ReadonlySet<string> = new Set(Object.values(AgentChannelOperation))
 
     private readonly app: AppHost
     public readonly Links: readonly InternalLink[]
@@ -175,18 +164,6 @@ export class InternalHost
         })
         routes.Add({
             Method: HttpMethod.Post,
-            Pattern: InternalApiRoutes.Agent,
-            Auth: RouteAuth.Public,
-            BodyLimit: I.AgentBodyLimit,
-            Handler: async (context: RequestContext) =>
-            {
-                guard.Require(context)
-                const request = I.AgentRequestOf(await context.ReadJson())
-                context.WriteJson(I.StatusOk, await this.parts.Agent.Handle(request))
-            },
-        })
-        routes.Add({
-            Method: HttpMethod.Post,
             Pattern: InternalApiRoutes.Discover,
             Auth: RouteAuth.Public,
             BodyLimit: I.DiscoverBodyLimit,
@@ -197,28 +174,6 @@ export class InternalHost
                 context.WriteJson(I.StatusOk, await this.parts.Discovery.Discover(email))
             },
         })
-    }
-
-    /** The validated request; anything else is a 400. */
-    private static AgentRequestOf(body: unknown): AgentChannelRequest
-    {
-        const I = InternalHost
-        if (!JsonFields.IsObject(body))
-        {
-            throw new BadRequestProblem(I.BadAgentRequest)
-        }
-        const operation = body[I.OperationField]
-        const hiveId = body[I.HiveIdField]
-        const token = body[I.TokenField]
-        const raw = body[I.BodyField]
-        const query = body[I.QueryField]
-        const queryOk = query === undefined || (JsonFields.IsObject(query) && Object.values(query).every(value => typeof value === 'string'))
-        if (typeof operation !== 'string' || !I.Operations.has(operation) || typeof hiveId !== 'string' || hiveId.length === 0
-            || typeof token !== 'string' || token.length === 0 || (raw !== undefined && typeof raw !== 'string') || !queryOk)
-        {
-            throw new BadRequestProblem(I.BadAgentRequest)
-        }
-        return { Operation: operation as AgentChannelOperation, HiveId: hiveId, Token: token, Body: raw as string | undefined, Query: query as Record<string, string> | undefined }
     }
 
     private static EmailOf(body: unknown): string

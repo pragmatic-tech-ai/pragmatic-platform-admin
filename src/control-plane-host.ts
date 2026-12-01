@@ -28,25 +28,17 @@ import { OperatorPasswordAuthenticator, OperatorRoleClaims, OperatorSessions, St
 import type { OperatorOidcSignIn } from './operator-sign-in/operator-oidc-sign-in.js'
 import type { OperatorDirectory } from './operator-sign-in/operator-directory.js'
 import { type DesktopDiscoveryEndpoint, ReleaseRegistryUnavailableError } from '@pragmatic-tech-ai/pragmatic-platform-link'
-import { Channel, ReleaseApp } from '@pragmatic-tech-ai/pragmatic-release-toolkit'
+import { Channel } from '@pragmatic-tech-ai/pragmatic-release-toolkit'
 import { OperatorSocketRegistry } from './operator-socket-registry.js'
 import type { HostRoutes } from './hosts/host-routes.js'
 import type { OperatorIntentRoutes } from './intents/operator-intent-routes.js'
 import type { RegistryOperatorRoutes } from './registry/registry-operator-routes.js'
-import { HiveReach } from './hive-reach.js'
 import type { PlatformDirectory } from './platform-directory.js'
-import { HiveBootstrapBundle } from './hive-bootstrap-bundle.js'
-import { DevPlatformImages, PlatformImages, type IPlatformImages } from './platform-images.js'
 import type { ConsoleAdvertRegistry } from './console-advert-registry.js'
 import type { ConsoleDomainApprovals } from './console-domain-approvals.js'
 import type { PlatformEmailDomains } from './platform-email-domains.js'
 import { HiveConsoleSpecs } from './hive-console-spec.js'
-import type { HiveAgentInstaller, InstallStatus } from './hive-agent-installer.js'
-import { ConsoleUninstallError, HiveClusterDestroyError, type HiveAgentUninstaller } from './hive-agent-uninstaller.js'
-import type { ConsoleInstallStatus, ConsoleRemovalOutcome, TenantConsoleInstaller } from './tenant-console-installer.js'
-import type { InHiveOwnerPassword } from './in-hive-idp-admin.js'
 import { ProvisioningOrchestrator, ProvisionFailedError } from './provisioning-orchestrator.js'
-import { KubectlError } from '@pragmatic-tech-ai/pragmatic-kube'
 import type { PlatformDeploymentRegistry } from './platform-deployment-registry.js'
 import { ReleaseRefresher } from './release/release-refresher.js'
 import type { ReleaseRefreshResult } from './release/release-catalog.js'
@@ -80,11 +72,6 @@ export type ManifestDto = ManifestRecord
 
 /** A hive's rollout state: target version plus per-environment reported state; no secrets. */
 export type HiveRolloutDto = HiveRolloutStatus
-
-/** The one-time reveal of a hive's agent token. Returned by the rollout-registration route and nowhere else; no record stores the raw token. */
-export type RolloutRegistrationDto = {
-    token: string
-}
 
 export type FleetEnvDto = { name: string; ready: boolean; image?: string; detail: string }
 
@@ -173,16 +160,8 @@ export interface ControlPlaneHostOptions
     /** How often live event sockets are re-checked against their sessions. */
     RevalidateIntervalMs?: number
     Idp?: IIdpService
-    /** The pod-visible agent channel URL a hive's bootstrap points its agent at; undefined while the channel is off. */
-    AgentChannelUrl?: string
-    /** Installs a Local hive's agent from the control plane itself; undefined disables the automatic path. */
-    AgentInstaller?: HiveAgentInstaller
-    /** Removes a hive's agent from its cluster when the hive is deleted; undefined removes only platform state. */
-    AgentUninstaller?: HiveAgentUninstaller
     /** Public desktop email discovery (POST /api/desktop/discover); undefined leaves the route unmounted. */
     Discovery?: DesktopDiscoveryEndpoint
-    /** Installs (and removes) a Local hive's in-hive tenant console; undefined disables the console routes' actions. */
-    ConsoleInstaller?: TenantConsoleInstaller
     /** The console adverts in-hive consoles reported; forgotten with the console, the hive or the tenant. */
     Adverts?: ConsoleAdvertRegistry
     /** Email-domain standing per tenant; forgotten with the tenant only (it belongs to the tenant, not a hive). */
@@ -191,8 +170,6 @@ export interface ControlPlaneHostOptions
     EmailDomains?: PlatformEmailDomains
     /** Refreshes the release catalogue (POST /api/releases/refresh); undefined when no registry is configured (409). */
     Releases?: ReleaseRefresher
-    /** Where the hive agent image in a bootstrap bundle comes from; without a release the bundle is refused (409). */
-    PlatformImages?: IPlatformImages
     /** Operator sign-in through the operators' realm (OIDC, /auth/oidc/*); undefined: those routes are 404 and only the
      *  break-glass password signs operators in. */
     OperatorSignIn?: OperatorOidcSignIn
@@ -272,7 +249,6 @@ export class ControlPlaneHost
     private static readonly TenantGatingPath = '/api/tenants/:id/gating'
     private static readonly TenantGatingVersionPath = '/api/tenants/:id/gating/:version'
     private static readonly HiveRolloutPath = '/api/hives/:id/rollout'
-    private static readonly HiveRegistrationPath = '/api/hives/:id/rollout-registration'
     private static readonly TenantOwnerPasswordPath = '/api/tenants/:id/owner-password'
     private static readonly TenantEmailDomainsPath = '/api/tenants/:id/email-domains'
     private static readonly TenantPolicyPrefix = '/api/tenants/:id/policy/'
@@ -283,11 +259,7 @@ export class ControlPlaneHost
     private static readonly HiveHealthPath = '/api/hives/:id/health'
     private static readonly HiveObservationsPath = '/api/hives/:id/observations'
     private static readonly HiveLedgerPath = '/api/hives/:id/ledger'
-    private static readonly HiveBootstrapPath = '/api/hives/:id/bootstrap'
-    private static readonly HiveAgentInstallPath = '/api/hives/:id/agent-install'
     private static readonly HiveConsolePath = '/api/hives/:id/console'
-    private static readonly HiveConsoleInstallPath = '/api/hives/:id/console-install'
-    private static readonly HiveConsoleOwnerPasswordPath = '/api/hives/:id/console/owner-password'
     private static readonly GraphsPath = '/api/environments/:env/graphs'
     private static readonly GraphPath = '/api/environments/:env/graphs/:graph'
     private static readonly PromotePath = '/api/environments/:env/graphs/:graph/promote'
@@ -324,40 +296,23 @@ export class ControlPlaneHost
     private static readonly RoleFullWire = 'full'
     private static readonly RoleReadOnlyWire = 'readonly'
     private static readonly OperatorRoles: ReadonlyMap<string, OperatorRole> = new Map([[ControlPlaneHost.RoleFullWire, OperatorRole.Full], [ControlPlaneHost.RoleReadOnlyWire, OperatorRole.ReadOnly]])
-    private static readonly AgentChannelOffMessage = 'The agent channel is not configured: set PRAGMATIC_AGENT_CHANNEL_PORT or PRAGMATIC_AGENT_CHANNEL_URL to the channel of the platform edge so hives can dial home.'
     /** `DELETE /api/hives/ID?force=true`: delete anyway, skipping the agent's removal from an unreachable cluster. */
     private static readonly ForceParam = 'force'
     private static readonly ForceValue = 'true'
     /** The audit note of a delete anyway (the query itself is never audited). */
     private static readonly ForcedNote = 'deleted anyway (force=true)'
-    private static readonly ConsoleInstallOffMessage = 'Installing the console is not available on this control plane.'
-    private static readonly ConsoleInstallRunningMessage = 'A console install is running for this hive. Wait for it to finish (or fail), then try again.'
-    private static readonly AgentInstallRunningMessage = 'An agent install is running for this hive. Wait for it to finish (or fail) before installing the console.'
-    private static readonly AgentInstallBeforeRemovalMessage = 'An agent install is running for this hive. Wait for it to finish (or fail) before removing the console.'
-    private static readonly AgentInstallBeforeSettingsMessage = 'An agent install is running for this hive. Wait for it to finish (or fail) before changing the console settings.'
-    private static readonly ConsoleRemoveFailedPrefix = "Could not remove the hive's console from its cluster: "
-    private static readonly ConsoleLeftNotice = 'The console was not removed: its objects (including its cluster-wide grants) and the environment namespaces it created may remain in the cluster until someone removes them.'
     private static readonly ForgetFailedLogPrefix = '[hive-delete] hive '
     private static readonly TenantDeleteLogPrefix = '[tenant-delete] tenant '
-    private static readonly ForgetFailedLogInfix = ': forgetting its console keys failed: '
     private static readonly ForgetAdvertLogInfix = ': forgetting its console advert failed: '
     private static readonly ForgetApprovalsLogInfix = ': forgetting its email domain standing failed: '
-    private static readonly ForgetOwnerResetLogInfix = ': forgetting its recorded Owner reset failed: '
     private static readonly ConsoleRemoveLogPrefix = '[console-remove] hive '
     private static readonly UnknownErrorName = 'Error'
-    private static readonly NamespacesLeftNoticePrefix = 'These environment namespaces could not be deleted and may remain in the cluster: '
     private static readonly NoticeSeparator = ' '
     private static readonly SentenceEnd = '.'
     private static readonly FailedNotePrefix = 'failed: '
     private static readonly AuditNoteSeparator = '; '
-    private static readonly AgentLeftNotice = 'The agent was not removed: the agent may remain in the cluster, locked out (its token is revoked), until someone removes it.'
-    private static readonly KindClusterLeftNotice = "The hive's kind cluster was not destroyed: the kind cluster may be left behind on this machine."
     private static readonly RetainedNotePrefix = 'retained: '
-    private static readonly KeptNotListedNote = 'kept objects not listed'
     private static readonly NoteSeparator = ', '
-    private static readonly AutoInstallOffMessage = 'Automatic install is not available on this control plane. Install the agent manually.'
-    private static readonly ReissueDuringInstallMessage = 'An agent install is running for this hive and issues its own token. Wait for it to finish (or fail) before reissuing the token.'
-    private static readonly DeleteDuringInstallMessage = 'An agent install is running for this hive. Wait for it to finish (or fail) before deleting the hive.'
     private static readonly HiveBusyMessage = "Another operation on this hive's agent token or lifecycle (a token reissue or a delete) is in progress. Wait for it to finish, then try again."
     private static readonly ReleasesNotConfiguredMessage = 'The release registry is not configured.'
     private static readonly ReleaseRefreshFailedLog = 'release refresh failed: '
@@ -409,7 +364,6 @@ export class ControlPlaneHost
     private readonly audit: AuditTrail | undefined
     private readonly registry: OperatorSocketRegistry<WebSocket>
     private readonly revalidateIntervalMs: number
-    private readonly platformImages: IPlatformImages
     private readonly orchestrator: ProvisioningOrchestrator
     private readonly entitlements: OperatorEntitlementGate
     private changeSubscription: (() => void) | undefined
@@ -441,9 +395,8 @@ export class ControlPlaneHost
         this.audit = options.Audit === undefined ? undefined : new AuditTrail(options.Audit, { MaxTargetLength: ControlPlaneHost.MaxAuditTargetLength })
         this.registry = options.Sockets ?? new OperatorSocketRegistry<WebSocket>()
         this.revalidateIntervalMs = options.RevalidateIntervalMs ?? ControlPlaneHost.RevalidateIntervalMs
-        this.platformImages = options.PlatformImages ?? new DevPlatformImages()
         this.entitlements = options.Entitlements ?? OperatorEntitlementGate.DenyAll()
-        this.orchestrator = new ProvisioningOrchestrator(options.Directory, options.Provisioning, options.Deployments, this.entitlements)
+        this.orchestrator = new ProvisioningOrchestrator(options.Directory, options.Provisioning, this.entitlements)
     }
 
     public async Listen(port: number, host: string): Promise<void>
@@ -599,16 +552,9 @@ export class ControlPlaneHost
         }
         // Hives.
         read(C.HiveRolloutPath, ctx => this.HandleHiveRollout(ctx))
-        write(HttpMethod.Post, C.HiveRegistrationPath, ctx => this.HandleRegisterHive(ctx))
         read(C.HiveHealthPath, ctx => this.HandleHiveHealth(ctx))
         read(C.HiveObservationsPath, ctx => this.HandleHiveObservations(ctx))
         read(C.HiveLedgerPath, ctx => this.HandleHiveLedger(ctx))
-        read(C.HiveBootstrapPath, ctx => this.HandleHiveBootstrap(ctx))
-        read(C.HiveAgentInstallPath, ctx => this.HandleAgentInstallStatus(ctx))
-        write(HttpMethod.Post, C.HiveAgentInstallPath, ctx => this.HandleStartAgentInstall(ctx))
-        read(C.HiveConsoleInstallPath, ctx => this.HandleConsoleInstallStatus(ctx))
-        write(HttpMethod.Post, C.HiveConsoleInstallPath, ctx => this.HandleStartConsoleInstall(ctx))
-        write(HttpMethod.Post, C.HiveConsoleOwnerPasswordPath, ctx => this.HandleHiveConsoleOwnerPassword(ctx))
         write(HttpMethod.Put, C.HiveConsolePath, ctx => this.HandleSetHiveConsole(ctx))
         write(HttpMethod.Delete, C.HiveConsolePath, ctx => this.HandleRemoveHiveConsole(ctx))
         // Hosts (C5.1).
@@ -1111,146 +1057,6 @@ export class ControlPlaneHost
         }
     }
 
-    /** GET /api/hives/ID/bootstrap: the agent's objects for the client's cluster. Secret-free; 409 while the agent channel is off or no platform release is verified. */
-    private HandleHiveBootstrap(ctx: RequestContext): void
-    {
-        const C = ControlPlaneHost
-        const id = this.KnownHiveId(ctx)
-        if (id === undefined)
-        {
-            return
-        }
-        const channelUrl = this.options.AgentChannelUrl
-        if (channelUrl === undefined)
-        {
-            ctx.WriteJson(C.StatusConflict, { error: C.AgentChannelOffMessage })
-            return
-        }
-        const agentImage = this.platformImages.ImageOf(ReleaseApp.HiveAgent)
-        if (agentImage === undefined)
-        {
-            ctx.WriteJson(C.StatusConflict, { error: PlatformImages.NoReleaseMessage })
-            return
-        }
-        const hive = this.options.Directory.GetHive(id)
-        const installer = this.options.AgentInstaller
-        const autoInstall = hive !== undefined && installer !== undefined && installer.Supports(hive)
-        ctx.WriteJson(C.StatusOk, HiveBootstrapBundle.For(id, channelUrl, autoInstall, agentImage))
-    }
-
-    /** GET /api/hives/ID/agent-install: the latest install's status (404 when none has run). Never carries the agent token. */
-    private HandleAgentInstallStatus(ctx: RequestContext): void
-    {
-        const id = this.KnownHiveId(ctx)
-        if (id === undefined)
-        {
-            return
-        }
-        const status = this.options.AgentInstaller?.StatusFor(id)
-        if (status === undefined)
-        {
-            ctx.WriteJson(ControlPlaneHost.StatusNotFound, { error: ControlPlaneHost.NotFoundMessage })
-            return
-        }
-        this.WriteInstallStatus(ctx, ControlPlaneHost.StatusOk, status)
-    }
-
-    /** POST /api/hives/ID/agent-install: starts the automatic agent install (202 + its first status; 409 when it cannot run or one is already running). */
-    private HandleStartAgentInstall(ctx: RequestContext): void
-    {
-        const C = ControlPlaneHost
-        const id = this.KnownHiveId(ctx)
-        if (id === undefined)
-        {
-            return
-        }
-        JsonApi.Drain(ctx.Request)
-        const installer = this.options.AgentInstaller
-        if (installer === undefined)
-        {
-            ctx.WriteJson(C.StatusConflict, { error: C.AutoInstallOffMessage })
-            return
-        }
-        if (this.hiveWrites.has(id))
-        {
-            ctx.WriteJson(C.StatusConflict, { error: C.HiveBusyMessage })
-            return
-        }
-        if (this.options.ConsoleInstaller?.IsInstalling(id) === true)
-        {
-            ctx.WriteJson(C.StatusConflict, { error: C.ConsoleInstallRunningMessage })
-            return
-        }
-        this.WriteInstallStatus(ctx, C.StatusAccepted, installer.Start(id))
-    }
-
-    /** GET /api/hives/ID/console-install: the latest console install's status (404 when none has run). Carries no secret. */
-    private HandleConsoleInstallStatus(ctx: RequestContext): void
-    {
-        const id = this.KnownHiveId(ctx)
-        if (id === undefined)
-        {
-            return
-        }
-        const status = this.options.ConsoleInstaller?.StatusFor(id)
-        if (status === undefined)
-        {
-            ctx.WriteJson(ControlPlaneHost.StatusNotFound, { error: ControlPlaneHost.NotFoundMessage })
-            return
-        }
-        this.WriteConsoleInstallStatus(ctx, ControlPlaneHost.StatusOk, status)
-    }
-
-    /**
-     * POST /api/hives/ID/console-install: starts the in-hive console install (202 + its first status, no-store; 409 when it cannot
-     * run, one is running, the agent is being installed, or another hive operation is in flight).
-     */
-    private HandleStartConsoleInstall(ctx: RequestContext): void
-    {
-        const C = ControlPlaneHost
-        const id = this.KnownHiveId(ctx)
-        if (id === undefined)
-        {
-            return
-        }
-        JsonApi.Drain(ctx.Request)
-        const installer = this.options.ConsoleInstaller
-        if (installer === undefined)
-        {
-            ctx.WriteJson(C.StatusConflict, { error: C.ConsoleInstallOffMessage })
-            return
-        }
-        if (this.RefuseIfHiveBusy(ctx, id, C.AgentInstallRunningMessage))
-        {
-            return
-        }
-        this.WriteConsoleInstallStatus(ctx, C.StatusAccepted, installer.Start(id))
-    }
-
-    /**
-     * POST /api/hives/ID/console/owner-password: sets a fresh Owner password in the hive's in-hive IdP and returns
-     * { ownerEmail, ownerPassword } once (no-store). The installer records the reset first, so the console ends the Owner's
-     * sessions at its next advert. The password is never logged or audited.
-     */
-    private async HandleHiveConsoleOwnerPassword(ctx: RequestContext): Promise<void>
-    {
-        const id = this.KnownHiveId(ctx)
-        if (id === undefined)
-        {
-            return
-        }
-        JsonApi.Drain(ctx.Request)
-        const installer = this.options.ConsoleInstaller
-        if (installer === undefined)
-        {
-            ctx.WriteJson(ControlPlaneHost.StatusConflict, { error: ControlPlaneHost.ConsoleInstallOffMessage })
-            return
-        }
-        const reset: InHiveOwnerPassword = await installer.ResetOwnerPassword(id)
-        CacheControl.NoStore(ctx.Response)
-        ctx.WriteJson(ControlPlaneHost.StatusOk, reset)
-    }
-
     /** PUT /api/hives/ID/console: stores where the hive serves its tenant's console and returns the updated hive (409 while any hive operation runs). */
     private async HandleSetHiveConsole(ctx: RequestContext): Promise<void>
     {
@@ -1264,8 +1070,8 @@ export class ControlPlaneHost
         {
             return
         }
-        // Checked after the body is read, right before the write: a removal, delete or install that began meanwhile still wins.
-        if (this.RefuseIfHiveBusy(ctx, id, ControlPlaneHost.AgentInstallBeforeSettingsMessage))
+        // Checked after the body is read, right before the write: a removal or delete that began meanwhile still wins.
+        if (this.RefuseIfHiveBusy(ctx, id))
         {
             return
         }
@@ -1274,9 +1080,8 @@ export class ControlPlaneHost
     }
 
     /**
-     * DELETE /api/hives/ID/console: removes the console from a cluster the control plane drives (a refusing cluster answers 409
-     * with kubectl's redacted text and keeps the setting), then clears the setting and returns { hive, retained }: retained names
-     * what stays in the cluster, also in the audit note. Runs under the per-hive operation lock.
+     * DELETE /api/hives/ID/console: clears the hive's console setting (the platform reaches into no cluster) and the console's
+     * advert, and returns { hive }. Runs under the per-hive operation lock.
      */
     private async HandleRemoveHiveConsole(ctx: RequestContext): Promise<void>
     {
@@ -1287,41 +1092,17 @@ export class ControlPlaneHost
             return
         }
         JsonApi.Drain(ctx.Request)
-        if (this.RefuseIfHiveBusy(ctx, id, C.AgentInstallBeforeRemovalMessage))
+        if (this.RefuseIfHiveBusy(ctx, id))
         {
             return
         }
         this.hiveWrites.add(id)
         try
         {
-            const hive = this.options.Directory.GetHive(id)
-            const installer = this.options.ConsoleInstaller
-            let outcome: ConsoleRemovalOutcome = { retained: [] }
-            if (hive?.console !== undefined && installer?.CanUninstall(hive) === true)
-            {
-                try
-                {
-                    outcome = await installer.Uninstall(hive)
-                }
-                catch (err)
-                {
-                    if (!(err instanceof KubectlError))
-                    {
-                        throw err
-                    }
-                    ctx.WriteJson(C.StatusConflict, { error: C.ConsoleRemoveFailedPrefix + err.message })
-                    return
-                }
-            }
-            // The sealed IdP credentials stay: the kept IdP and environments still use that CA (forgotten on hive or tenant delete).
+            // The sealed IdP credentials are not the platform's to keep or drop: the console's own data volume holds them.
             const updated: HiveDto = await this.options.Directory.SetHiveConsole(id, undefined)
             await this.ForgetHiveAdvert(C.ConsoleRemoveLogPrefix, id)
-            const note = C.ConsoleRemovalNote(outcome)
-            if (note !== undefined)
-            {
-                ctx.NoteAudit(note)
-            }
-            ctx.WriteJson(C.StatusOk, { hive: updated, ...outcome })
+            ctx.WriteJson(C.StatusOk, { hive: updated, retained: [] })
         }
         finally
         {
@@ -1336,72 +1117,15 @@ export class ControlPlaneHost
         ctx.WriteJson(ControlPlaneHost.StatusOk, status)
     }
 
-    /** POST /api/hives/ID/rollout-registration: (re)issues the hive's agent token, revealed once (no-store); 409 while another hive operation runs. */
-    private async HandleRegisterHive(ctx: RequestContext): Promise<void>
+    /** Writes 409 and returns true when a lifecycle-writing operation (a delete or a console removal) is already in flight for the hive. */
+    private RefuseIfHiveBusy(ctx: RequestContext, id: string): boolean
     {
-        const C = ControlPlaneHost
-        const id = this.KnownHiveId(ctx)
-        if (id === undefined)
-        {
-            return
-        }
-        JsonApi.Drain(ctx.Request)
-        // A reissue now would revoke the token a running install just stored, or race a delete.
-        if (this.RefuseIfHiveBusy(ctx, id, C.ReissueDuringInstallMessage))
-        {
-            return
-        }
-        this.hiveWrites.add(id)
-        let token: string
-        try
-        {
-            token = await this.options.Deployments.RegisterHive(id)
-        }
-        finally
-        {
-            this.hiveWrites.delete(id)
-        }
-        // The one-time reveal: the raw agent token appears in this response body only; the registry stores just its hash.
-        const dto: RolloutRegistrationDto = { token }
-        CacheControl.NoStore(ctx.Response)
-        ctx.WriteJson(C.StatusCreated, dto)
-    }
-
-    /**
-     * Writes 409 and returns true when a token- or lifecycle-writing operation is already in flight for the hive: a running
-     * agent install (with its own message), a running console install, or a reissue / delete / console removal.
-     */
-    private RefuseIfHiveBusy(ctx: RequestContext, id: string, installingMessage: string): boolean
-    {
-        const C = ControlPlaneHost
-        if (this.options.AgentInstaller?.IsInstalling(id) === true)
-        {
-            ctx.WriteJson(C.StatusConflict, { error: installingMessage })
-            return true
-        }
-        if (this.options.ConsoleInstaller?.IsInstalling(id) === true)
-        {
-            ctx.WriteJson(C.StatusConflict, { error: C.ConsoleInstallRunningMessage })
-            return true
-        }
         if (this.hiveWrites.has(id))
         {
-            ctx.WriteJson(C.StatusConflict, { error: C.HiveBusyMessage })
+            ctx.WriteJson(ControlPlaneHost.StatusConflict, { error: ControlPlaneHost.HiveBusyMessage })
             return true
         }
         return false
-    }
-
-    private WriteInstallStatus(ctx: RequestContext, status: number, body: InstallStatus): void
-    {
-        CacheControl.NoStore(ctx.Response)
-        ctx.WriteJson(status, body)
-    }
-
-    private WriteConsoleInstallStatus(ctx: RequestContext, status: number, body: ConsoleInstallStatus): void
-    {
-        CacheControl.NoStore(ctx.Response)
-        ctx.WriteJson(status, body)
     }
 
     // ---- Tenants: owner, email domains, gating, policy ---------------------------------------------------------------------
@@ -1743,7 +1467,7 @@ export class ControlPlaneHost
             ctx.WriteJson(C.StatusOk, { ok: true })
             return
         }
-        if (this.RefuseIfHiveBusy(ctx, id, C.DeleteDuringInstallMessage))
+        if (this.RefuseIfHiveBusy(ctx, id))
         {
             return
         }
@@ -1752,7 +1476,7 @@ export class ControlPlaneHost
         let outcome: HiveDeleteOutcome
         try
         {
-            outcome = await this.DeleteHiveEverywhere(id, force)
+            outcome = await this.DeleteHiveEverywhere(id)
         }
         finally
         {
@@ -1779,35 +1503,13 @@ export class ControlPlaneHost
                 await this.options.Idp?.TeardownForTenant(id)
                 await directory.DeleteTenant(id)
                 await this.options.Provisioning.ForgetTenant(id)
-                await this.ForgetTenantConsoleCredentials(id)
                 await this.ForgetTenantConsoleRecords(id)
                 break
         }
     }
 
-    /**
-     * Drops a deleted tenant's in-hive IdP credentials. Best effort: the tenant is already gone, so a sealed-store failure only
-     * leaves an unreachable sealed copy behind and must not turn the delete into an error.
-     */
-    private async ForgetTenantConsoleCredentials(tenantId: string): Promise<void>
-    {
-        const installer = this.options.ConsoleInstaller
-        if (installer === undefined)
-        {
-            return
-        }
-        try
-        {
-            await installer.ForgetTenant(tenantId)
-        }
-        catch (err)
-        {
-            ControlPlaneHost.LogForgetFailure(ControlPlaneHost.TenantDeleteLogPrefix, tenantId, err)
-        }
-    }
-
-    /** Logs a failed forget of console keys by the error's name only (a raw message may carry store details). */
-    private static LogForgetFailure(prefix: string, hiveId: string, err: unknown, infix: string = ControlPlaneHost.ForgetFailedLogInfix): void
+    /** Logs a failed forget of console records by the error's name only (a raw message may carry store details). */
+    private static LogForgetFailure(prefix: string, hiveId: string, err: unknown, infix: string): void
     {
         console.error(prefix + hiveId + infix + (err instanceof Error ? err.name : ControlPlaneHost.UnknownErrorName))
     }
@@ -1836,9 +1538,8 @@ export class ControlPlaneHost
     }
 
     /**
-     * Drops a deleted tenant's console advert, email domain standing (approvals, revokes, verification tokens) and recorded
-     * Owner reset; each best effort like ForgetHiveAdvert. The Owner reset is forgotten only here: a console removal or hive
-     * delete keeps it (the console's data volume and its sessions survive both).
+     * Drops a deleted tenant's console advert and email domain standing (approvals, revokes, verification tokens); each best
+     * effort like ForgetHiveAdvert.
      */
     private async ForgetTenantConsoleRecords(tenantId: string): Promise<void>
     {
@@ -1859,25 +1560,6 @@ export class ControlPlaneHost
         {
             C.LogForgetFailure(C.TenantDeleteLogPrefix, tenantId, err, C.ForgetApprovalsLogInfix)
         }
-        try
-        {
-            await this.options.ConsoleInstaller?.ForgetOwnerReset(tenantId)
-        }
-        catch (err)
-        {
-            C.LogForgetFailure(C.TenantDeleteLogPrefix, tenantId, err, C.ForgetOwnerResetLogInfix)
-        }
-    }
-
-    /** The audit note of a console removal: what it kept (`retained: ...`), or that the kept objects could not be listed. */
-    private static ConsoleRemovalNote(outcome: ConsoleRemovalOutcome): string | undefined
-    {
-        const C = ControlPlaneHost
-        if (outcome.notice !== undefined)
-        {
-            return C.KeptNotListedNote
-        }
-        return outcome.retained.length === 0 ? undefined : C.RetainedNotePrefix + outcome.retained.join(C.NoteSeparator)
     }
 
     /** The audit note of a hive delete: that it was a delete anyway, what it kept (`retained: ...`) and which environment
@@ -1902,97 +1584,18 @@ export class ControlPlaneHost
     }
 
     /**
-     * Deletes a hive, fail-closed, in this order: remove its in-hive console (when configured), its agent (and any console a
-     * bootstrap installed) and the environment namespaces left labelled for it from the cluster (attached Local hives; all skipped
-     * when forced, for a cluster that is unreachable or gone), destroy a provisioned cluster, revoke the agent token, the record, and
-     * finally the console's sealed keys. A failure before the record's removal leaves the record (and, before the revoke, the token)
-     * for a retry; a namespace that cannot be deleted is reported in `failed`, not retried. The environments guard runs first so a
-     * non-empty hive never loses its cluster.
+     * Deletes a hive's records: the environments guard runs first so a non-empty hive is never dropped, then its rollout
+     * registration, the record and finally its console advert. The platform reaches into no cluster (the customer's own engine
+     * removes its workloads), so `force` changes nothing but the audit note.
      */
-    private async DeleteHiveEverywhere(id: string, force: boolean): Promise<HiveDeleteOutcome>
+    private async DeleteHiveEverywhere(id: string): Promise<HiveDeleteOutcome>
     {
-        const C = ControlPlaneHost
         const directory = this.options.Directory
-        const consoleInstaller = this.options.ConsoleInstaller
-        const agentUninstaller = this.options.AgentUninstaller
         directory.AssertHiveDeletable(id)
-        const hive = directory.GetHive(id)
-        // A hive managed by pulled intents is the customer's: the platform never reaches into its cluster, so deleting the
-        // record skips every cluster step (the customer uninstalls the engine).
-        const reaches = hive === undefined || HiveReach.Pushable(hive)
-        const uninstalls = reaches && hive !== undefined && agentUninstaller?.Covers(hive) === true
-        const removesConsole = reaches && hive?.console !== undefined && consoleInstaller?.CanUninstall(hive) === true
-        const outcome: HiveDeleteOutcome = { retained: [], failed: [] }
-        const notices: string[] = []
-        if (removesConsole && !force)
-        {
-            try
-            {
-                await consoleInstaller!.Uninstall(hive!)
-            }
-            catch (err)
-            {
-                if (err instanceof KubectlError)
-                {
-                    throw new ConsoleUninstallError(err.message)
-                }
-                throw err
-            }
-        }
-        else if (removesConsole)
-        {
-            notices.push(C.ConsoleLeftNotice)
-        }
-        if (uninstalls && !force)
-        {
-            outcome.retained = await agentUninstaller!.Uninstall(hive!)
-            outcome.failed = await agentUninstaller!.DeleteEnvironmentNamespaces(hive!)
-            if (outcome.failed.length > 0)
-            {
-                notices.push(C.NamespacesLeftNoticePrefix + outcome.failed.join(C.NoteSeparator) + C.SentenceEnd)
-            }
-        }
-        else if (uninstalls)
-        {
-            notices.push(C.AgentLeftNotice)
-        }
-        if (!force && reaches)
-        {
-            try
-            {
-                await this.options.Deployments.DestroyHiveCluster(id)
-            }
-            catch (err)
-            {
-                HiveClusterDestroyError.From(err)
-            }
-        }
-        else if (hive?.cluster.mode === InfraMode.Provision && hive.cluster.backend === HiveBackend.Local)
-        {
-            notices.push(C.KindClusterLeftNotice)
-        }
         await this.options.Deployments.DeregisterHive(id)
         await directory.DeleteHive(id)
-        await this.ForgetHiveAdvert(C.ForgetFailedLogPrefix, id)
-        // The console's fingerprint key and in-hive IdP credentials go with the hive, forced or not. Best effort: the hive is
-        // already gone, so a sealed-store failure only leaves unreachable sealed keys behind and must not turn the delete into an
-        // error.
-        if (hive !== undefined && consoleInstaller !== undefined)
-        {
-            try
-            {
-                await consoleInstaller.Forget(hive)
-            }
-            catch (err)
-            {
-                C.LogForgetFailure(C.ForgetFailedLogPrefix, id, err)
-            }
-        }
-        if (notices.length > 0)
-        {
-            outcome.notice = notices.join(C.NoticeSeparator)
-        }
-        return outcome
+        await this.ForgetHiveAdvert(ControlPlaneHost.ForgetFailedLogPrefix, id)
+        return { retained: [], failed: [] }
     }
 
     /**

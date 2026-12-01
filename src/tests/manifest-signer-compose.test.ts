@@ -12,7 +12,7 @@ import { ImageSigner, FileKeyStore } from '@pragmatic-tech-ai/pragmatic-release-
 import { ManifestSigner } from '../manifest-signer.js'
 import { PlatformSigningKey, PlatformSigningKeyMissingError } from '../platform-signing-key.js'
 import { ControlPlaneServer } from '../server.js'
-import { DockerImageDigest } from '../image-digest.js'
+import { RegistryRefImageDigest } from '../image-digest.js'
 
 class SignerComposeFixture
 {
@@ -81,8 +81,8 @@ describe('ControlPlaneServer signing composition', () =>
     {
         const signatures = ControlPlaneServer.FileSignaturesOf(root)
         const keys = new FileKeyStore(join(root, 'keys'))
-        const signer = ControlPlaneServer.ManifestSignerOf('platform-release', ControlPlaneServer.ImageSignerOf(keys, new DockerImageDigest(), signatures), new DockerImageDigest(), signatures)
+        const signer = ControlPlaneServer.ManifestSignerOf('platform-release', ControlPlaneServer.ImageSignerOf(keys, new RegistryRefImageDigest(), signatures), new RegistryRefImageDigest(), signatures)
         assert.ok(signer instanceof ManifestSigner)
-        assert.ok(ControlPlaneServer.ImageSignerOf(keys, new DockerImageDigest(), signatures) instanceof ImageSigner)
+        assert.ok(ControlPlaneServer.ImageSignerOf(keys, new RegistryRefImageDigest(), signatures) instanceof ImageSigner)
     })
 })

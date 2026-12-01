@@ -1,12 +1,12 @@
 import { randomBytes } from 'node:crypto';
-import { IdpAdminError, IdpAdminTransportError, type IdpAdminClient, type IIdpService, type TenantRecord, type TenantAccountIndex, TenantOwner, TenantIdpMode, type IOwnerSessionRevoker } from '@pragmatic-tech-ai/pragmatic-tenant-plane';
+import { IdpAdminError, IdpAdminTransportError, type IdpAdminClient, type IIdpService, type TenantRecord, type TenantAccountIndex, TenantOwner, type IOwnerSessionRevoker } from '@pragmatic-tech-ai/pragmatic-tenant-plane';
 import type { IdpConnection } from './idp-service.js';
 import { UnknownTenantError, type PlatformDirectory } from './platform-directory.js';
 
 /** `createdBy`: who asked (`operator:<email>` for an operator; recorded on the tenant). */
 export type TenantProvisionInput = { id: string; clientId: string; displayName: string; ownerEmail: string; createdBy?: string };
 
-/** The created tenant, and the Owner's one-time password when the platform seeded one (Central mode only). */
+/** The created tenant, and the Owner's one-time password when the platform seeded one (only when the platform seeds the IdP). */
 export type TenantProvisionResult = { record: TenantRecord; ownerPassword?: string };
 
 /**
@@ -139,8 +139,8 @@ export class TenantProvisioningService
         private readonly sessions?: IOwnerSessionRevoker,
         /** The email-discovery index every account created here must be recorded in (see TenantAccountIndex). */
         private readonly accounts?: TenantAccountIndex,
-        /** Central: the platform runs the tenant's IdP. InHive: the tenant is a record; its sign-in lives in its home hive. */
-        private readonly mode: TenantIdpMode = TenantIdpMode.Central)
+        /** True: the tenant is a record; its sign-in lives in its home hive (the console always composes it so). False: the platform seeds the tenant's IdP and Owner. */
+        private readonly inHive: boolean = false)
     {
     }
 
@@ -148,7 +148,7 @@ export class TenantProvisioningService
     {
         // Fail fast before any IdP mutation so a duplicate or bad-client request never orphans a realm + Owner.
         this.directory.AssertCanCreateTenant(input.id, input.clientId);
-        if (this.mode === TenantIdpMode.InHive)
+        if (this.inHive)
         {
             return { record: await this.ProvisionRecord(input) };
         }

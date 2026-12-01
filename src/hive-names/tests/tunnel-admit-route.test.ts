@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { InternalApiCredential } from '@pragmatic-tech-ai/pragmatic-component'
 import { AgentExchangeRefusal, ConsoleAddress, EnvelopeSigner, HiveLevel, MessageKind, Participant, TunnelFrames, TunnelHello, TunnelReady } from '@pragmatic-tech-ai/pragmatic-hive-protocol'
 import { FakeHiveAgent } from '@pragmatic-tech-ai/pragmatic-hive-protocol/testing'
-import type { IAgentChannelBackend, IDesktopDiscoveryBackend } from '@pragmatic-tech-ai/pragmatic-platform-link'
+import type { IDesktopDiscoveryBackend } from '@pragmatic-tech-ai/pragmatic-platform-link'
 import { HiveChannelWorld } from '../../hive-channel/tests/hive-channel-world.js'
 import { InternalHost, InternalLink } from '../../internal/internal-host.js'
 import { InternalSettings } from '../../internal/internal-settings.js'
@@ -73,7 +73,7 @@ describe('TunnelAdmitRoute', () =>
         hive = new FakeHiveAgent(world.Channel, world.Clock, world.TrustRoot.PublicKey)
         await hive.Enrol(await world.IssueCode(), HiveChannelWorld.TenantA, HiveLevel.Enrolled, ConsoleAddress.RelayedHiveSubdomain('acme-prod'))
         host = new InternalHost(new InternalSettings(0, F.Loopback, secret), {
-            Agent: F.Unused as unknown as IAgentChannelBackend, Discovery: F.Unused as unknown as IDesktopDiscoveryBackend, Exchange: world.Exchange, Tunnels: new TunnelAdmission(world.Exchange, world.Names),
+            Discovery: F.Unused as unknown as IDesktopDiscoveryBackend, Exchange: world.Exchange, Tunnels: new TunnelAdmission(world.Exchange, world.Names),
         })
         await host.Listen()
     })
@@ -87,7 +87,7 @@ describe('TunnelAdmitRoute', () =>
     it('mounts the admission as its own link, and the route is absent without it', () =>
     {
         assert.ok(host.Links.includes(InternalLink.TunnelAdmit))
-        const without = new InternalHost(new InternalSettings(0, F.Loopback, join(parent, 'internal')), { Agent: F.Unused as unknown as IAgentChannelBackend, Discovery: F.Unused as unknown as IDesktopDiscoveryBackend, Exchange: world.Exchange })
+        const without = new InternalHost(new InternalSettings(0, F.Loopback, join(parent, 'internal')), { Discovery: F.Unused as unknown as IDesktopDiscoveryBackend, Exchange: world.Exchange })
         assert.ok(!without.Links.includes(InternalLink.TunnelAdmit))
     })
 

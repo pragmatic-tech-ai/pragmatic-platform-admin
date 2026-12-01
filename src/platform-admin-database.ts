@@ -27,7 +27,6 @@ export enum PlatformAdminRegistry
     TenantAccounts = 'tenant_accounts',
     ConsoleAdverts = 'console_adverts',
     ConsoleDomainApprovals = 'console_domain_approvals',
-    ConsoleOwnerResets = 'console_owner_resets',
     SealedSecrets = 'sealed_secrets',
     Signatures = 'signatures',
     /** The operators who signed in through the realm (OperatorDirectory): never imported, the JSON data root had none. */

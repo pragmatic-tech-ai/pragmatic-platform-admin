@@ -19,7 +19,6 @@ import { OperatorIntentRoutes, type OperatorIntentDto } from '../intents/operato
 import { RegistryOperatorRoutes } from '../registry/registry-operator-routes.js'
 import type { PlatformHiveRecord } from '../platform-records.js'
 import { RolloutIntents } from '../intents/rollout-intents.js'
-import { HiveAgentUninstaller } from '../hive-agent-uninstaller.js'
 import { PlatformHiveOrchestratorFactory } from '../platform-hive-orchestrator-factory.js'
 
 type Reply = { status: number; body: string }
@@ -140,8 +139,7 @@ describe('ControlPlaneHost intent routes (C3.4)', () =>
         const sessions = await HostSessions.With(FakeOperator.Token, FakeOperator.Principal())
         host = new ControlPlaneHost({ Service: {} as IEnvironmentService, Graphs: {} as IGraphService, PortalRoot: root, Operator: operator, Sessions: sessions.Sessions,
             Directory: world.Directory, Entitlements: TestEntitlements.Gate(world.Directory), Deployments: deployments, Provisioning: new FakeProvisioning(world.Directory).AsService(),
-            Observations: RolloutFixture.Observations(parent), Intents: new OperatorIntentRoutes(world.Publisher, world.Intents, deployments), Registry: new RegistryOperatorRoutes(world.Directory),
-            AgentUninstaller: new HiveAgentUninstaller(factory) })
+            Observations: RolloutFixture.Observations(parent), Intents: new OperatorIntentRoutes(world.Publisher, world.Intents, deployments), Registry: new RegistryOperatorRoutes(world.Directory) })
         await host.Listen(0, '127.0.0.1')
     })
 

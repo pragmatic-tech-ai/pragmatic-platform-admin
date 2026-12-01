@@ -1,6 +1,4 @@
-import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
-import { InfraMode, type HiveRecord, ReleaseState, type ManifestRecord, type ManifestRegistry, type HiveHealthDto, type HiveOrchestratorFactory, UnsupportedBackendError, type EnvironmentRecord, type EnvironmentWorkload, type AdoptionLedgerRegistry, type AdoptionLedgerRecord, type LedgerAction, type HiveRolloutStatus } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
-import { KindHiveOrchestrator } from './kind-hive-orchestrator.js'
+import { type HiveRecord, ReleaseState, type ManifestRecord, type ManifestRegistry, type HiveHealthDto, type HiveOrchestratorFactory, UnsupportedBackendError, type EnvironmentRecord, type EnvironmentWorkload, type AdoptionLedgerRegistry, type AdoptionLedgerRecord, type LedgerAction, type HiveRolloutStatus } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
 import type { GatingRecord, GatingRegistry } from './gating-record.js'
 import type { SelectionRecord, SelectionRegistry } from './selection-record.js'
 import type { HiveObservationRegistry } from './hive-observation-record.js'
@@ -10,7 +8,7 @@ import { Channel, type ReleaseChart } from '@pragmatic-tech-ai/pragmatic-release
 import { ReleaseCharts } from './release/release-charts.js'
 import type { IManifestSigner } from './manifest-signer.js'
 import { ReleasePolicyRegistry, type ReleasePolicyRecord } from './release-policy-record.js'
-import { PolicyStoreUnavailableError, AgentUnauthorizedError, HiveNotRegisteredError, ManifestExistsError, ManifestNotGatedError, UnknownHiveError, UnknownManifestError, ManifestWithdrawnError, TenantOnHoldError, ChannelNotSubscribedError, VersionBelowFloorError, ReleaseRejectedError, ReleaseNotRejectedError, ReleaseNotRunnableYetError } from '@pragmatic-tech-ai/pragmatic-platform-link'
+import { PolicyStoreUnavailableError, ManifestExistsError, ManifestNotGatedError, UnknownHiveError, UnknownManifestError, ManifestWithdrawnError, TenantOnHoldError, ChannelNotSubscribedError, VersionBelowFloorError, ReleaseRejectedError, ReleaseNotRejectedError, ReleaseNotRunnableYetError } from '@pragmatic-tech-ai/pragmatic-platform-link'
 import { VersionOrder } from './version-order.js'
 import { HiveNotPushableError, HiveReach } from './hive-reach.js'
 import { PlatformHiveRecords, type PlatformHiveRecord } from './platform-records.js'
@@ -40,25 +38,8 @@ export interface IReleaseIntents
     PublishRelease(hive: PlatformHiveRecord, installed: ManifestRecord | undefined, to: ManifestRecord): Promise<readonly string[]>
 }
 
-/** The hive's customer left it (leave-hive): it is kept as a record but never registered again. */
-export class HiveLeftError extends Error
-{
-    private static readonly ErrorName = 'HiveLeftError'
-    private static readonly MessagePrefix = 'The customer left this hive; it cannot be registered again: '
-
-    public constructor(hiveId: string)
-    {
-        super(HiveLeftError.MessagePrefix + hiveId)
-        this.name = HiveLeftError.ErrorName
-    }
-}
-
 export class PlatformDeploymentRegistry
 {
-    private static readonly TokenBytes = 32
-    private static readonly TokenEncoding = 'base64url'
-    private static readonly HashAlgorithm = 'sha256'
-    private static readonly HashEncoding = 'hex'
     private static readonly KeySeparator = ':'
     private static readonly HiveKeyPrefix = 'h:'
     private static readonly LedgerFailureMessage = 'adoption ledger append failed:'
@@ -581,36 +562,6 @@ export class PlatformDeploymentRegistry
         }
     }
 
-    /**
-     * Hive-scoped teardown of the hive's cluster, for the delete path. Only a Provision-mode kind hive has a cluster to
-     * destroy; Attach-mode, unknown hives and unsupported backends are no-ops. A destroy failure propagates (fail-closed).
-     */
-    public async DestroyHiveCluster(hiveId: string): Promise<void>
-    {
-        const hive = this.hives.GetHive(hiveId)
-        if (hive === undefined || hive.cluster.mode !== InfraMode.Provision)
-        {
-            return
-        }
-        let orchestrator
-        try
-        {
-            orchestrator = this.orchestrators.For(hive)
-        }
-        catch (error)
-        {
-            if (error instanceof UnsupportedBackendError)
-            {
-                return
-            }
-            throw error
-        }
-        if (orchestrator instanceof KindHiveOrchestrator)
-        {
-            await orchestrator.DestroyCluster()
-        }
-    }
-
     /** Rolls every environment bound to the hive; an unreachable backend leaves the recorded selection for the pull agent. */
     private async Push(hive: HiveRecord, image: string): Promise<void>
     {
@@ -666,60 +617,9 @@ export class PlatformDeploymentRegistry
         return { targetVersion: target?.version, environments }
     }
 
-    /** Issues a fresh agent token and makes it the hive's only valid one at once (the manual reissue path). */
-    public async RegisterHive(hiveId: string): Promise<string>
-    {
-        const token = this.NewAgentToken()
-        await this.CommitAgentToken(hiveId, token)
-        return token
-    }
-
-    /** Mints a fresh agent token without registering it: the hive's current token stays valid until CommitAgentToken. */
-    public NewAgentToken(): string
-    {
-        return randomBytes(PlatformDeploymentRegistry.TokenBytes).toString(PlatformDeploymentRegistry.TokenEncoding)
-    }
-
-    /** Makes the token the hive's only valid one (stores its hash; the previous token stops verifying). A hive its
-     *  customer left (D4) is never registered again: HiveLeftError. */
-    public async CommitAgentToken(hiveId: string, token: string): Promise<void>
-    {
-        const hive = this.hives.GetHive(hiveId) as PlatformHiveRecord | undefined
-        if (hive?.leftAt !== undefined)
-        {
-            throw new HiveLeftError(hiveId)
-        }
-        // A hive managed by pulled intents holds no agent token: the legacy bearer channel is a push path (C3.4).
-        if (hive !== undefined)
-        {
-            HiveReach.Require(hive)
-        }
-        await this.registrations.Put({ id: hiveId, hiveId, agentTokenHash: this.HashToken(token), registeredAt: new Date().toISOString() })
-    }
-
     public async DeregisterHive(hiveId: string): Promise<void>
     {
         await this.registrations.Remove(hiveId)
-    }
-
-    public async VerifyAgentToken(hiveId: string, presentedToken: string): Promise<void>
-    {
-        const registration = this.registrations.Get(hiveId)
-        if (registration === undefined)
-        {
-            throw new HiveNotRegisteredError(hiveId)
-        }
-        const expected = Buffer.from(registration.agentTokenHash, PlatformDeploymentRegistry.HashEncoding)
-        const presented = Buffer.from(this.HashToken(presentedToken), PlatformDeploymentRegistry.HashEncoding)
-        if (expected.length !== presented.length || !timingSafeEqual(expected, presented))
-        {
-            throw new AgentUnauthorizedError(hiveId)
-        }
-    }
-
-    private HashToken(token: string): string
-    {
-        return createHash(PlatformDeploymentRegistry.HashAlgorithm).update(token).digest(PlatformDeploymentRegistry.HashEncoding)
     }
 
     private GateId(tenantId: string, version: string): string

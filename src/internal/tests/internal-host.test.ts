@@ -4,7 +4,7 @@ import { request } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, it } from 'node:test'
-import { AgentChannelOperation, type DiscoveryReply, type IDesktopDiscoveryBackend, InternalApiRoutes } from '@pragmatic-tech-ai/pragmatic-platform-link'
+import { type DiscoveryReply, type IDesktopDiscoveryBackend, InternalApiRoutes } from '@pragmatic-tech-ai/pragmatic-platform-link'
 import { InternalApiCredential, JsonPostClient } from '@pragmatic-tech-ai/pragmatic-app-host'
 import { CustomerCallAuthenticator, EntitlementSender, EntitlementsLink, ReceiptOutcome } from '@pragmatic-tech-ai/pragmatic-entitlements-contract'
 import type { CentralLoginSubject, EntitlementStatement, ICentralLoginVerifier, IEntitlementSink } from '@pragmatic-tech-ai/pragmatic-entitlements-contract'
@@ -13,14 +13,11 @@ import type { CreateTenantRequest, DomainVerification, DomainVerificationRequest
 import { InternalHost, InternalLink } from '../internal-host.js'
 import { InternalSettings } from '../internal-settings.js'
 import { CentralLoginSettings } from '../../customer/central-login-settings.js'
-import { LocalAgentChannelBackend } from '../../local-agent-channel-backend.js'
 import { ClientRegistry } from '../../client-registry.js'
 import { TenantRegistry } from '../../tenant-registry.js'
 import { HiveRegistry } from '../../hive-registry.js'
 import { PlatformDirectory } from '../../platform-directory.js'
-import { HiveOrchestratorFactory, HiveBackend, InfraMode } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
-import type { PlatformDeploymentRegistry } from '../../platform-deployment-registry.js'
-import { RolloutFixture } from '../../tests/rollout-fixture.js'
+import { HiveBackend, InfraMode } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
 import { EntitlementSamples } from '../../entitlements/tests/entitlement-samples.js'
 
 type Reply = { status: number; body: unknown }
@@ -167,13 +164,10 @@ describe('InternalHost', () =>
 {
     const F = InternalFixture
     let parent: string
-    let deployments: PlatformDeploymentRegistry
-    let token: string
     let credential: InternalApiCredential
     let discovery: FixedDiscovery
     let sink: MemorySink
     let service: ListOnlyService
-    let agent: LocalAgentChannelBackend
     let host: InternalHost
     let files: { Internal: string; Entitlements: string; Customer: string }
 
@@ -183,7 +177,7 @@ describe('InternalHost', () =>
 
     const Start = async (settings: InternalSettings): Promise<InternalHost> =>
     {
-        const started = new InternalHost(settings, { Agent: agent, Discovery: discovery, Sink: sink, Customer: service, Verifier: new OneTokenVerifier() })
+        const started = new InternalHost(settings, { Discovery: discovery, Sink: sink, Customer: service, Verifier: new OneTokenVerifier() })
         await started.Listen()
         return started
     }
@@ -197,8 +191,6 @@ describe('InternalHost', () =>
         await directory.RecordClient({ id: 'acme', displayName: 'Acme' })
         await directory.CreateTenant({ id: 't1', clientId: 'acme', displayName: 'T' })
         await directory.CreateHive({ id: F.HiveId, tenantId: 't1', displayName: 'L', cluster: { backend: HiveBackend.Local, mode: InfraMode.Attach }, registry: { mode: InfraMode.Provision } })
-        deployments = await RolloutFixture.Create(parent, directory, new HiveOrchestratorFactory())
-        token = await deployments.RegisterHive(F.HiveId)
         files = { Internal: join(parent, 'internal'), Entitlements: join(parent, 'entitlements'), Customer: join(parent, 'customer') }
         writeFileSync(files.Internal, F.InternalSecret)
         writeFileSync(files.Entitlements, F.EntitlementsSecret)
@@ -207,7 +199,6 @@ describe('InternalHost', () =>
         discovery = new FixedDiscovery()
         sink = new MemorySink()
         service = new ListOnlyService()
-        agent = new LocalAgentChannelBackend(deployments)
         host = await Start(Settings())
     })
 
@@ -225,11 +216,11 @@ describe('InternalHost', () =>
     it('refuses a missing or wrong internal bearer with 401 on every internal-API route, and runs nothing', async () =>
     {
         const entitlementsBearer = EntitlementsLink.CredentialFromFile(files.Entitlements).Bearer()
-        for (const path of [InternalApiRoutes.Agent, InternalApiRoutes.Discover])
+        for (const path of [InternalApiRoutes.Discover])
         {
             for (const bearer of [undefined, 'wrong', credential.Bearer() + 'x', entitlementsBearer])
             {
-                const reply = await F.Send(host, 'POST', path, bearer, { Operation: AgentChannelOperation.Target, HiveId: F.HiveId, Token: token, email: 'a@b.c' })
+                const reply = await F.Send(host, 'POST', path, bearer, { email: 'a@b.c' })
                 assert.equal(reply.status, 401)
                 assert.equal((reply.body as { code: string }).code, 'unauthorized')
             }
@@ -237,38 +228,28 @@ describe('InternalHost', () =>
         assert.deepEqual(discovery.Asked, [])
     })
 
-    it('the agent and discovery routes answer as before with the internal bearer', async () =>
+    it('the discovery route answers with the internal bearer', async () =>
     {
-        await deployments.Publish('1.0.0', 'img:1')
-        await deployments.Gate('t1', '1.0.0')
-        await deployments.SelectTarget(F.HiveId, '1.0.0')
-        const ok = await F.Send(host, 'POST', InternalApiRoutes.Agent, credential.Bearer(), { Operation: AgentChannelOperation.Target, HiveId: F.HiveId, Token: token })
-        assert.deepEqual(ok, { status: 200, body: { Status: 200, Body: { version: '1.0.0', image: 'img:1' } } })
-        const badToken = await F.Send(host, 'POST', InternalApiRoutes.Agent, credential.Bearer(), { Operation: AgentChannelOperation.Target, HiveId: F.HiveId, Token: 'wrong' })
-        assert.deepEqual(badToken, { status: 200, body: { Status: 401, Body: { error: 'Unauthorized' } } })
         const found = await F.Send(host, 'POST', InternalApiRoutes.Discover, credential.Bearer(), { email: 'ann@acme.test' })
         assert.deepEqual(found, { status: 200, body: { Status: 200, Body: { tenants: [{ id: 'acme', displayName: 'Acme', consoleUrl: 'https://c.example' }] } } })
         assert.deepEqual(discovery.Asked, ['ann@acme.test'])
     })
 
-    it('answers 400 for malformed JSON or an invalid request shape', async () =>
+    it('the legacy bearer agent route is removed: 404 even with the internal bearer', async () =>
     {
-        assert.equal((await F.Send(host, 'POST', InternalApiRoutes.Agent, credential.Bearer(), '{not json')).status, 400)
-        assert.equal((await F.Send(host, 'POST', InternalApiRoutes.Agent, credential.Bearer(), { Operation: 'rm -rf', HiveId: 'x', Token: 't' })).status, 400)
-        assert.equal((await F.Send(host, 'POST', InternalApiRoutes.Discover, credential.Bearer(), { email: 42 })).status, 400)
+        const reply = await F.Send(host, 'POST', InternalApiRoutes.Agent, credential.Bearer(), { Operation: 'target', HiveId: F.HiveId, Token: 't' })
+        assert.equal(reply.status, 404)
     })
 
-    it('accepts a 1 MiB hive body that JSON escaping doubles (the edge forwards up to 1 MiB raw)', async () =>
+    it('answers 400 for malformed JSON or an invalid request shape', async () =>
     {
-        const body = '"'.repeat(1048576)
-        const reply = await F.Send(host, 'POST', InternalApiRoutes.Agent, credential.Bearer(), { Operation: AgentChannelOperation.Snapshot, HiveId: F.HiveId, Token: token, Body: body })
-        assert.equal(reply.status, 200)
-        assert.deepEqual(reply.body, { Status: 400, Body: { error: 'Request body must be { environments: HiveHealth[] }' } })
+        assert.equal((await F.Send(host, 'POST', InternalApiRoutes.Discover, credential.Bearer(), '{not json')).status, 400)
+        assert.equal((await F.Send(host, 'POST', InternalApiRoutes.Discover, credential.Bearer(), { email: 42 })).status, 400)
     })
 
     it('answers an oversized request with a delivered 413', async () =>
     {
-        const reply = await F.Send(host, 'POST', InternalApiRoutes.Agent, credential.Bearer(), 'x'.repeat(8 * 1048576))
+        const reply = await F.Send(host, 'POST', InternalApiRoutes.Discover, credential.Bearer(), 'x'.repeat(8 * 1048576))
         assert.equal(reply.status, 413)
     })
 
@@ -329,14 +310,14 @@ describe('InternalHost', () =>
 
     it('a link whose setting is on without its part refuses the start, naming the setting', () =>
     {
-        assert.throws(() => new InternalHost(Settings({ Entitlements: true }), { Agent: agent, Discovery: discovery }), /PRAGMATIC_ADMIN_ENTITLEMENTS_SECRET_FILE/)
-        assert.throws(() => new InternalHost(Settings({ Customer: true }), { Agent: agent, Discovery: discovery, Customer: service }), /PRAGMATIC_ADMIN_CUSTOMER_API_SECRET_FILE/)
+        assert.throws(() => new InternalHost(Settings({ Entitlements: true }), { Discovery: discovery }), /PRAGMATIC_ADMIN_ENTITLEMENTS_SECRET_FILE/)
+        assert.throws(() => new InternalHost(Settings({ Customer: true }), { Discovery: discovery, Customer: service }), /PRAGMATIC_ADMIN_CUSTOMER_API_SECRET_FILE/)
     })
 
     it('a missing or short secret file named in the settings refuses the start naming the variable', () =>
     {
         writeFileSync(join(parent, 'short'), F.ShortSecret)
-        const parts = { Agent: agent, Discovery: discovery, Sink: sink, Customer: service, Verifier: new OneTokenVerifier() }
+        const parts = { Discovery: discovery, Sink: sink, Customer: service, Verifier: new OneTokenVerifier() }
         assert.throws(() => new InternalHost(new InternalSettings(0, F.Loopback, files.Internal, join(parent, 'missing')), parts), /PRAGMATIC_ADMIN_ENTITLEMENTS_SECRET_FILE/)
         assert.throws(() => new InternalHost(new InternalSettings(0, F.Loopback, files.Internal, undefined, join(parent, 'short'), CentralLoginSettings.Of({})), parts), (err: Error) => /PRAGMATIC_ADMIN_CUSTOMER_API_SECRET_FILE/.test(err.message) && !err.message.includes(F.ShortSecret))
         assert.throws(() => new InternalHost(new InternalSettings(0, F.Loopback, join(parent, 'missing')), parts), /PRAGMATIC_INTERNAL_API_SECRET_FILE/)

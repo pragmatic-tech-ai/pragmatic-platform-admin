@@ -5,7 +5,7 @@ import { request } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { InternalApiCredential } from '@pragmatic-tech-ai/pragmatic-component'
-import type { IAgentChannelBackend, IDesktopDiscoveryBackend } from '@pragmatic-tech-ai/pragmatic-platform-link'
+import type { IDesktopDiscoveryBackend } from '@pragmatic-tech-ai/pragmatic-platform-link'
 import { ReleaseState, type ManifestRecord } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
 import { InternalHost, InternalLink } from '../../internal/internal-host.js'
 import { InternalSettings } from '../../internal/internal-settings.js'
@@ -94,7 +94,7 @@ describe('RegistryAuthorizeRoute', () =>
         writeFileSync(secret, F.Secret)
         bearer = InternalApiCredential.FromFile(secret).Bearer()
         host = new InternalHost(new InternalSettings(0, F.Loopback, secret), {
-            Agent: F.Unused as unknown as IAgentChannelBackend, Discovery: F.Unused as unknown as IDesktopDiscoveryBackend, Registry: new RegistryAuthorizer(world, world, world),
+            Discovery: F.Unused as unknown as IDesktopDiscoveryBackend, Registry: new RegistryAuthorizer(world, world, world),
         })
         await host.Listen()
     })
@@ -108,7 +108,7 @@ describe('RegistryAuthorizeRoute', () =>
     it('is its own link, absent without the authorizer', () =>
     {
         assert.ok(host.Links.includes(InternalLink.RegistryAuthorize))
-        const without = new InternalHost(new InternalSettings(0, F.Loopback, join(parent, 'internal')), { Agent: F.Unused as unknown as IAgentChannelBackend, Discovery: F.Unused as unknown as IDesktopDiscoveryBackend })
+        const without = new InternalHost(new InternalSettings(0, F.Loopback, join(parent, 'internal')), { Discovery: F.Unused as unknown as IDesktopDiscoveryBackend })
         assert.ok(!without.Links.includes(InternalLink.RegistryAuthorize))
     })
 

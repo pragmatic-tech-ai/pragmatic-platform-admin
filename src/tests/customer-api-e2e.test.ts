@@ -9,7 +9,7 @@ import { FakeOidcHttpClient, FakeOidcIdp } from '@pragmatic-tech-ai/pragmatic-id
 import { SqlTestSessions } from '@pragmatic-tech-ai/pragmatic-realm-adapters/testing'
 import { CentralLoginSubject, EntitlementState } from '@pragmatic-tech-ai/pragmatic-entitlements-contract'
 import { CreateTenantRequest, CustomerApiClient, CustomerApiError, CustomerApiLink, CustomerApiRelay, CustomerErrorCode, DomainVerificationRequest, DomainVerificationState, HiveHealth, HiveLevel, LeaveHiveRequest, ListHivesRequest, ListTenantsRequest, NotEntitledReason, StartEnrolmentRequest } from '@pragmatic-tech-ai/pragmatic-customer-api-contract'
-import type { IAgentChannelBackend, IDesktopDiscoveryBackend } from '@pragmatic-tech-ai/pragmatic-platform-link'
+import type { IDesktopDiscoveryBackend } from '@pragmatic-tech-ai/pragmatic-platform-link'
 import { CentralLoginSettings } from '../customer/central-login-settings.js'
 import { CentralLoginVerifiers } from '../customer/central-login-verifiers.js'
 import { CustomerFixture } from '../customer/tests/customer-fixture.js'
@@ -149,7 +149,7 @@ SqlTestSessions.Describe(E2e.Label, (makeSession, backend) => describe(backend, 
         const central = new CentralLoginSettings(C.Issuer, C.Audience, undefined)
         const settings = new InternalSettings(0, C.Loopback, internalFile, undefined, customerFile, central)
         host = new InternalHost(settings, {
-            Agent: {} as IAgentChannelBackend, Discovery: {} as IDesktopDiscoveryBackend,
+            Discovery: {} as IDesktopDiscoveryBackend,
             Customer: f.Service(), Verifier: CentralLoginVerifiers.Create(central, new FakeOidcHttpClient(idp)),
         })
         await host.Listen()

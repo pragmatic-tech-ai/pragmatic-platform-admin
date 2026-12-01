@@ -13,9 +13,7 @@ import type { PlatformDeploymentRegistry } from '../platform-deployment-registry
 import { ControlPlaneHost } from '../control-plane-host.js'
 import { type IEnvironmentService, type IGraphService, HiveOrchestratorFactory, type IHiveOrchestrator, type HiveRecord, type IIdpService } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
 import { RolloutFixture } from './rollout-fixture.js'
-import { KindHiveOrchestrator } from '../kind-hive-orchestrator.js'
 import { NoInfraTargetError } from '../no-infra-target.js'
-import type { IKind } from '../kind.js'
 import { OperatorRole, type IOperatorIdentity, type OperatorPrincipal, type OperatorSummary } from '../operator-identity.js'
 import { HostSessions } from './host-sessions.js'
 import { ClientRegistry } from '../client-registry.js'
@@ -116,27 +114,6 @@ class Harness
     }
 }
 
-class FakeKindFactory extends HiveOrchestratorFactory
-{
-    public readonly Deleted: string[] = []
-    public FailWith: Error | undefined
-
-    public override For(hive: HiveRecord): IHiveOrchestrator
-    {
-        const kind = {
-            DeleteCluster: async (name: string) =>
-            {
-                if (this.FailWith)
-                {
-                    throw this.FailWith
-                }
-                this.Deleted.push(name)
-            }
-        } as unknown as IKind
-        return new KindHiveOrchestrator(kind, 'hive-' + hive.id, undefined as unknown as IHiveOrchestrator)
-    }
-}
-
 class FakeIdpService implements IIdpService
 {
     private static readonly Failure = 'idp teardown failed'
@@ -185,7 +162,6 @@ describe('ControlPlaneHost platform routes', () =>
     let host: ControlPlaneHost
     let fake: FakeProvisioning
     let parent: string
-    let factory: FakeKindFactory
     let idp: FakeIdpService
     let deployments: PlatformDeploymentRegistry
     let statements: TestEntitlements
@@ -203,8 +179,7 @@ describe('ControlPlaneHost platform routes', () =>
             { List: () => [] })
         await directory.Load()
         await directory.RecordClient({ id: 'acme', displayName: 'Acme' })
-        factory = new FakeKindFactory()
-        deployments = await RolloutFixture.Create(parent, directory, factory)
+        deployments = await RolloutFixture.Create(parent, directory, new HiveOrchestratorFactory())
         const sessions = await HostSessions.With(FakeOperator.Token, FakeOperator.Principal())
         host = new ControlPlaneHost({ Service: {} as IEnvironmentService, Graphs: {} as IGraphService, PortalRoot: root, Operator: new FakeOperator(), Sessions: sessions.Sessions,
             Directory: directory, Entitlements: TestEntitlements.Gate(directory, statements = new TestEntitlements()), Deployments: deployments, Provisioning: (fake = new FakeProvisioning(directory)).AsService(), Observations: RolloutFixture.Observations(parent),
@@ -357,29 +332,16 @@ describe('ControlPlaneHost platform routes', () =>
         assert.deepEqual(idp.TornDown, ['t2'])
     })
 
-    it('deleting a Provision-mode hive destroys its cluster; a destroy failure leaves the record', async () =>
+    it('deleting a Provision-mode hive deletes the record and reaches no cluster', async () =>
     {
         await Harness.Send(host, 'POST', '/api/tenants', { id: 't1', clientId: 'acme', displayName: 'T', ownerEmail: 'o@x.test' })
         const hive = { id: 'h1', tenantId: 't1', displayName: 'H', cluster: { backend: 'local', mode: 'provision' }, registry: { mode: 'provision' } }
         await Harness.Send(host, 'POST', '/api/hives', hive)
-        factory.FailWith = new Error('kind down')
-        assert.equal((await Harness.Send(host, 'DELETE', '/api/hives/h1')).status, 500)
-        assert.equal((await Harness.Send(host, 'GET', '/api/hives/h1')).status, 200)
-        factory.FailWith = undefined
         assert.equal((await Harness.Send(host, 'DELETE', '/api/hives/h1')).status, 200)
-        assert.deepEqual(factory.Deleted, ['hive-h1'])
         assert.equal((await Harness.Send(host, 'GET', '/api/hives/h1')).status, 404)
     })
 
-    it('deleting an Attach-mode hive never destroys a cluster', async () =>
-    {
-        await Harness.Send(host, 'POST', '/api/tenants', { id: 't1', clientId: 'acme', displayName: 'T', ownerEmail: 'o@x.test' })
-        await Harness.Send(host, 'POST', '/api/hives', { id: 'h2', tenantId: 't1', displayName: 'H', cluster: { backend: 'local', mode: 'attach' }, registry: { mode: 'attach' } })
-        assert.equal((await Harness.Send(host, 'DELETE', '/api/hives/h2')).status, 200)
-        assert.deepEqual(factory.Deleted, [])
-    })
-
-    it('POST /api/provision as Full operator -> 201 with records and both secrets', async () =>
+    it('POST /api/provision as Full operator -> 201 with the records and the Owner secret', async () =>
     {
         const r = await Harness.Send(host, 'POST', '/api/provision', Harness.ProvisionBody())
         assert.equal(r.status, 201)
@@ -389,11 +351,9 @@ describe('ControlPlaneHost platform routes', () =>
         assert.equal(body.tenant.id, 't1')
         assert.equal(body.hive.id, 'h1')
         assert.ok(body.secrets.ownerPassword.length > 0)
-        assert.ok(body.secrets.agentToken.length > 0)
         const fetched = await Harness.Send(host, 'GET', '/api/tenants/t1')
         assert.equal(fetched.status, 200)
         assert.ok(!fetched.body.includes(body.secrets.ownerPassword))
-        assert.ok(!fetched.body.includes(body.secrets.agentToken))
     })
 
     it('POST /api/provision with a new client -> 400 and zero writes (the clients ledger owns clients)', async () =>
@@ -417,7 +377,6 @@ describe('ControlPlaneHost platform routes', () =>
         const result = JSON.parse(r.body)
         assert.equal(result.hive.tenantId, 't1')
         assert.equal(result.secrets.ownerPassword, undefined)
-        assert.ok(result.secrets.agentToken.length > 0)
         assert.equal(JSON.parse((await Harness.Send(host, 'GET', '/api/clients')).body).length, 1)
     })
 
@@ -427,33 +386,6 @@ describe('ControlPlaneHost platform routes', () =>
         bad.client = { existing: 'yes', id: 'acme' }
         const r = await Harness.Send(host, 'POST', '/api/provision', bad)
         assert.equal(r.status, 400)
-    })
-
-    it('GET /api/hives/ID/bootstrap while the agent channel is off -> 409 naming the setting', async () =>
-    {
-        await Harness.Send(host, 'POST', '/api/provision', Harness.ProvisionBody())
-        const r = await Harness.Send(host, 'GET', '/api/hives/h1/bootstrap')
-        assert.equal(r.status, 409)
-        assert.match(JSON.parse(r.body).error, /PRAGMATIC_AGENT_CHANNEL_PORT/)
-    })
-
-    it('POST /api/hives/ID/rollout-registration replaces the agent token: the new one verifies, the old one no longer does', async () =>
-    {
-        const provisioned = JSON.parse((await Harness.Send(host, 'POST', '/api/provision', Harness.ProvisionBody())).body)
-        const r = await Harness.Send(host, 'POST', '/api/hives/h1/rollout-registration')
-        assert.equal(r.status, 201)
-        assert.equal(r.cacheControl, 'no-store')
-        const token = JSON.parse(r.body).token as string
-        assert.ok(token.length > 0)
-        assert.notEqual(token, provisioned.secrets.agentToken)
-        await deployments.VerifyAgentToken('h1', token)
-        await assert.rejects(() => deployments.VerifyAgentToken('h1', provisioned.secrets.agentToken))
-    })
-
-    it('POST /api/hives/ID/rollout-registration for an unknown hive -> 404 and nothing registered', async () =>
-    {
-        assert.equal((await Harness.Send(host, 'POST', '/api/hives/nope/rollout-registration')).status, 404)
-        await assert.rejects(() => deployments.VerifyAgentToken('nope', 'x'))
     })
 
     it('POST /api/provision with an invalid cluster -> 400 and zero writes', async () =>
@@ -467,57 +399,5 @@ describe('ControlPlaneHost platform routes', () =>
             assert.equal(JSON.parse((await Harness.Send(host, 'GET', path)).body).length, 0, path)
         }
         assert.equal(JSON.parse((await Harness.Send(host, 'GET', '/api/clients')).body).length, 1)
-    })
-})
-
-describe('ControlPlaneHost hive bootstrap with the agent channel on', () =>
-{
-    let host: ControlPlaneHost
-    let parent: string
-
-    beforeEach(async () =>
-    {
-        parent = mkdtempSync(join(tmpdir(), 'cp-bootstrap-'))
-        const root = join(parent, 'static')
-        mkdirSync(root)
-        writeFileSync(join(root, 'index.html'), '<h1>portal</h1>')
-        const directory = new PlatformDirectory(
-            new ClientRegistry(join(parent, 'clients.json')),
-            new TenantRegistry(join(parent, 'tenants.json')),
-            new HiveRegistry(join(parent, 'hives.json')),
-            { List: () => [] })
-        await directory.Load()
-        await directory.RecordClient({ id: 'acme', displayName: 'Acme' })
-        const sessions = await HostSessions.With(FakeOperator.Token, FakeOperator.Principal())
-        host = new ControlPlaneHost({ Service: {} as IEnvironmentService, Graphs: {} as IGraphService, PortalRoot: root, Operator: new FakeOperator(), Sessions: sessions.Sessions,
-            Directory: directory, Entitlements: TestEntitlements.Gate(directory), Deployments: await RolloutFixture.Create(parent, directory, new FakeKindFactory()), Provisioning: new FakeProvisioning(directory).AsService(),
-            Observations: RolloutFixture.Observations(parent), Idp: new FakeIdpService(), AgentChannelUrl: 'http://host.docker.internal:7001' })
-        await host.Listen(0, '127.0.0.1')
-    })
-
-    afterEach(async () =>
-    {
-        await host.Close()
-        rmSync(parent, { recursive: true, force: true })
-    })
-
-    it('GET /api/hives/ID/bootstrap -> the secret-free bundle pointed at the channel', async () =>
-    {
-        const provisioned = JSON.parse((await Harness.Send(host, 'POST', '/api/provision', Harness.ProvisionBody())).body)
-        const r = await Harness.Send(host, 'GET', '/api/hives/h1/bootstrap')
-        assert.equal(r.status, 200)
-        const bundle = JSON.parse(r.body)
-        assert.equal(bundle.hiveId, 'h1')
-        assert.equal(bundle.channelUrl, 'http://host.docker.internal:7001')
-        assert.equal(bundle.tokenSecretName, 'pragmatic-hive-h1-agent-token')
-        assert.equal(bundle.hiveSelector, 'pragmatic/hive=h1')
-        assert.ok(!r.body.includes(provisioned.secrets.agentToken))
-    })
-
-    it('GET /api/hives/ID/bootstrap for an unknown hive -> 404, for a malformed id -> 404 (no route matches)', async () =>
-    {
-        assert.equal((await Harness.Send(host, 'GET', '/api/hives/nope/bootstrap')).status, 404)
-        // Ruling (pipeline behaviour changes): a route parameter that does not percent-decode matches no route (404; was 400).
-        assert.equal((await Harness.Send(host, 'GET', '/api/hives/%E0%A4%A/bootstrap')).status, 404)
     })
 })

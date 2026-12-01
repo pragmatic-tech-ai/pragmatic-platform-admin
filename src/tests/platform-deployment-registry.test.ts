@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { HiveLeftError, PlatformDeploymentRegistry } from '../platform-deployment-registry.js'
+import { PlatformDeploymentRegistry } from '../platform-deployment-registry.js'
 import { PlatformDirectory as PlatformDirectoryClass } from '../platform-directory.js'
 import { ClientRegistry } from '../client-registry.js'
 import { TenantRegistry } from '../tenant-registry.js'
@@ -117,28 +117,6 @@ class Fx
         }
     }
 }
-
-test('a hive its customer left is never registered again', async () =>
-{
-    const dir = await mkdtemp(join(tmpdir(), Fx.Prefix))
-    try
-    {
-        const directory = new PlatformDirectoryClass(new ClientRegistry(join(dir, Fx.ClientsFile)), new TenantRegistry(join(dir, Fx.TenantsFile)), new HiveRegistry(join(dir, Fx.HivesFile)), { List: () => [] })
-        await directory.Load()
-        await directory.RecordClient({ id: Fx.ClientId, displayName: Fx.ClientId })
-        await directory.CreateTenant({ id: Fx.TenantA, clientId: Fx.ClientId, displayName: Fx.TenantA })
-        await directory.CreateHive({ id: Fx.HiveA, tenantId: Fx.TenantA, displayName: Fx.HiveA, cluster: { backend: HiveBackend.Local, mode: InfraMode.Attach }, registry: { mode: InfraMode.Attach } })
-        const registry = await RolloutFixture.Create(dir, directory, new HiveOrchestratorFactoryClass())
-        await registry.RegisterHive(Fx.HiveA)
-        await directory.MarkHiveLeft(Fx.HiveA)
-        await assert.rejects(registry.RegisterHive(Fx.HiveA), HiveLeftError)
-        await assert.rejects(registry.CommitAgentToken(Fx.HiveA, registry.NewAgentToken()), HiveLeftError)
-    }
-    finally
-    {
-        await rm(dir, { recursive: true, force: true })
-    }
-})
 
 test('Publish then ManifestsFor only after Gate; Ungate removes; duplicate rejected', async () =>
 {
@@ -334,73 +312,23 @@ test('rollback re-selects an older version', async () =>
     })
 })
 
-test('machine token is hashed, verified, and never leaked in errors', async () =>
+test('DeregisterHive removes a prior registration and is a no-op for an unknown hive', async () =>
 {
     await Fx.Run(async (reg, registrations) =>
     {
-        await assert.rejects(reg.VerifyAgentToken(Fx.HiveA, Fx.Wrong), HiveNotRegisteredError)
-        const token = await reg.RegisterHive(Fx.HiveA)
-        assert.ok(token.length > 0)
-        const stored = registrations.Get(Fx.HiveA)!
-        assert.notEqual(stored.agentTokenHash, token)
-        await reg.VerifyAgentToken(Fx.HiveA, token)
-        const err = await reg.VerifyAgentToken(Fx.HiveA, Fx.Wrong).then(() => undefined, (e: Error) => e)
-        assert.ok(err instanceof AgentUnauthorizedError)
-        assert.ok(!err.message.includes(token) && !err.message.includes(stored.agentTokenHash) && !err.message.includes(Fx.Wrong))
-    })
-})
-
-test('DeregisterHive removes a prior registration so VerifyAgentToken then fails', async () =>
-{
-    await Fx.Run(async reg =>
-    {
-        const token = await reg.RegisterHive(Fx.HiveA)
-        await reg.VerifyAgentToken(Fx.HiveA, token)
+        await registrations.Put({ id: Fx.HiveA, hiveId: Fx.HiveA, agentTokenHash: 'h', registeredAt: '2026-01-01T00:00:00.000Z' })
+        assert.ok(registrations.Get(Fx.HiveA) !== undefined)
         await reg.DeregisterHive(Fx.HiveA)
-        await assert.rejects(reg.VerifyAgentToken(Fx.HiveA, token), HiveNotRegisteredError)
+        assert.equal(registrations.Get(Fx.HiveA), undefined)
         await assert.doesNotReject(reg.DeregisterHive(Fx.NoHive))
     })
 })
-
-test('NewAgentToken mints without registering; CommitAgentToken then makes it the only valid one', async () =>
-{
-    await Fx.Run(async reg =>
-    {
-        const old = await reg.RegisterHive(Fx.HiveA)
-        const fresh = reg.NewAgentToken()
-        assert.ok(fresh.length > 0)
-        assert.notEqual(fresh, old)
-        // Minted but not committed: the old token still verifies, the new one does not.
-        await reg.VerifyAgentToken(Fx.HiveA, old)
-        await assert.rejects(reg.VerifyAgentToken(Fx.HiveA, fresh), AgentUnauthorizedError)
-        await reg.CommitAgentToken(Fx.HiveA, fresh)
-        await reg.VerifyAgentToken(Fx.HiveA, fresh)
-        await assert.rejects(reg.VerifyAgentToken(Fx.HiveA, old), AgentUnauthorizedError)
-    })
-})
-
 test('SelectTarget on an unknown hive throws UnknownHiveError', async () =>
 {
     await Fx.Run(async reg =>
     {
         await reg.Publish(Fx.V1, Fx.Image(Fx.V1))
         await assert.rejects(reg.SelectTarget(Fx.NoHive, Fx.V1), UnknownHiveError)
-    })
-})
-
-test('VerifyAgentToken rejects empty and garbage tokens without leaking', async () =>
-{
-    await Fx.Run(async (reg, registrations) =>
-    {
-        await reg.RegisterHive(Fx.HiveA)
-        const stored = registrations.Get(Fx.HiveA)!.agentTokenHash
-        for (const presented of ['', Fx.GarbageChar.repeat(Fx.GarbageLength)])
-        {
-            const err = await reg.VerifyAgentToken(Fx.HiveA, presented).then(() => undefined, (e: Error) => e)
-            assert.ok(err instanceof AgentUnauthorizedError)
-            assert.ok(!err.message.includes(stored))
-            assert.ok(presented === '' || !err.message.includes(presented))
-        }
     })
 })
 

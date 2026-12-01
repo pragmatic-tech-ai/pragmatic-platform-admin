@@ -219,7 +219,7 @@ describe('ServiceAccountIssuerRoutes', () =>
         world = await HiveChannelWorld.Create()
         const never = async (): Promise<never> => { throw new Error('not used') }
         host = new InternalHost(new InternalSettings(0, '127.0.0.1', file), {
-            Agent: { Handle: never } as never, Discovery: { Discover: never } as never, Issuers: world.Issuers,
+            Discovery: { Discover: never } as never, Issuers: world.Issuers,
         })
         await host.Listen()
     })

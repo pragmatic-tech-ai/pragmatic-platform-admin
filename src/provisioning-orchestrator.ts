@@ -1,7 +1,6 @@
 import { RecordId, K8sManifestBuilder, type ClusterSpec, type HiveRecord, type RegistrySpec, type TenantRecord } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
 import { RecordExistsError, RecordKind, TenantClientMismatchError, UnknownClientError, UnknownTenantError, type PlatformDirectory } from './platform-directory.js'
 import type { TenantProvisioningService } from './tenant-provisioning-service.js'
-import type { PlatformDeploymentRegistry } from './platform-deployment-registry.js'
 import type { ClientRecord } from './platform-records.js'
 import { EntitledOperation } from '@pragmatic-tech-ai/pragmatic-entitlements-contract'
 import { OperatorEntitlementGate } from './entitlements/operator-entitlement-gate.js'
@@ -23,7 +22,7 @@ export type ProvisionInput = {
 }
 
 // The Owner's email and password are present only when a new tenant was created.
-export type ProvisionSecrets = { ownerEmail?: string; ownerPassword?: string; agentToken: string }
+export type ProvisionSecrets = { ownerEmail?: string; ownerPassword?: string }
 
 export type ProvisionResult = { client: ClientRecord; tenant: TenantRecord; hive: HiveRecord; secrets: ProvisionSecrets }
 
@@ -51,21 +50,18 @@ class CompletedSteps
     public tenantAttempted = false
     public tenant = false
     public hive = false
-    public registration = false
 }
 
 export class ProvisioningOrchestrator
 {
     private static readonly TenantPrefix = 'tenant:'
     private static readonly HivePrefix = 'hive:'
-    private static readonly RegistrationPrefix = 'registration:'
     private static readonly IdpRealmPrefix = 'idp-realm:'
     private static readonly UnknownCause = 'UnknownError'
 
     public constructor(
         private readonly directory: PlatformDirectory,
         private readonly provisioning: TenantProvisioningService,
-        private readonly deployments: PlatformDeploymentRegistry,
         private readonly entitlements: OperatorEntitlementGate = OperatorEntitlementGate.DenyAll()
     )
     {
@@ -94,9 +90,7 @@ export class ProvisioningOrchestrator
                 trustRootRef: input.hive.trustRootRef
             })
             completed.hive = true
-            const agentToken = await this.deployments.RegisterHive(input.hive.id)
-            completed.registration = true
-            return { client, tenant, hive, secrets: { ...secrets, agentToken } }
+            return { client, tenant, hive, secrets }
         }
         catch (e)
         {
@@ -107,7 +101,7 @@ export class ProvisioningOrchestrator
 
     // Provisions the tenant with its first Owner, or returns the existing one
     // (no Owner secrets then; rollback never touches it).
-    private async TenantFor(input: ProvisionInput, completed: CompletedSteps): Promise<{ tenant: TenantRecord; secrets: Omit<ProvisionSecrets, 'agentToken'> }>
+    private async TenantFor(input: ProvisionInput, completed: CompletedSteps): Promise<{ tenant: TenantRecord; secrets: ProvisionSecrets }>
     {
         if (input.tenant.existing === true)
         {
@@ -166,10 +160,6 @@ export class ProvisioningOrchestrator
     {
         const rolledBack: string[] = []
         const residue: string[] = []
-        if (completed.registration)
-        {
-            await this.Compensate(ProvisioningOrchestrator.RegistrationPrefix + input.hive.id, () => this.deployments.DeregisterHive(input.hive.id), rolledBack, residue)
-        }
         if (completed.hive)
         {
             await this.Compensate(ProvisioningOrchestrator.HivePrefix + input.hive.id, () => this.directory.DeleteHive(input.hive.id), rolledBack, residue)

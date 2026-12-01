@@ -8,7 +8,7 @@ import { HiveRegistry } from '../hive-registry.js'
 import { UnsupportedBackendError, IdpAdminClient, HiveBackend, InfraMode, type HiveRecord, type EnvRuntimeContext, type IdpRecord } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
 import { IdpRegistry } from '../idp-registry.js'
 import { IdpService } from '../idp-service.js'
-import { NoInfraTarget, NoInfraTargetBackendError, NoInfraTargetError, NoTargetEnvironmentRuntime, NoTargetHiveOrchestratorFactory, NoTargetIdpDriver } from '../no-infra-target.js'
+import { NoInfraTarget, NoInfraTargetBackendError, NoInfraTargetError, NoTargetEnvironmentRuntime, NoInfraTargetOrchestrators, NoTargetIdpDriver } from '../no-infra-target.js'
 import { ControlPlaneServer } from '../server.js'
 import { PlatformDirectory } from '../platform-directory.js'
 import { TenantProvisioningService } from '../tenant-provisioning-service.js'
@@ -48,7 +48,7 @@ describe('No infrastructure target (D28 interim)', () =>
 
     it('the orchestrator factory refuses every hive with an UnsupportedBackendError carrying the message', () =>
     {
-        const factory = new NoTargetHiveOrchestratorFactory()
+        const factory = new NoInfraTargetOrchestrators()
         for (const hive of [NoTargetFixture.Hive(HiveBackend.Local, InfraMode.Attach), NoTargetFixture.Hive(HiveBackend.Local, InfraMode.Provision), NoTargetFixture.Hive(HiveBackend.Gke, InfraMode.Attach)])
         {
             assert.throws(() => factory.For(hive), (e: Error) =>

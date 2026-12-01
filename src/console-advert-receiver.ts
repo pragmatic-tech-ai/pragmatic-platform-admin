@@ -42,7 +42,7 @@ export interface IConsoleAdvertDirectory
     GetHive(id: string): HiveRecord | undefined
 }
 
-/** The time of a tenant's last operator Owner reset of its in-hive console (ConsoleOwnerResets); undefined when none. */
+/** The time of a tenant's last operator Owner reset of its in-hive console (an Owner reset record); undefined when none. */
 export interface IOwnerResetSource
 {
     Of(tenantId: string): string | undefined

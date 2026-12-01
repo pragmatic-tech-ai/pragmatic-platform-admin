@@ -1,6 +1,7 @@
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { MasterKeyFile, TenantPlaneComposer } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
+import { MasterKeyFile } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
+import { ConsoleEnv } from '../console-env.js'
 import { PlatformAdminDatabase } from '../platform-admin-database.js'
 import { PlatformAdminImport, PlatformAdminImportRefusedError } from '../platform-admin-import.js'
 
@@ -70,7 +71,7 @@ export class AdminImportBin
         let database: PlatformAdminDatabase | undefined
         try
         {
-            const keyFile = env[B.MasterKeyEnvVar]?.trim() || join(args.DataRoot, TenantPlaneComposer.MasterKeyFileName)
+            const keyFile = env[B.MasterKeyEnvVar]?.trim() || join(args.DataRoot, ConsoleEnv.MasterKeyFileName)
             const masterKey = MasterKeyFile.Load(keyFile)
             database = await PlatformAdminDatabase.Open(env)
             const report = await new PlatformAdminImport(args.DataRoot, database, masterKey).Run(args.Force)

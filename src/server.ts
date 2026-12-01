@@ -10,7 +10,7 @@ import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { mkdir, rename, writeFile } from 'node:fs/promises'
 import { isIP } from 'node:net'
 import { dirname, join, resolve } from 'node:path'
-import { TenantIdpMode, TenantAccountIndex, UserSeeder, AdminProxy, WsAdminConnector, type IEnvironmentService, HiveOrchestratorFactory, ClusterTunnelPool, EnvironmentEndpoints, ManifestRegistry, AdoptionLedgerRegistry, ConsoleFingerprintKeys, type ITenantEmailDomains, EnvironmentPlacement, BundleBuilderAdapter, UserSeederAdapter, DockerEnvironmentRuntime, EnvironmentRuntimeResolver, InClusterEnvironmentRuntime, EnvironmentRegistry, InClusterRegistry, K8sManifestBuilder, EnvironmentService, GraphService, NetPortProbe, PortAllocator, type IIdpService, IdpAdminClient, TenantSessions, TenantPrincipalSessions, MasterKeyFile, TenantPlaneComposer } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
+import { TenantAccountIndex, UserSeeder, type IEnvironmentService, HiveOrchestratorFactory, ManifestRegistry, AdoptionLedgerRegistry, ConsoleFingerprintKeys, type ITenantEmailDomains, EnvironmentPlacement, BundleBuilderAdapter, UserSeederAdapter, EnvironmentRuntimeResolver, InClusterEnvironmentRuntime, EnvironmentRegistry, InClusterRegistry, K8sManifestBuilder, EnvironmentService, GraphService, NetPortProbe, PortAllocator, type IIdpService, IdpAdminClient, TenantSessions, TenantPrincipalSessions, MasterKeyFile } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
 import { SealedSecretStore } from './sealed-secret-store.js'
 import { LocalDesktopDiscoveryBackend } from './desktop-discovery-backend.js'
 import { DesktopDiscoveryEndpoint } from '@pragmatic-tech-ai/pragmatic-platform-link'
@@ -35,7 +35,9 @@ import { EnrolmentCodeRegistry, SqlEnrolmentCodeLookup } from './enrolment/enrol
 import { PlacementRegistry } from './placement/placement-registry.js'
 import { PlacementStore } from './placement/placement-record.js'
 import { InfraTargetMode, InfraTargetModes } from './infra-target-mode.js'
-import { NoTargetEnvironmentRuntime, NoTargetHiveOrchestratorFactory, NoTargetIdpDriver } from './no-infra-target.js'
+import { NoInfraTargetOrchestrators, NoTargetEnvironmentRuntime, NoTargetIdpDriver } from './no-infra-target.js'
+import { RefusingEnvironmentAdmin } from './refusing-environment-admin.js'
+import { ConsoleEnv } from './console-env.js'
 import { HostedHiveOrchestratorFactory } from './hosted-hive-orchestrator-factory.js'
 import { HostedKubeconfig } from './hosted-kubeconfig.js'
 import { PrivateKubeconfig, type IClusterCredentialSource } from './hosted-cluster-kubectl.js'
@@ -49,34 +51,21 @@ import { PlatformSealingKey } from './hosts/platform-sealing-key.js'
 import { CatalogueOfferedReleases } from './placement/offered-releases.js'
 import { PlacementHiveLink } from './placement/placement-hive-link.js'
 import { PlacementQueueStore } from './placement/placement-queue.js'
-import { DevPlatformImages, PlatformImages, ReleasePlatformImages, type IPlatformImages } from './platform-images.js'
 import { fileURLToPath } from 'node:url'
-import { DockerEnv } from './environments/seed/docker.js'
 import { ControlPlaneHost } from './control-plane-host.js'
 import { PlatformHiveOrchestratorFactory } from './platform-hive-orchestrator-factory.js'
-import { constants as osConstants } from 'node:os'
-import { NodeProcessSpawner, SystemInstallClock } from '@pragmatic-tech-ai/pragmatic-kube'
 import { GatingRegistry } from './gating-record.js'
 import { SelectionRegistry } from './selection-record.js'
-import { LocalAgentChannelBackend } from './local-agent-channel-backend.js'
 import { HiveObservationRegistry } from './hive-observation-record.js'
-import { HiveAgentInstaller } from './hive-agent-installer.js'
-import { HiveAgentUninstaller } from './hive-agent-uninstaller.js'
 import { ConsoleAdvertRegistry } from './console-advert-registry.js'
 import { ConsoleAdvertReceiver } from './console-advert-receiver.js'
-import { ConsoleOwnerResets } from './console-owner-resets.js'
 import { ConsoleDomainApprovals } from './console-domain-approvals.js'
 import { PlatformEmailDomains } from './platform-email-domains.js'
 import { DomainVerificationRechecker } from './domain-verification-rechecker.js'
 import { DomainTxtVerifier, NodeTxtResolver } from './txt-resolver.js'
-import { DevCertificateAuthority } from './dev-certificate-authority.js'
-import { InHiveIdpAdmin } from './in-hive-idp-admin.js'
-import { TenantAdminBootstrap } from './tenant-admin-bootstrap.js'
-import { PlatformConsoleImageApproval, TenantConsoleInstaller } from './tenant-console-installer.js'
 import { RolloutRegistrationRegistry } from './rollout-registration-record.js'
 import { ReleasePolicyRegistry } from './release-policy-record.js'
 import { PlatformDeploymentRegistry } from './platform-deployment-registry.js'
-import { DockerEnvAdapter } from './docker-env-port.js'
 import { ClientRegistry } from './client-registry.js'
 import { HiveRegistry } from './hive-registry.js'
 import { PlatformDirectory } from './platform-directory.js'
@@ -87,7 +76,7 @@ import { KeyStores } from './key-stores.js'
 import { PinnedKeyStore } from './pinned-key-store.js'
 import { ManifestSigner, type IManifestSigner } from './manifest-signer.js'
 import { PlatformImageSigner, PlatformSigningKey } from './platform-signing-key.js'
-import { DockerImageDigest, RegistryRefImageDigest } from './image-digest.js'
+import { RegistryRefImageDigest } from './image-digest.js'
 import { FileSignatureStore } from './signature-store.js'
 import { PlatformAdminDatabase, PlatformAdminRegistry } from './platform-admin-database.js'
 import { OperatorSessions } from './operator-sessions.js'
@@ -96,15 +85,12 @@ import { OperatorOidcSignIn } from './operator-sign-in/operator-oidc-sign-in.js'
 import { OperatorDirectory } from './operator-sign-in/operator-directory.js'
 import { PlatformAdminImport } from './platform-admin-import.js'
 import { OperatorIdentity } from './operator-identity.js'
-import { ExecFileDockerExec, IdpContainerEnv } from './idp-container-env.js'
 import { IdpRegistry } from './idp-registry.js'
-import { DockerIdpDriver } from './docker-idp-driver.js'
 import { IdpService } from './idp-service.js'
 import { TenantProvisioningService } from './tenant-provisioning-service.js'
 import { AuditTrail, OidcRelyingParty } from '@pragmatic-tech-ai/pragmatic-app-host'
 import { ControlPlaneRoles, ControlPlaneStart, type IControlPlaneListenerStarts } from './control-plane-role.js'
 import { ReleaseCatalogConfig, type IReleaseServices } from './release/release-catalog-config.js'
-import { ConsoleReleaseDescriptors } from './console-release-descriptors.js'
 import { PlatformReleaseCountersigner, type IReleaseCountersigner } from './release/release-countersigner.js'
 import type { ReleasePoll } from './release/release-poll.js'
 
@@ -169,11 +155,8 @@ export class ControlPlaneServer
     private static readonly LocalhostName = 'localhost'
     private static readonly BadAdminBindPrefix = 'Invalid PRAGMATIC_ADMIN_BIND (expected an IP address or localhost): '
     private static readonly ExitEvent = 'exit'
-    private static readonly ShutdownSignals: readonly NodeJS.Signals[] = ['SIGINT', 'SIGTERM']
-    private static readonly SignalExitBase = 128
     private static readonly DefaultPort = 7000
-    public static readonly IdpPortFloor = 12100
-    private static readonly MaxPort = TenantPlaneComposer.MaxPort
+    private static readonly MaxPort = ConsoleEnv.MaxPort
     private static readonly BadPortPrefix = 'Invalid PRAGMATIC_ADMIN_PORT: '
     private static readonly DataDir = 'data'
     private static readonly DataRootEnvVar = 'PRAGMATIC_ADMIN_DATA_ROOT'
@@ -229,6 +212,8 @@ export class ControlPlaneServer
         // state is touched. The agent-channel port only names the edge's channel in hive bundles: the console never listens on it.
         ControlPlaneRoles.RequireConsole(ControlPlaneRoles.Of(process.env))
         ControlPlaneServer.RequireNoRetiredTenantPlaneSettings(process.env)
+        // Read before any state is touched: the retired `local` refuses the start, naming its replacement.
+        const infra = InfraTargetModes.Parse(process.env)
         const agentChannelPort = ControlPlaneServer.ParseAgentChannelPort(process.env[ControlPlaneServer.AgentChannelPortEnvVar])
         const here = dirname(fileURLToPath(import.meta.url))
         const dataRoot = ControlPlaneServer.DataRootOf(process.env, here)
@@ -252,23 +237,18 @@ export class ControlPlaneServer
         const sealingKey = PlatformSealingKey.Of(process.env)
         // No per-call kubeconfig of a previous process survives it (one that died mid-call left its directory).
         await PrivateKubeconfig.Sweep()
-        // Only `local` has a Docker engine. `none` (no target) and `hosted` (registered clusters on our machines, pushed over
-        // the mesh) wire every docker/kind seam to a refusing stand-in (environments, IdP), read image digests from registry
-        // references only, and keep tenants as records whose sign-in lives in their home hive.
-        const infra = InfraTargetModes.Parse(process.env)
+        // `none` (no target) wires every container seam to a refusing stand-in (environments, IdP) and drives no hive; `hosted`
+        // (registered clusters on our machines, pushed over the mesh) drives them by their own credential. Image digests are
+        // read from registry references only, and tenants are records whose sign-in lives in their home hive.
         console.log(ControlPlaneServer.InfraTargetLogPrefix + infra)
-        const hosted = infra === InfraTargetMode.Hosted
-        const noDocker = infra !== InfraTargetMode.Local
-        if (hosted)
+        if (infra === InfraTargetMode.Hosted)
         {
             // Before anything spawns kubectl: every child inherits KUBECONFIG from here.
             HostedKubeconfig.Apply(process.env)
         }
-        const tenantIdpMode = noDocker ? TenantIdpMode.InHive : TenantIdpMode.Central
-        const docker = new DockerEnvAdapter(new DockerEnv())
-        const hostRuntime = noDocker ? new NoTargetEnvironmentRuntime() : undefined
-        const registry = new EnvironmentRegistry(await database.Map(PlatformAdminRegistry.Environments), hostRuntime ?? docker)
-        const digests: IImageDigest = noDocker ? new RegistryRefImageDigest() : new DockerImageDigest()
+        const hostRuntime = new NoTargetEnvironmentRuntime()
+        const registry = new EnvironmentRegistry(await database.Map(PlatformAdminRegistry.Environments), hostRuntime)
+        const digests: IImageDigest = new RegistryRefImageDigest()
         await registry.Load()
         await registry.Reconcile()
         const clients = new ClientRegistry(await database.Map(PlatformAdminRegistry.Clients))
@@ -285,22 +265,17 @@ export class ControlPlaneServer
         // One key store for every signer: the signing-key file (if any) is read once, here.
         const keys = KeyStores.Of(dataRoot, process.env, ControlPlaneServer.SigningKeyRefOf(process.env))
         const signing = await ControlPlaneServer.PlatformSigningOf(process.env, dataRoot, directory, signatures, keys, digests)
-        const allocator = new PortAllocator(TenantPlaneComposer.EnvPortFloor, new NetPortProbe())
+        const allocator = new PortAllocator(ConsoleEnv.EnvPortFloor, new NetPortProbe())
         const bundle = new BundleBuilderAdapter()
         const seeder = new UserSeederAdapter(new UserSeeder())
-        const proxy = new AdminProxy(new WsAdminConnector())
+        const proxy = new RefusingEnvironmentAdmin()
         const manifests = new ManifestRegistry(await database.Map(PlatformAdminRegistry.Manifests))
-        const platformImages = ControlPlaneServer.PlatformImagesOf(infra, manifests, process.env)
-        const idpService = new IdpService(new IdpRegistry(await database.Map(PlatformAdminRegistry.Idps)), noDocker
-            ? new NoTargetIdpDriver()
-            : new DockerIdpDriver(new PortAllocator(ControlPlaneServer.IdpPortFloor, new NetPortProbe()), new IdpContainerEnv(new ExecFileDockerExec()), dataRoot, ControlPlaneServer.DockerIdpImageOf(platformImages)))
+        const idpService = new IdpService(new IdpRegistry(await database.Map(PlatformAdminRegistry.Idps)), new NoTargetIdpDriver())
         const orchestrators = ControlPlaneServer.OrchestratorsOf(infra, dataRoot, digests, signatures, sealed)
         const placement = new EnvironmentPlacement(directory)
-        // In-cluster environments are reached through pooled kubectl port-forwards; every tunnel dies with the process.
-        const tunnels = new ClusterTunnelPool()
-        ControlPlaneServer.CloseOnShutdown(tunnels)
-        const endpoints = new EnvironmentEndpoints(orchestrators, directory, tunnels, new NodeProcessSpawner())
-        const service = new EnvironmentService(registry, allocator, new EnvironmentRuntimeResolver(hostRuntime ?? new DockerEnvironmentRuntime(docker, bundle), new InClusterEnvironmentRuntime(orchestrators, placement, directory, bundle, signing.PlatformSigner), directory, orchestrators), seeder, dataRoot, proxy, directory, idpService, conn => new IdpAdminClient(conn), ControlPlaneServer.UiDeployerOf(orchestrators, registry, keys), endpoints, tenantIdpMode)
+        // The platform never acts as an environment's Owner: no tunnel pool, no admin connection (an environment's accounts and
+        // graphs are administered from its own hive's console), so an in-cluster environment has no reach from here.
+        const service = new EnvironmentService(registry, allocator, new EnvironmentRuntimeResolver(hostRuntime, new InClusterEnvironmentRuntime(orchestrators, placement, directory, bundle, signing.PlatformSigner), directory, orchestrators), seeder, dataRoot, proxy, directory, idpService, conn => new IdpAdminClient(conn), ControlPlaneServer.UiDeployerOf(orchestrators, registry, keys))
         const graphService = new GraphService(registry, proxy, service)
         const portalRoot = ControlPlaneServer.PortalRootOf(process.env, here)
         const audit = await database.Audit()
@@ -313,9 +288,7 @@ export class ControlPlaneServer
         const accountIndex = new TenantAccountIndex(await database.Map(PlatformAdminRegistry.TenantAccounts))
         const adverts = new ConsoleAdvertRegistry(await database.Map(PlatformAdminRegistry.ConsoleAdverts))
         const approvals = new ConsoleDomainApprovals(await database.Map(PlatformAdminRegistry.ConsoleDomainApprovals))
-        // Operator Owner resets of in-hive consoles: recorded by the console installer, answered to the console in its advert.
-        const ownerResets = new ConsoleOwnerResets(await database.Map(PlatformAdminRegistry.ConsoleOwnerResets))
-        await Promise.all([manifests.Load(), gating.Load(), selections.Load(), observations.Load(), registrations.Load(), policies.Load(), ledger.Load(), accountIndex.Load(), adverts.Load(), approvals.Load(), ownerResets.Load()])
+        await Promise.all([manifests.Load(), gating.Load(), selections.Load(), observations.Load(), registrations.Load(), policies.Load(), ledger.Load(), accountIndex.Load(), adverts.Load(), approvals.Load()])
         await accountIndex.BackfillFrom(directory)
         // Each pulling hive's signed intents (C3.4), signed under the platform signing key (the trust root hives adopted).
         const intentStore = new IntentStore(await database.Map(PlatformAdminRegistry.HiveIntents))
@@ -329,7 +302,7 @@ export class ControlPlaneServer
         // Release images are countersigned by their registry digest (never a local docker id), into the same signature store.
         const countersigner = new PlatformReleaseCountersigner(ControlPlaneServer.ImageSignerOf(keys, new RegistryRefImageDigest(), signatures), signing.PlatformSigner.KeyRef, signatures)
         // The repository root (src/ or dist/ sits directly under it): the shipped release-keys/ trust folder lives there.
-        const releases = ControlPlaneServer.ReleasesOf(process.env, join(here, TenantPlaneComposer.ParentSegment), deployments, countersigner)
+        const releases = ControlPlaneServer.ReleasesOf(process.env, join(here, ConsoleEnv.ParentSegment), deployments, countersigner)
         const agentChannelUrlRaw = process.env[ControlPlaneServer.AgentChannelUrlEnvVar]
         const agentChannelUrl = ControlPlaneServer.AgentChannelUrl(agentChannelPort, agentChannelUrlRaw)
         const agentChannelUrlSet = agentChannelUrlRaw !== undefined && agentChannelUrlRaw !== ''
@@ -369,14 +342,11 @@ export class ControlPlaneServer
             Releases: deployments, Registrations: deployments, Reports: observations, Adverts: adverts, Intents: intentPublisher,
             Activity: new AuditTrail(audit, { MaxTargetLength: ControlPlaneHost.MaxAuditTargetLength }),
         })
-        const agentBackend = ControlPlaneServer.AgentChannelBackendOf(deployments, directory, adverts, ownerResets, emailDomains)
         // One tenant session layer for the Owner password reset (which ends the Owner's sessions), over the console's own session tables.
         const tenantSessions = new TenantSessions(await database.SessionRepositories(), opts.secureCookie)
         const principalSessions = new TenantPrincipalSessions(tenantSessions.Store)
-        const provisioning = new TenantProvisioningService(idpService, directory, conn => new IdpAdminClient(conn), principalSessions, accountIndex, tenantIdpMode)
-        // Installs a Local hive's agent through the same cluster access the orchestrators already hold; off with the channel.
-        const agentInstaller = new HiveAgentInstaller(directory, orchestrators, deployments, observations, agentChannelUrl, new SystemInstallClock(), HiveAgentInstaller.DefaultTiming, platformImages)
-        // Console keys and the dev CA are sealed under the master key; discovery and the console installer share one fingerprint-key source.
+        const provisioning = new TenantProvisioningService(idpService, directory, conn => new IdpAdminClient(conn), principalSessions, accountIndex, true)
+        // Console keys are sealed under the master key; discovery reads them through one fingerprint-key source.
         const fingerprintKeys = new ConsoleFingerprintKeys(sealed)
         const discoveryBackend = new LocalDesktopDiscoveryBackend(accountIndex, directory,
             adverts, fingerprintKeys, approvals, registry)
@@ -398,26 +368,21 @@ export class ControlPlaneServer
         const exchange = internalSettings === undefined ? undefined : await HiveChannel.Compose({
             Session: database.Session, Hives: directory, Intents: intents, Sequences: intentSequences, Codes: codes, Observations: observations, Keys: keys, KeyRef: signing.PlatformSigner.KeyRef, ChannelUrl: agentChannelUrl,
             Hosts: hostChannel, Issuers: issuers, Names: hiveNames, ...(hiveDns === undefined ? {} : { Dns: hiveDns }), ...(dnsChallenges === undefined ? {} : { Challenges: dnsChallenges }), RegistryGrants: true,
-            Adverts: new ConsoleAdvertReceiver(directory, adverts, undefined, ownerResets, emailDomains),
+            Adverts: new ConsoleAdvertReceiver(directory, adverts, undefined, undefined, emailDomains),
         })
         const internalStart = internalSettings === undefined ? undefined
             : new InternalHost(internalSettings, {
-                Agent: agentBackend, Discovery: discoveryBackend, Sink: entitlements, Customer: customerApi, Exchange: exchange, Issuers: issuers, ...(exchange === undefined ? {} : { Tunnels: new TunnelAdmission(exchange, hiveNames) }), Registry: new RegistryAuthorizer(directory, deployments, observations),
+                Discovery: discoveryBackend, Sink: entitlements, Customer: customerApi, Exchange: exchange, Issuers: issuers, ...(exchange === undefined ? {} : { Tunnels: new TunnelAdmission(exchange, hiveNames) }), Registry: new RegistryAuthorizer(directory, deployments, observations),
                 Verifier: internalSettings.Central === undefined ? undefined : CentralLoginVerifiers.Create(internalSettings.Central),
             })
-        // Installs a Local hive's tenant console through the same cluster access.
-        const consoleInstaller = new TenantConsoleInstaller(directory, orchestrators, new TenantAdminBootstrap(deployments), fingerprintKeys,
-            new DevCertificateAuthority(join(dataRoot, DevCertificateAuthority.DirName), sealed), new InHiveIdpAdmin(orchestrators, sealed),
-            new PlatformConsoleImageApproval(signing.PlatformSigner, PlatformHiveOrchestratorFactory.VerifierFor(dataRoot, digests, signatures)),
-            keys, agentChannelUrl, new SystemInstallClock(), adverts, ownerResets, platformImages, ControlPlaneServer.ConsoleDescriptorsOf(platformImages, releases))
         // Daily DNS re-check of verified domains (after approvals.Load; its interval timer is unref'd, so no shutdown hook).
         new DomainVerificationRechecker(approvals, domainVerifier).Start()
         const host = new ControlPlaneHost({
             Service: service, Graphs: graphService, PortalRoot: portalRoot, Operator: operator, Sessions: sessions,
             Directory: directory, Deployments: deployments, Provisioning: provisioning, Observations: observations,
-            TrustedProxy: opts.trustedProxy, AllowedHosts: opts.allowedHosts, Audit: audit, Idp: idpService, AgentChannelUrl: agentChannelUrl,
-            AgentInstaller: agentInstaller, AgentUninstaller: new HiveAgentUninstaller(orchestrators), Discovery: discovery, ConsoleInstaller: consoleInstaller,
-            Adverts: adverts, Approvals: approvals, EmailDomains: emailDomains, Releases: releases?.Refresher, PlatformImages: platformImages,
+            TrustedProxy: opts.trustedProxy, AllowedHosts: opts.allowedHosts, Audit: audit, Idp: idpService,
+            Discovery: discovery,
+            Adverts: adverts, Approvals: approvals, EmailDomains: emailDomains, Releases: releases?.Refresher,
             OperatorSignIn: staffSignIn?.SignIn, StaffOperators: staffSignIn?.Directory,
             Entitlements: new OperatorEntitlementGate(entitlements, usage, clientLock),
             Hosts: new HostRoutes(hostRegistry, hostedPlacements, codes),
@@ -482,13 +447,6 @@ export class ControlPlaneServer
         }
     }
 
-    /** The in-process agent channel (registries + console advert receiver) the internal API answers the edge with. */
-    public static AgentChannelBackendOf(deployments: PlatformDeploymentRegistry, directory: PlatformDirectory, adverts: ConsoleAdvertRegistry,
-        ownerResets: ConsoleOwnerResets, emailDomains: PlatformEmailDomains): LocalAgentChannelBackend
-    {
-        return new LocalAgentChannelBackend(deployments, new ConsoleAdvertReceiver(directory, adverts, undefined, ownerResets, emailDomains))
-    }
-
     /**
      * Stops the release poll when the process ends. The SIGINT/SIGTERM handlers CloseOnShutdown installs exit the process,
      * which runs this 'exit' hook too.
@@ -499,49 +457,14 @@ export class ControlPlaneServer
     }
 
     /** The hive drivers for the infra mode: none drives nothing, hosted drives registered clusters (by their own credential, or by
-     *  context for legacy records), local adds kind. */
+     *  context for legacy records). */
     public static OrchestratorsOf(infra: InfraTargetMode, dataRoot: string, digests: IImageDigest, signatures: ISignatureStore, credentials?: IClusterCredentialSource): HiveOrchestratorFactory
     {
-        if (infra === InfraTargetMode.None)
-        {
-            return new NoTargetHiveOrchestratorFactory()
-        }
         if (infra === InfraTargetMode.Hosted)
         {
             return new HostedHiveOrchestratorFactory(undefined, dataRoot, digests, signatures, credentials)
         }
-        return new PlatformHiveOrchestratorFactory(undefined, dataRoot, digests, signatures)
-    }
-
-    /** The image the local Docker IdP runs: the platform images' tenant IdP (local mode only, so the dev image); refuses when there is none. */
-    public static DockerIdpImageOf(images: IPlatformImages): string
-    {
-        const image = images.ImageOf(ReleaseApp.TenantIdp)
-        if (image === undefined)
-        {
-            throw new Error(PlatformImages.NoReleaseMessage)
-        }
-        return image
-    }
-
-    /**
-     * What a console install delivers as the release's component descriptors: those of the release the console's images come
-     * from, read through the release catalogue's registry. None on a development box (its images are no release's) or without
-     * a catalogue (no registry credential): the console then configures itself only.
-     */
-    public static ConsoleDescriptorsOf(images: IPlatformImages, releases: IReleaseServices | undefined): ConsoleReleaseDescriptors | undefined
-    {
-        return releases === undefined || !(images instanceof ReleasePlatformImages) ? undefined : new ConsoleReleaseDescriptors(images, releases.Descriptors)
-    }
-
-    /**
-     * Where the platform's own images come from. Only `local` runs the locally built dev images; `none` and `hosted` offer
-     * the newest verified release by digest (so a bundle or install before any release refuses instead of naming an image
-     * no other cluster can pull), under the registry host the catalogue reads.
-     */
-    public static PlatformImagesOf(infra: InfraTargetMode, manifests: ManifestRegistry, env: NodeJS.ProcessEnv): IPlatformImages
-    {
-        return infra === InfraTargetMode.Local ? new DevPlatformImages() : new ReleasePlatformImages(manifests, ReleaseCatalogConfig.ImageHostOf(env))
+        return new NoInfraTargetOrchestrators()
     }
 
     /**
@@ -560,11 +483,11 @@ export class ControlPlaneServer
         const secure = env[ControlPlaneServer.SecureCookieEnvVar]
         const proxied = env[ControlPlaneServer.TrustedProxyEnvVar]
         return {
-            masterKeyFile: env[ControlPlaneServer.MasterKeyEnvVar] ?? join(dataRoot, TenantPlaneComposer.MasterKeyFileName),
+            masterKeyFile: env[ControlPlaneServer.MasterKeyEnvVar] ?? join(dataRoot, ConsoleEnv.MasterKeyFileName),
             operatorEmail: env[ControlPlaneServer.OperatorEmailEnvVar] ?? ControlPlaneServer.DefaultOperatorEmail,
             initialPassword: password === undefined || password === '' ? undefined : password,
-            secureCookie: TenantPlaneComposer.ReadsTrue(secure),
-            trustedProxy: TenantPlaneComposer.ReadsTrue(proxied),
+            secureCookie: ConsoleEnv.ReadsTrue(secure),
+            trustedProxy: ConsoleEnv.ReadsTrue(proxied),
             allowedHosts: ControlPlaneServer.ParseHostList(env[ControlPlaneServer.AllowedHostsEnvVar]),
         }
     }
@@ -633,7 +556,7 @@ export class ControlPlaneServer
     {
         const C = ControlPlaneServer
         const raw = env[C.PortalDirEnvVar]?.trim() ?? ''
-        const root = raw !== '' ? resolve(raw) : join(here, TenantPlaneComposer.ParentSegment, C.PortalSegment, TenantPlaneComposer.DistSegment)
+        const root = raw !== '' ? resolve(raw) : join(here, ConsoleEnv.ParentSegment, C.PortalSegment, ConsoleEnv.DistSegment)
         if (!existsSync(join(root, C.PortalIndexFile)))
         {
             console.warn(C.PortalMissingWarning + root)
@@ -727,7 +650,7 @@ export class ControlPlaneServer
      * the operator later names another one. Returns one shared image signer and the platform signer built over it.
      */
     public static async PlatformSigningOf(env: NodeJS.ProcessEnv, dataRoot: string, directory: PlatformDirectory, signatures: ISignatureStore,
-        keys: IKeyStore = KeyStores.Of(dataRoot, env, ControlPlaneServer.SigningKeyRefOf(env)), digests: IImageDigest = new DockerImageDigest()): Promise<{ ImageSigner: IImageSigner; PlatformSigner: PlatformImageSigner }>
+        keys: IKeyStore = KeyStores.Of(dataRoot, env, ControlPlaneServer.SigningKeyRefOf(env)), digests: IImageDigest = new RegistryRefImageDigest()): Promise<{ ImageSigner: IImageSigner; PlatformSigner: PlatformImageSigner }>
     {
         const C = ControlPlaneServer
         const keysDir = join(dataRoot, C.KeysDirName)
@@ -796,23 +719,6 @@ export class ControlPlaneServer
             throw new Error(ControlPlaneServer.BadPortPrefix + raw)
         }
         return port
-    }
-
-    /**
-     * Kills every pooled tunnel when the process ends. SIGINT/SIGTERM are handled so the exit hook runs (a signal's
-     * default action skips 'exit'); the process then exits with the conventional 128 + signal number.
-     */
-    public static CloseOnShutdown(tunnels: ClusterTunnelPool): void
-    {
-        process.once(ControlPlaneServer.ExitEvent, () => tunnels.CloseAll())
-        for (const signal of ControlPlaneServer.ShutdownSignals)
-        {
-            process.once(signal, () =>
-            {
-                tunnels.CloseAll()
-                process.exit(ControlPlaneServer.SignalExitBase + osConstants.signals[signal])
-            })
-        }
     }
 
     /** True when this module is the process entry point (not when imported by tests). */

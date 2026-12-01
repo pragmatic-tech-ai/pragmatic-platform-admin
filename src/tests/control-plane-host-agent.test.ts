@@ -90,7 +90,7 @@ class Harness
     }
 }
 
-describe('ControlPlaneHost hive token registration (operator action)', () =>
+describe('ControlPlaneHost refuses a bearer token on operator routes', () =>
 {
     const RolloutPath = '/api/hives/local1/rollout'
     let host: ControlPlaneHost
@@ -118,7 +118,7 @@ describe('ControlPlaneHost hive token registration (operator action)', () =>
         host = new ControlPlaneHost({ Service: {} as IEnvironmentService, Graphs: {} as IGraphService, PortalRoot: root, Operator: new FakeOperator(), Sessions: sessions.Sessions,
             Directory: directory, Entitlements: TestEntitlements.Gate(directory), Deployments: deployments, Provisioning: new FakeProvisioning(directory).AsService(), Observations: RolloutFixture.Observations(parent) })
         await host.Listen(0, '127.0.0.1')
-        token = (JSON.parse((await Harness.Send(host, 'POST', '/api/hives/local1/rollout-registration', { cookie: true })).body) as { token: string }).token
+        token = 'legacy-agent-bearer-token'
         await deployments.Publish('1.0.0', 'img:1')
         await Harness.Send(host, 'POST', '/api/tenants/t1/gating', { cookie: true, body: { version: '1.0.0' } })
     })
@@ -133,12 +133,5 @@ describe('ControlPlaneHost hive token registration (operator action)', () =>
     {
         const auth = 'Bearer ' + token
         assert.equal((await Harness.Send(host, 'GET', RolloutPath, { authorization: auth })).status, 401)
-    })
-
-    it('marks the token-registration response no-store', async () =>
-    {
-        const reply = await Harness.Send(host, 'POST', '/api/hives/local1/rollout-registration', { cookie: true })
-        assert.equal(reply.status, 201)
-        assert.equal(reply.cacheControl, 'no-store')
     })
 })

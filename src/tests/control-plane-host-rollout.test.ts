@@ -352,26 +352,6 @@ describe('ControlPlaneHost rollout routes', () =>
         assert.deepEqual(JSON.parse(status.body), { environments: [] })
     })
 
-    it('reveals the agent token only in the registration response, never in a stored record', async () =>
-    {
-        const reply = await Harness.Send(host, 'POST', '/api/hives/local1/rollout-registration')
-        assert.equal(reply.status, 201)
-        const token = (JSON.parse(reply.body) as { token: string }).token
-        assert.ok(token.length > 0)
-        await deployments.VerifyAgentToken('local1', token)
-        for (const file of readdirSync(parent).filter(f => f.endsWith('.json')))
-        {
-            assert.ok(!readFileSync(join(parent, file), 'utf8').includes(token), file)
-        }
-        const status = await Harness.Send(host, 'GET', '/api/hives/local1/rollout')
-        assert.ok(!status.body.includes(token))
-    })
-
-    it('answers an unknown hive registration with 404', async () =>
-    {
-        assert.equal((await Harness.Send(host, 'POST', '/api/hives/nope/rollout-registration')).status, 404)
-    })
-
     it('challenges an unauthenticated GET /api/manifests with 401', async () =>
     {
         assert.equal((await Harness.Send(host, 'GET', '/api/manifests', undefined, false)).status, 401)
@@ -386,8 +366,7 @@ describe('ControlPlaneHost rollout routes', () =>
             ['GET', '/api/tenants/t1/manifests', undefined],
             ['POST', '/api/tenants/t1/gating', { version: 'v' }],
             ['DELETE', '/api/tenants/t1/gating/v', undefined],
-            ['GET', '/api/hives/local1/rollout', undefined],
-            ['POST', '/api/hives/local1/rollout-registration', undefined]
+            ['GET', '/api/hives/local1/rollout', undefined]
         ]
         for (const [method, path, body] of calls)
         {

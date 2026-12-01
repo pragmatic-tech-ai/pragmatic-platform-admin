@@ -23,7 +23,6 @@ import { RolloutRegistrationRegistry } from './rollout-registration-record.js'
 import { ReleasePolicyRegistry } from './release-policy-record.js'
 import { ConsoleAdvertRegistry } from './console-advert-registry.js'
 import { ConsoleDomainApprovals } from './console-domain-approvals.js'
-import { ConsoleOwnerResets } from './console-owner-resets.js'
 
 /** One registry file of the data root and the table it goes to. */
 class DataRootFile
@@ -65,7 +64,6 @@ export class PlatformAdminDataRoot
         new DataRootFile(PlatformAdminRegistry.TenantAccounts, 'tenant-accounts.json', { RootKey: TenantAccountIndex.RootKey }),
         new DataRootFile(PlatformAdminRegistry.ConsoleAdverts, ConsoleAdvertRegistry.FileName, { RootKey: ConsoleAdvertRegistry.RootKey }),
         new DataRootFile(PlatformAdminRegistry.ConsoleDomainApprovals, ConsoleDomainApprovals.FileName, { RootKey: ConsoleDomainApprovals.RootKey }),
-        new DataRootFile(PlatformAdminRegistry.ConsoleOwnerResets, ConsoleOwnerResets.FileName, {}),
         new DataRootFile(PlatformAdminRegistry.SealedSecrets, SealedSecretStore.FileName, { RootKey: SealedSecretStore.RootKey, RequireRoot: true }),
     ]
     private static readonly ClientsFile = 'clients.json'

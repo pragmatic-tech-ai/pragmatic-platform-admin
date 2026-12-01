@@ -17,7 +17,7 @@ class RoutePolicyFixture
         '/api/environments', '/api/fleet', '/api/activity', '/api/manifests', '/api/policies', '/api/gating', '/api/selections', '/api/rollouts',
         '/api/clients', '/api/clients/c1', '/api/tenants', '/api/tenants/t1', '/api/hives', '/api/hives/h1',
         '/api/tenants/t1/manifests', '/api/tenants/t1/email-domains', '/api/hives/h1/rollout', '/api/hives/h1/health', '/api/hives/h1/observations',
-        '/api/hives/h1/ledger', '/api/hives/h1/bootstrap', '/api/hives/h1/agent-install', '/api/hives/h1/console-install',
+        '/api/hives/h1/ledger',
         '/api/environments/e1/graphs', '/api/environments/e1/graphs/g1', '/api/environments/e1/loaded-graph', '/api/hosts',
     ]
     public static readonly FullOnly: ReadonlyArray<[HttpMethod, string]> = [
@@ -33,8 +33,7 @@ class RoutePolicyFixture
         [HttpMethod.Post, '/api/tenants/t1/policy/hold'], [HttpMethod.Delete, '/api/tenants/t1/policy/hold'],
         [HttpMethod.Put, '/api/hives/h1/policy/channels'], [HttpMethod.Put, '/api/hives/h1/policy/min-version'], [HttpMethod.Delete, '/api/hives/h1/policy/min-version'],
         [HttpMethod.Post, '/api/hives/h1/policy/hold'], [HttpMethod.Delete, '/api/hives/h1/policy/hold'],
-        [HttpMethod.Post, '/api/hives/h1/rollout-registration'], [HttpMethod.Post, '/api/hives/h1/agent-install'], [HttpMethod.Post, '/api/hives/h1/console-install'],
-        [HttpMethod.Post, '/api/hives/h1/console/owner-password'], [HttpMethod.Put, '/api/hives/h1/console'], [HttpMethod.Delete, '/api/hives/h1/console'],
+        [HttpMethod.Put, '/api/hives/h1/console'], [HttpMethod.Delete, '/api/hives/h1/console'],
         [HttpMethod.Post, '/api/environments/e1/graphs'], [HttpMethod.Delete, '/api/environments/e1/graphs/g1'], [HttpMethod.Post, '/api/environments/e1/graphs/g1/promote'],
         [HttpMethod.Post, '/api/hosts/enrolment-code'],
     ]

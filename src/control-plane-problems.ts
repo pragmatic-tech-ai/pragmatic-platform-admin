@@ -6,12 +6,7 @@ import { IdpUnreachableError, OwnerAccountMissingError, OwnerIdpRefusedError, Ow
 import { LastOperatorError, OperatorExistsError, OperatorNotFoundError, OperatorProtectedError, OperatorSelfLockoutError } from './operator-identity.js'
 import { HiveHasEnvironmentsError, InHiveConsoleTakenError, RecordExistsError, TenantClientMismatchError, TenantHasHivesError, UnknownClientError, UnknownTenantError } from './platform-directory.js'
 import { EmailDomainApprovalRefusedError } from './platform-email-domains.js'
-import { HiveLeftError } from './platform-deployment-registry.js'
 import { InvalidHiveConsoleError } from './hive-console-spec.js'
-import { AgentInstallInProgressError, AgentInstallUnavailableError } from './hive-agent-installer.js'
-import { AgentUninstallError, ConsoleUninstallError, HiveClusterDestroyError } from './hive-agent-uninstaller.js'
-import { ConsoleInstallInProgressError, ConsoleInstallUnavailableError, ConsoleNotConfiguredError } from './tenant-console-installer.js'
-import { InHiveIdpUnavailableError } from './in-hive-idp-admin.js'
 import { NoInfraTargetBackendError, NoInfraTargetError } from './no-infra-target.js'
 import { HostedClusterRefMissingError } from './hosted-hive-orchestrator-factory.js'
 import { KubectlError, PortForwardError } from '@pragmatic-tech-ai/pragmatic-kube'
@@ -50,7 +45,6 @@ export class ControlPlaneProblems extends ProblemMapper
             .Register(InvalidEnvironmentNameError, P.CodeBadRequest)
             .Register(EnvironmentNotFoundError, P.CodeNotFound)
             .Register(EnvironmentExistsError, P.CodeConflict)
-            .Register(HiveLeftError, P.CodeConflict)
             .Register(OperatorExistsError, P.CodeConflict)
             .Register(OperatorSelfLockoutError, P.CodeConflict)
             .Register(LastOperatorError, P.CodeConflict)
@@ -102,24 +96,11 @@ export class ControlPlaneProblems extends ProblemMapper
             .RegisterUnmasked(ReleaseRegistryUnavailableError, P.CodeBadGateway)
             .Register(HiveNotRegisteredError, P.CodeNotFound)
             .Register(UnknownHiveError, P.CodeNotFound)
-            .Register(AgentInstallUnavailableError, P.CodeConflict)
-            .Register(AgentInstallInProgressError, P.CodeConflict)
             .Register(InvalidHiveConsoleError, P.CodeBadRequest)
             .Register(InvalidIngressTlsError, P.CodeBadRequest)
             .Register(InHiveConsoleTakenError, P.CodeConflict)
-            .Register(ConsoleNotConfiguredError, P.CodeConflict)
-            .Register(ConsoleInstallUnavailableError, P.CodeConflict)
-            .Register(ConsoleInstallInProgressError, P.CodeConflict)
-            .Register(InHiveIdpUnavailableError, P.CodeConflict)
-            // The hive's cluster refused or could not be reached while its agent was being removed: the operator fixes
-            // cluster access and retries, or deletes anyway. The code lets the portal offer delete anyway for exactly this.
-            .Register(AgentUninstallError, P.CodeConflict, () => ({ code: AgentUninstallError.Code }))
-            // The console (or its environment namespaces) could not be removed: same remedy and code as the agent's removal.
-            .Register(ConsoleUninstallError, P.CodeConflict, () => ({ code: AgentUninstallError.Code }))
             // The tunnel to an in-hive IdP did not open (its pod is down or not ready): unavailable, not a masked server error.
             .Register(PortForwardError, P.CodeUnavailable)
-            // A provisioned hive's kind cluster could not be destroyed (kind / Docker down): fix it and retry, or delete anyway.
-            .Register(HiveClusterDestroyError, P.CodeConflict, () => ({ code: HiveClusterDestroyError.Code }))
             // Owner password reset: state the operator must fix -> 409; an unreachable tenant IdP -> 503 (not masked).
             .Register(OwnerNotRecordedError, P.CodeConflict)
             .Register(TenantIdpMissingError, P.CodeConflict)

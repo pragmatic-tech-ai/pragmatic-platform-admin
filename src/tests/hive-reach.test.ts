@@ -7,16 +7,13 @@ import { join } from 'node:path'
 import { HiveLevel as CustomerHiveLevel } from '@pragmatic-tech-ai/pragmatic-customer-api-contract'
 import { HiveLevel } from '@pragmatic-tech-ai/pragmatic-hive-protocol'
 import { FakeHiveAgent } from '@pragmatic-tech-ai/pragmatic-hive-protocol/testing'
-import { SystemInstallClock } from '@pragmatic-tech-ai/pragmatic-kube'
-import { HiveBackend, InfraMode, UnsupportedBackendError, type HiveRecord } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
+import { HiveBackend, InfraMode, IngressTlsSource, UnsupportedBackendError, type HiveRecord } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
 import { ControlPlaneProblems } from '../control-plane-problems.js'
-import { HiveAgentInstaller } from '../hive-agent-installer.js'
 import { HiveChannelWorld } from '../hive-channel/tests/hive-channel-world.js'
 import { HiveNotPushableError, HiveReach } from '../hive-reach.js'
 import { HostedHiveOrchestratorFactory } from '../hosted-hive-orchestrator-factory.js'
 import { PlatformHiveOrchestratorFactory } from '../platform-hive-orchestrator-factory.js'
 import type { PlatformHiveRecord } from '../platform-records.js'
-import { ConsoleInstallFixture } from './console-install-fakes.js'
 import { ResRecorder } from './res-recorder.js'
 import { IntentRefusal, IntentRefusedError } from '../intents/intent-publisher.js'
 import { IntentSequenceContendedError } from '../intents/sql-intent-sequences.js'
@@ -26,7 +23,11 @@ class ReachCases
 {
     public static Record(level: CustomerHiveLevel | undefined): PlatformHiveRecord
     {
-        const hive: PlatformHiveRecord = { ...ConsoleInstallFixture.Hive('h1'), publicKey: 'key', keyId: 'k1' }
+        const hive: PlatformHiveRecord = {
+            id: 'h1', tenantId: 'acme', displayName: 'h1', cluster: { backend: HiveBackend.Local, mode: InfraMode.Attach }, registry: { mode: InfraMode.Attach, endpoint: '' },
+            createdAt: '2026-01-01T00:00:00.000Z', trustRootRef: 'platform-signing', console: { baseDomain: 'localtest.me', tls: { source: IngressTlsSource.Development } },
+            publicKey: 'key', keyId: 'k1'
+        }
         return level === undefined ? hive : { ...hive, level }
     }
 
@@ -72,23 +73,11 @@ describe('HiveReach', () =>
         }
     })
 
-    it('the console installer refuses an install and an Owner reset on a hive managed by pulls', async () =>
-    {
-        const fixture = await ConsoleInstallFixture.Create()
-        fixture.Hives.set('h1', ReachCases.Record(CustomerHiveLevel.Enrolled))
-        assert.throws(() => fixture.Installer.Start('h1'), ReachCases.NotPushable)
-        await assert.rejects(fixture.Installer.ResetOwnerPassword('h1'), ReachCases.NotPushable)
-        assert.deepEqual(fixture.Kubectl.Calls, [])
-    })
-
-    it('the agent installer, the agent token and a pushed release selection refuse a hive managed by pulls', async () =>
+    it('a pushed release selection refuses a hive managed by pulls', async () =>
     {
         const { world, hiveId } = await ReachCases.EnrolledWorld(HiveLevel.Delegated)
         const dir = mkdtempSync(join(tmpdir(), 'hive-reach-'))
         const deployments = await RolloutFixture.Create(dir, world.Directory, new PlatformHiveOrchestratorFactory(undefined, dir))
-        const installer = new HiveAgentInstaller(world.Directory, new PlatformHiveOrchestratorFactory(undefined, dir), deployments, RolloutFixture.Observations(dir), 'http://agent.test', new SystemInstallClock(), { pollIntervalMs: 5, timeoutMs: 50 })
-        assert.throws(() => installer.Start(hiveId), ReachCases.NotPushable)
-        await assert.rejects(deployments.RegisterHive(hiveId), ReachCases.NotPushable)
         await assert.rejects(deployments.SelectTarget(hiveId, '0.1.0-early.20'), ReachCases.NotPushable)
     })
 

@@ -1,7 +1,6 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { K8sManifestBuilder, type TenantAdminWorkloadSpec, IngressTlsSource, type IngressTls, TenantConsoleAdmission } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
-import { TenantAdminBootstrap } from '../tenant-admin-bootstrap.js'
 import { InClusterIdpSeedSource } from '../in-cluster-idp-seed.js'
 
 class TenantAdminFixture
@@ -293,8 +292,6 @@ describe('K8sManifestBuilder.RenderTenantAdmin console exposure and RBAC', () =>
         assert.equal(K8sManifestBuilder.TenantConsoleIdpCaSecretNameOf('acme'), 'pragmatic-tenant-admin-acme-idp-ca')
         assert.equal(K8sManifestBuilder.TenantConsoleIdpTokenSecretNameOf('acme'), 'pragmatic-tenant-admin-acme-idp-token')
         assert.equal(K8sManifestBuilder.TenantConsoleDevTlsSecretNameOf('acme'), 'pragmatic-tenant-admin-acme-dev-tls')
-        assert.equal(TenantAdminBootstrap.IdpCaSecretNameOf('acme'), K8sManifestBuilder.TenantConsoleIdpCaSecretNameOf('acme'))
-        assert.equal(TenantAdminBootstrap.IdpTokenSecretNameOf('acme'), K8sManifestBuilder.TenantConsoleIdpTokenSecretNameOf('acme'))
     })
 
     it('renders in order: Namespace, SA, console ClusterRole, admission fence, its binding, env ClusterRole, TLS Role, PVC, Deployment, Service, Ingress', () =>

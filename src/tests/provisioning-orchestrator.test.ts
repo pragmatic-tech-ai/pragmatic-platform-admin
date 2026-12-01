@@ -39,35 +39,6 @@ class FaultyDirectory extends PlatformDirectory
 
 }
 
-class FakeDeployments
-{
-    public static readonly Token = 'agent-token-abc123'
-
-    public FailRegister = false
-    public readonly Registered: string[] = []
-    public readonly Deregistered: string[] = []
-
-    public async RegisterHive(id: string): Promise<string>
-    {
-        if (this.FailRegister)
-        {
-            throw new Error(OrchestratorFixture.UnsafeMessage)
-        }
-        this.Registered.push(id)
-        return FakeDeployments.Token
-    }
-
-    public async DeregisterHive(id: string): Promise<void>
-    {
-        this.Deregistered.push(id)
-    }
-
-    public AsRegistry(): PlatformDeploymentRegistry
-    {
-        return this as unknown as PlatformDeploymentRegistry
-    }
-}
-
 class OrchestratorFixture
 {
     public static readonly UnsafeMessage = 'leaky-detail-should-not-surface'
@@ -75,7 +46,6 @@ class OrchestratorFixture
 
     public directory!: FaultyDirectory
     public provisioning!: FakeProvisioning
-    public deployments = new FakeDeployments()
     public orchestrator!: ProvisioningOrchestrator
     public statements = new TestEntitlements()
 
@@ -93,7 +63,7 @@ class OrchestratorFixture
         // The clients ledger's client the provisioning starts from (operators never create clients).
         await f.directory.RecordClient({ id: 'c1', displayName: 'Existing' })
         f.provisioning = new FakeProvisioning(f.directory)
-        f.orchestrator = new ProvisioningOrchestrator(f.directory, f.provisioning.AsService(), f.deployments.AsRegistry(), TestEntitlements.Gate(f.directory, f.statements))
+        f.orchestrator = new ProvisioningOrchestrator(f.directory, f.provisioning.AsService(), TestEntitlements.Gate(f.directory, f.statements))
         return f
     }
 
@@ -143,8 +113,6 @@ test('happy path provisions tenant + hive for the existing client and returns bo
     assert.equal(result.hive.id, 'h1')
     assert.equal(result.secrets.ownerEmail, 'owner@example.com')
     assert.equal(result.secrets.ownerPassword, FakeProvisioning.Password)
-    assert.equal(result.secrets.agentToken, FakeDeployments.Token)
-    assert.deepEqual(f.deployments.Registered, ['h1'])
     assert.ok(f.directory.GetClient('c1'))
     assert.ok(f.directory.GetTenant('t1'))
     assert.ok(f.directory.GetHive('h1'))
@@ -160,8 +128,7 @@ test('an unsafe hive id (=b, "b ") is refused before ANY write', async () =>
         await assert.rejects(() => f.orchestrator.Provision(input), (e: unknown) => e instanceof InvalidRecordIdError && /hive id must be/.test(e.message))
         f.AssertStoresEmpty()
         assert.equal(f.provisioning.Calls.length, 0)
-        assert.equal(f.deployments.Registered.length, 0)
-    }
+        }
 })
 
 test('an existing client is used as is: tenant + hive created, the client untouched', async () =>
@@ -186,7 +153,6 @@ test('an existing tenant is used as is: only the hive is created, no Owner secre
     assert.equal(result.hive.tenantId, 't1')
     assert.equal(result.secrets.ownerPassword, undefined)
     assert.equal(result.secrets.ownerEmail, undefined)
-    assert.equal(result.secrets.agentToken, FakeDeployments.Token)
     assert.equal(f.provisioning.Calls.length, 0)
 })
 
@@ -225,7 +191,6 @@ test('an existing tenant of another client is refused with zero writes', async (
     input.tenant = { existing: true, id: 't1' }
     await assert.rejects(() => f.orchestrator.Provision(input), TenantClientMismatchError)
     assert.equal(f.directory.ListHives().length, 0)
-    assert.equal(f.deployments.Registered.length, 0)
 })
 
 test('duplicate tenant id -> RecordExistsError and ZERO writes', async () =>
@@ -238,7 +203,6 @@ test('duplicate tenant id -> RecordExistsError and ZERO writes', async () =>
     assert.equal(f.directory.ListTenants().length, 1)
     assert.equal(f.directory.ListHives().length, 0)
     assert.equal(f.provisioning.Calls.length, 0)
-    assert.equal(f.deployments.Registered.length, 0)
 })
 
 test('duplicate hive id -> RecordExistsError and ZERO writes', async () =>
@@ -253,7 +217,6 @@ test('duplicate hive id -> RecordExistsError and ZERO writes', async () =>
     assert.equal(f.directory.ListTenants().length, 1)
     assert.equal(f.directory.ListHives().length, 1)
     assert.equal(f.provisioning.Calls.length, 0)
-    assert.equal(f.deployments.Registered.length, 0)
 })
 
 test('CreateHive failure rolls back the tenant and reports residue', async () =>
@@ -274,26 +237,13 @@ test('rolling back a provisioned tenant also forgets its discovery-index account
     assert.deepEqual(f.provisioning.Forgotten, ['t1'])
 })
 
-test('RegisterHive failure rolls back hive + tenant', async () =>
-{
-    const f = await OrchestratorFixture.Create()
-    f.deployments.FailRegister = true
-    const err = await f.CaptureFailure()
-    assert.ok(err.rollback.rolledBack.includes('hive:h1'))
-    assert.ok(err.rollback.rolledBack.includes('tenant:t1'))
-    assert.ok(err.rollback.residue.includes('idp-realm:t1'))
-    f.AssertStoresEmpty()
-})
-
 test('ProvisionFailedError carries no secret', async () =>
 {
     const f = await OrchestratorFixture.Create()
-    f.deployments.FailRegister = true
+    f.directory.FailCreateHive = true
     const err = await f.CaptureFailure()
     const blob = err.message + JSON.stringify(err.rollback)
     assert.ok(!blob.includes(FakeProvisioning.Password))
-    assert.ok(!blob.includes(FakeDeployments.Token))
-    assert.ok(!blob.includes(OrchestratorFixture.UnsafeMessage))
 })
 
 test('tenant provision failure reports idp-realm residue and leaves the client alone', async () =>
@@ -332,6 +282,5 @@ test('a client at its tenant or hive limit, or without a statement, is refused n
         await assert.rejects(() => f.orchestrator.Provision(OrchestratorFixture.Input()), (e: unknown) => e instanceof CustomerApiError && e.Reason === reason)
         f.AssertStoresEmpty()
         assert.equal(f.provisioning.Calls.length, 0)
-        assert.equal(f.deployments.Registered.length, 0)
-    }
+        }
 })

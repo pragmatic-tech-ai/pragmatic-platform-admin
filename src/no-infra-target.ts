@@ -1,4 +1,4 @@
-import { HiveOrchestratorFactory, UnsupportedBackendError, type IHiveOrchestrator, type IdpRecord, type IdpWorkloadRequest, type IdpWorkloadResult, type IIdpWorkloadDriver, NoHostEnvironmentRuntime, type HiveRecord } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
+import { HiveOrchestratorFactory, UnsupportedBackendError, type IHiveOrchestrator, type IdpRecord, type IdpWorkloadRequest, type IdpWorkloadResult, type IIdpWorkloadDriver, type HiveRecord, type EnvRuntimeContext, type EnvEndpoint, type IEnvironmentRuntime, type IContainerProbe, type EnvDefinition, type ILogProcess } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
 
 /** The one sentence every refusal in `PRAGMATIC_ADMIN_INFRA_TARGET=none` mode says (D28 interim). */
 export class NoInfraTarget
@@ -34,8 +34,8 @@ export class NoInfraTargetBackendError extends UnsupportedBackendError
     }
 }
 
-/** Drives no hive: every hive is refused before kubectl or kind is ever spawned. */
-export class NoTargetHiveOrchestratorFactory extends HiveOrchestratorFactory
+/** Drives no hive (`PRAGMATIC_ADMIN_INFRA_TARGET=none`): every hive is refused before kubectl is ever spawned. */
+export class NoInfraTargetOrchestrators extends HiveOrchestratorFactory
 {
     public override For(hive: HiveRecord): IHiveOrchestrator
     {
@@ -56,11 +56,77 @@ export class NoTargetIdpDriver implements IIdpWorkloadDriver
     }
 }
 
-/** Runs no host (Docker) environment: nothing is running, stop passes, every bring-up says there is no target. */
-export class NoTargetEnvironmentRuntime extends NoHostEnvironmentRuntime
+/**
+ * The host slot of the environment runtime resolver. The platform runs no host environment: nothing is running, stop and
+ * teardown pass (there is nothing to stop), and every verb that would bring one up or read its output says there is no
+ * target. An environment on a Hosted hive goes through the in-cluster runtime, never through this one.
+ */
+export class NoTargetEnvironmentRuntime implements IEnvironmentRuntime, IContainerProbe
 {
-    protected override Refusal(_name?: string): Error
+    public PublishesHostPort(): boolean
     {
-        return new NoInfraTargetError()
+        return false
+    }
+
+    public EnsureImage(_def: EnvDefinition): Promise<boolean>
+    {
+        return Promise.reject(new NoInfraTargetError())
+    }
+
+    public BuildCommand(): string
+    {
+        throw new NoInfraTargetError()
+    }
+
+    public Prepare(_ctx: EnvRuntimeContext): Promise<void>
+    {
+        return Promise.reject(new NoInfraTargetError())
+    }
+
+    public BringUp(_ctx: EnvRuntimeContext): Promise<EnvEndpoint>
+    {
+        return Promise.reject(new NoInfraTargetError())
+    }
+
+    public WaitHealthy(_ctx: EnvRuntimeContext): Promise<void>
+    {
+        return Promise.reject(new NoInfraTargetError())
+    }
+
+    public Start(_ctx: EnvRuntimeContext): Promise<EnvEndpoint>
+    {
+        return Promise.reject(new NoInfraTargetError())
+    }
+
+    public async Stop(_ctx: EnvRuntimeContext): Promise<void>
+    {
+    }
+
+    public async Teardown(_ctx: EnvRuntimeContext, _removeData: boolean): Promise<void>
+    {
+    }
+
+    public async RemoveVolume(_ctx: EnvRuntimeContext): Promise<void>
+    {
+    }
+
+    public Logs(_ctx: EnvRuntimeContext): Promise<string>
+    {
+        return Promise.reject(new NoInfraTargetError())
+    }
+
+    public LogStream(_ctx: EnvRuntimeContext, _onData: (chunk: string) => void): ILogProcess
+    {
+        throw new NoInfraTargetError()
+    }
+
+    public async Probe(_ctx: EnvRuntimeContext): Promise<boolean>
+    {
+        return false
+    }
+
+    public async Running(_containerName: string): Promise<boolean>
+    {
+        return false
     }
 }

@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { InternalApiCredential } from '@pragmatic-tech-ai/pragmatic-component'
 import { AgentExchangeLink, AgentExchangeRefusal, ComponentReport, ComponentState, EnvelopeSigner, HiveLevel, HiveReport, MessageKind, Participant, SignedEnvelope } from '@pragmatic-tech-ai/pragmatic-hive-protocol'
 import { FakeHiveAgent } from '@pragmatic-tech-ai/pragmatic-hive-protocol/testing'
-import type { IAgentChannelBackend, IDesktopDiscoveryBackend } from '@pragmatic-tech-ai/pragmatic-platform-link'
+import type { IDesktopDiscoveryBackend } from '@pragmatic-tech-ai/pragmatic-platform-link'
 import { InternalApiRoutes } from '@pragmatic-tech-ai/pragmatic-platform-link'
 import { InternalHost, InternalLink } from '../../internal/internal-host.js'
 import { InternalSettings } from '../../internal/internal-settings.js'
@@ -66,7 +66,7 @@ describe('AgentExchangeRoute', () =>
         bearer = InternalApiCredential.FromFile(secret).Bearer()
         world = await HiveChannelWorld.Create()
         host = new InternalHost(new InternalSettings(0, F.Loopback, secret), {
-            Agent: F.Unused as unknown as IAgentChannelBackend, Discovery: F.Unused as unknown as IDesktopDiscoveryBackend, Exchange: world.Exchange,
+            Discovery: F.Unused as unknown as IDesktopDiscoveryBackend, Exchange: world.Exchange,
         })
         await host.Listen()
     })

@@ -5,15 +5,12 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { HostedClusterRefMissingError, HostedHiveOrchestratorFactory } from '../hosted-hive-orchestrator-factory.js'
 import { HostedKubeconfig } from '../hosted-kubeconfig.js'
-import { UnsupportedBackendError, KubectlHiveOrchestrator, HiveBackend, InfraMode, type HiveRecord, ManifestRegistry } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
+import { UnsupportedBackendError, KubectlHiveOrchestrator, HiveBackend, InfraMode, type HiveRecord } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
 import { NoInfraTargetBackendError } from '../no-infra-target.js'
 import { RegistryRefImageDigest } from '../image-digest.js'
 import { ControlPlaneServer } from '../server.js'
 import { InfraTargetMode } from '../infra-target-mode.js'
-import { DevPlatformImages, ReleasePlatformImages } from '../platform-images.js'
-import { ReleaseApp } from '@pragmatic-tech-ai/pragmatic-release-toolkit'
-import { ConsoleReleaseDescriptors } from '../console-release-descriptors.js'
-import type { IReleaseServices } from '../release/release-catalog-config.js'
+import { InfraTargetModes } from '../infra-target-mode.js'
 
 class HostedFixture
 {
@@ -144,74 +141,27 @@ describe('HostedKubeconfig.Apply', () =>
     })
 })
 
-describe('ControlPlaneServer.PlatformImagesOf', () =>
+describe('ControlPlaneServer.OrchestratorsOf', () =>
 {
-    it('only local runs the dev image; none and hosted offer release images (and refuse until one is verified)', async () =>
+    it('none drives no hive: every hive is refused with the no-target sentence before kubectl is spawned', () =>
     {
-        const dir = mkdtempSync(join(tmpdir(), HostedFixture.FileDirPrefix))
-        try
+        const factory = ControlPlaneServer.OrchestratorsOf(InfraTargetMode.None, join(tmpdir(), HostedFixture.DataDir), new RegistryRefImageDigest(), undefined as never)
+        for (const [backend, mode] of [[HiveBackend.Local, InfraMode.Attach], [HiveBackend.Local, InfraMode.Provision], [HiveBackend.Gke, InfraMode.Attach]] as const)
         {
-            const manifests = new ManifestRegistry(join(dir, HostedFixture.FileName))
-            await manifests.Load()
-            assert.ok(ControlPlaneServer.PlatformImagesOf(InfraTargetMode.Local, manifests, {}) instanceof DevPlatformImages)
-            for (const mode of [InfraTargetMode.None, InfraTargetMode.Hosted])
-            {
-                const images = ControlPlaneServer.PlatformImagesOf(mode, manifests, {})
-                assert.ok(images instanceof ReleasePlatformImages, mode)
-                assert.equal(images.ImageOf(ReleaseApp.HiveAgent), undefined)
-            }
-        }
-        finally
-        {
-            rmSync(dir, { recursive: true, force: true })
+            assert.throws(() => factory.For(HostedFixture.Hive(backend, mode, HostedFixture.Context)), NoInfraTargetBackendError)
         }
     })
-})
 
-describe('ControlPlaneServer.DockerIdpImageOf', () =>
-{
-    it('runs the local Docker IdP from the tenant IdP image of the platform images: in local mode its dev image, never the env server image', () =>
+    it('hosted drives registered clusters, and is the only driving mode', () =>
     {
-        assert.equal(ControlPlaneServer.DockerIdpImageOf(new DevPlatformImages()), 'pragmatic-tenant-idp:dev')
-        assert.notEqual(ControlPlaneServer.DockerIdpImageOf(new DevPlatformImages()), DevPlatformImages.EnvServerImage)
-        const pinned = 'ghcr.io/pragmatic-tech-ai/pragmatic-tenant-idp@sha256:' + 'c'.repeat(64)
-        assert.equal(ControlPlaneServer.DockerIdpImageOf({ ImageOf: app => app === ReleaseApp.TenantIdp ? pinned : undefined }), pinned)
+        const factory = ControlPlaneServer.OrchestratorsOf(InfraTargetMode.Hosted, join(tmpdir(), HostedFixture.DataDir), new RegistryRefImageDigest(), undefined as never)
+        assert.ok(factory instanceof HostedHiveOrchestratorFactory)
+        assert.ok(factory.For(HostedFixture.Hive(HiveBackend.Local, InfraMode.Attach, HostedFixture.Context)) instanceof KubectlHiveOrchestrator)
     })
 
-    it('refuses platform images that offer no tenant IdP', () =>
+    it('an unset setting is none, so a stale deployment never drives a hive', () =>
     {
-        assert.throws(() => ControlPlaneServer.DockerIdpImageOf({ ImageOf: () => undefined }), /no verified platform release yet/)
-    })
-})
-
-/** Release services whose descriptor source is never asked (ConsoleDescriptorsOf only composes). */
-class DescriptorServices
-{
-    public static readonly ImageHost = 'ghcr.io'
-
-    public static Of(): IReleaseServices
-    {
-        return { Refresher: undefined as unknown as IReleaseServices['Refresher'], Poll: undefined, Descriptors: { DescriptorsOf: async () => undefined } }
-    }
-}
-
-describe('ControlPlaneServer.ConsoleDescriptorsOf', () =>
-{
-    it('delivers descriptors only for release images with a release catalogue: none on a development box or without a registry credential', async () =>
-    {
-        const dir = mkdtempSync(join(tmpdir(), 'console-descriptors-'))
-        try
-        {
-            const manifests = new ManifestRegistry(join(dir, 'manifests.json'))
-            await manifests.Load()
-            const released = new ReleasePlatformImages(manifests, DescriptorServices.ImageHost)
-            assert.ok(ControlPlaneServer.ConsoleDescriptorsOf(released, DescriptorServices.Of()) instanceof ConsoleReleaseDescriptors)
-            assert.equal(ControlPlaneServer.ConsoleDescriptorsOf(released, undefined), undefined)
-            assert.equal(ControlPlaneServer.ConsoleDescriptorsOf(new DevPlatformImages(), DescriptorServices.Of()), undefined)
-        }
-        finally
-        {
-            rmSync(dir, { recursive: true, force: true })
-        }
+        const factory = ControlPlaneServer.OrchestratorsOf(InfraTargetModes.Parse({}), join(tmpdir(), HostedFixture.DataDir), new RegistryRefImageDigest(), undefined as never)
+        assert.throws(() => factory.For(HostedFixture.Hive(HiveBackend.Local, InfraMode.Attach, HostedFixture.Context)), NoInfraTargetBackendError)
     })
 })
