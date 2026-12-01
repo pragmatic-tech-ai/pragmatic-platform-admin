@@ -1,6 +1,6 @@
 import { AgentExchangeRefusal, ConsoleAdvert, ConsoleAdvertAccepted, ConsoleDomainVerified, ConsoleDomainVerify, DomainVerificationAnswer as ProtocolAnswer, MessageKind, ParticipantRole, type DomainVerificationAnswerJson, type IBodyDecoder, type VerifiedMessage } from '@pragmatic-tech-ai/pragmatic-hive-protocol'
-import type { DomainVerificationAnswer } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
-import type { ConsoleAdvertReceiver } from '../console-advert-receiver.js'
+import { DomainNotClaimedError, DomainVerifyThrottledError, type DomainVerificationAnswer } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
+import { ConsoleNotEnabledError, InvalidConsoleAdvertError, type ConsoleAdvertReceiver } from '../console-advert-receiver.js'
 import { PlatformHiveRecords } from '../platform-records.js'
 import type { IReportingHives } from './hive-report-handler.js'
 import { AgentAnswer, AgentExchangeRefusedError, type IAgentMessageHandler } from './platform-agent-exchange.js'
@@ -32,6 +32,32 @@ class ConsoleAdvertMapping
             LastCheckedAt: answer.lastCheckedAt ?? ConsoleAdvertMapping.NoValue,
         }).ToJson()
     }
+
+    /**
+     * Turns a receiver error into the refusal code the in-hive console reads, so a disabled console (409), a bad advert
+     * (400), a not-claimed verify (409) or a throttled verify (429) is no longer flattened to the generic Unavailable (503).
+     * Anything else travels on unchanged (the exchange answers it Unavailable).
+     */
+    public static Rethrow(error: unknown): never
+    {
+        if (error instanceof ConsoleNotEnabledError)
+        {
+            throw new AgentExchangeRefusedError(AgentExchangeRefusal.ConsoleDisabled)
+        }
+        if (error instanceof InvalidConsoleAdvertError)
+        {
+            throw new AgentExchangeRefusedError(AgentExchangeRefusal.Malformed)
+        }
+        if (error instanceof DomainNotClaimedError)
+        {
+            throw new AgentExchangeRefusedError(AgentExchangeRefusal.DomainNotClaimed)
+        }
+        if (error instanceof DomainVerifyThrottledError)
+        {
+            throw new AgentExchangeRefusedError(AgentExchangeRefusal.Throttled)
+        }
+        throw error
+    }
 }
 
 /**
@@ -55,7 +81,7 @@ export class ConsoleAdvertHandler implements IAgentMessageHandler<ConsoleAdvert>
             consoleUrl: message.Body.ConsoleUrl,
             fingerprints: [...message.Body.Fingerprints],
             emailDomains: [...message.Body.EmailDomains],
-        })
+        }).catch(ConsoleAdvertMapping.Rethrow)
         return new AgentAnswer(MessageKind.ConsoleAdvertAccepted, ConsoleAdvertAccepted.Parse({
             RefusedEmailDomains: outcome.refusedEmailDomains,
             OwnerResetAt: outcome.ownerResetAt ?? ConsoleAdvertMapping.NoValue,
@@ -78,7 +104,7 @@ export class ConsoleDomainVerifyHandler implements IAgentMessageHandler<ConsoleD
     public async Handle(message: VerifiedMessage<ConsoleDomainVerify>): Promise<AgentAnswer | null>
     {
         const hiveId = ConsoleAdvertMapping.HiveIdOf(this.hives, message.Issuer.Id)
-        const answer = await this.adverts.VerifyDomain(hiveId, { domain: message.Body.Domain })
+        const answer = await this.adverts.VerifyDomain(hiveId, { domain: message.Body.Domain }).catch(ConsoleAdvertMapping.Rethrow)
         return new AgentAnswer(MessageKind.ConsoleDomainVerified, ConsoleDomainVerified.Parse({ Verification: ConsoleAdvertMapping.AnswerOf(answer) }))
     }
 }

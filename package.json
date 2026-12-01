@@ -24,7 +24,7 @@
     "@pragmatic-tech-ai/pragmatic-configuration-runtime": "^0.24.0",
     "@pragmatic-tech-ai/pragmatic-customer-api-contract": "^0.24.0",
     "@pragmatic-tech-ai/pragmatic-entitlements-contract": "^0.24.0",
-    "@pragmatic-tech-ai/pragmatic-hive-protocol": "^0.28.0",
+    "@pragmatic-tech-ai/pragmatic-hive-protocol": "^0.29.0",
     "@pragmatic-tech-ai/pragmatic-identity": "^0.24.0",
     "@pragmatic-tech-ai/pragmatic-identity-source-local": "^0.24.0",
     "@pragmatic-tech-ai/pragmatic-identity-source-oidc": "^0.24.0",

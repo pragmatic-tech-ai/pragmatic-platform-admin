@@ -1,8 +1,8 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { AgentExchangeRefusal, ConsoleAdvert, ConsoleAdvertAccepted, ConsoleDomainVerified, ConsoleDomainVerify, MessageKind, ParticipantRole, type VerifiedMessage } from '@pragmatic-tech-ai/pragmatic-hive-protocol'
-import type { DomainVerificationAnswer } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
-import type { ConsoleAdvertOutcome, ConsoleAdvertReceiver } from '../../console-advert-receiver.js'
+import { DomainNotClaimedError, DomainVerifyThrottledError, type DomainVerificationAnswer } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
+import { ConsoleNotEnabledError, InvalidConsoleAdvertError, type ConsoleAdvertOutcome, type ConsoleAdvertReceiver } from '../../console-advert-receiver.js'
 import type { PlatformHiveRecord } from '../../platform-records.js'
 import { ConsoleAdvertHandler, ConsoleDomainVerifyHandler } from '../console-advert-handler.js'
 import { AgentExchangeRefusedError } from '../platform-agent-exchange.js'
@@ -54,6 +54,15 @@ class AdvertCases
             },
         } as unknown as ConsoleAdvertReceiver
         return { Receiver: receiver, Received: received, Verified: verified }
+    }
+
+    /** A receiver whose Receive and VerifyDomain both throw `error`, for the refusal-translation cases. */
+    public static Throwing(error: Error): ConsoleAdvertReceiver
+    {
+        return {
+            Receive: async () => { throw error },
+            VerifyDomain: async () => { throw error },
+        } as unknown as ConsoleAdvertReceiver
     }
 
     public static Message<T>(body: T, issuerId: string = AdvertCases.HiveId): VerifiedMessage<T>
@@ -109,6 +118,20 @@ describe('ConsoleAdvertHandler', () =>
             (error: unknown) => error instanceof AgentExchangeRefusedError && error.Code === AgentExchangeRefusal.HiveGone)
         assert.equal(spy.Received.length, 0)
     })
+
+    it('translates a disabled console to the ConsoleDisabled refusal', async () =>
+    {
+        await assert.rejects(
+            new ConsoleAdvertHandler(AdvertCases.Hives(true), AdvertCases.Throwing(new ConsoleNotEnabledError())).Handle(AdvertCases.Message(AdvertCases.Advert())),
+            (error: unknown) => error instanceof AgentExchangeRefusedError && error.Code === AgentExchangeRefusal.ConsoleDisabled)
+    })
+
+    it('translates an invalid advert to the Malformed refusal', async () =>
+    {
+        await assert.rejects(
+            new ConsoleAdvertHandler(AdvertCases.Hives(true), AdvertCases.Throwing(new InvalidConsoleAdvertError('bad'))).Handle(AdvertCases.Message(AdvertCases.Advert())),
+            (error: unknown) => error instanceof AgentExchangeRefusedError && error.Code === AgentExchangeRefusal.Malformed)
+    })
 })
 
 describe('ConsoleDomainVerifyHandler', () =>
@@ -129,5 +152,19 @@ describe('ConsoleDomainVerifyHandler', () =>
         await assert.rejects(
             new ConsoleDomainVerifyHandler(AdvertCases.Hives(false), spy.Receiver).Handle(AdvertCases.Message(ConsoleDomainVerify.Parse({ Domain: AdvertCases.Ok }))),
             AgentExchangeRefusedError)
+    })
+
+    it('translates a not-claimed domain to the DomainNotClaimed refusal', async () =>
+    {
+        await assert.rejects(
+            new ConsoleDomainVerifyHandler(AdvertCases.Hives(true), AdvertCases.Throwing(new DomainNotClaimedError('nope'))).Handle(AdvertCases.Message(ConsoleDomainVerify.Parse({ Domain: AdvertCases.Ok }))),
+            (error: unknown) => error instanceof AgentExchangeRefusedError && error.Code === AgentExchangeRefusal.DomainNotClaimed)
+    })
+
+    it('translates verify throttling to the Throttled refusal', async () =>
+    {
+        await assert.rejects(
+            new ConsoleDomainVerifyHandler(AdvertCases.Hives(true), AdvertCases.Throwing(new DomainVerifyThrottledError('slow down'))).Handle(AdvertCases.Message(ConsoleDomainVerify.Parse({ Domain: AdvertCases.Ok }))),
+            (error: unknown) => error instanceof AgentExchangeRefusedError && error.Code === AgentExchangeRefusal.Throttled)
     })
 })
