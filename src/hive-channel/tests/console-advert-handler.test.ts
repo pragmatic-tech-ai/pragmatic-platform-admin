@@ -17,8 +17,9 @@ class AdvertCases
     public static readonly ResetAt = '2026-12-01T00:00:00.000Z'
     public static readonly Token = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQ-_'
     public static readonly CheckedAt = '2026-12-01T01:00:00.000Z'
+    public static readonly LeftAt = '2026-11-30T00:00:00.000Z'
 
-    public static Hives(known: boolean): { GetHive(id: string): PlatformHiveRecord | undefined, Asked: string[] }
+    public static Hives(known: boolean, leftAt?: string): { GetHive(id: string): PlatformHiveRecord | undefined, Asked: string[] }
     {
         const asked: string[] = []
         return {
@@ -26,7 +27,7 @@ class AdvertCases
             GetHive: (id: string) =>
             {
                 asked.push(id)
-                return known ? ({ id: AdvertCases.HiveId, tenantId: 't1' } as PlatformHiveRecord) : undefined
+                return known ? ({ id: AdvertCases.HiveId, tenantId: 't1', leftAt } as PlatformHiveRecord) : undefined
             },
         }
     }
@@ -96,6 +97,15 @@ describe('ConsoleAdvertHandler', () =>
         const spy = AdvertCases.Receiver({})
         await assert.rejects(
             new ConsoleAdvertHandler(AdvertCases.Hives(false), spy.Receiver).Handle(AdvertCases.Message(AdvertCases.Advert(), AdvertCases.BodyHiveId)),
+            (error: unknown) => error instanceof AgentExchangeRefusedError && error.Code === AgentExchangeRefusal.HiveGone)
+        assert.equal(spy.Received.length, 0)
+    })
+
+    it('refuses a hive that has left and applies nothing', async () =>
+    {
+        const spy = AdvertCases.Receiver({})
+        await assert.rejects(
+            new ConsoleAdvertHandler(AdvertCases.Hives(true, AdvertCases.LeftAt), spy.Receiver).Handle(AdvertCases.Message(AdvertCases.Advert())),
             (error: unknown) => error instanceof AgentExchangeRefusedError && error.Code === AgentExchangeRefusal.HiveGone)
         assert.equal(spy.Received.length, 0)
     })
