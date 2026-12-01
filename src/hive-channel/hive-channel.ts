@@ -4,6 +4,8 @@ import { EnvelopeSigner, EnvelopeVerifier, Participant, ProtocolNames, SigningKe
 import type { HostChannel } from '../hosts/host-channel.js'
 import { HiveEnrolmentHandler, type IEnrolledHives, type IEnrolmentCodes, type IHiveReportHistory } from './hive-enrolment-handler.js'
 import { HiveIdAllocator } from './hive-id-allocator.js'
+import { ConsoleAdvertHandler, ConsoleDomainVerifyHandler } from './console-advert-handler.js'
+import type { ConsoleAdvertReceiver } from '../console-advert-receiver.js'
 import { HiveReportHandler, type IHiveReportSink } from './hive-report-handler.js'
 import { PlatformAgentExchange } from './platform-agent-exchange.js'
 import { PlatformKeyDirectory } from './platform-key-directory.js'
@@ -54,6 +56,8 @@ export interface HiveChannelParts
     Challenges?: DnsChallenges
     /** The image proxy's pull grants (C3.5): on, a hive's registry-grant request is answered (or, revoked, acknowledged). */
     RegistryGrants?: boolean
+    /** A Hosted hive's console advert (signed, keyed on the verified hive id): absent, the advert kinds are not taken. */
+    Adverts?: ConsoleAdvertReceiver
 }
 
 /**
@@ -85,6 +89,7 @@ export class HiveChannel
         return new PlatformAgentExchange(verifier, signer, [
             new HiveEnrolmentHandler({ Codes: parts.Codes, Hives: parts.Hives, Reports: parts.Observations, Ids: ids, TrustRoot: signer.PublicKey, ChannelUrl: parts.ChannelUrl, ...placements, ...(parts.Names === undefined ? {} : { Names: parts.Names }), ...(parts.Dns === undefined ? {} : { Dns: parts.Dns }) }),
             new HiveReportHandler(parts.Hives, parts.Observations, parts.Intents),
+            ...(parts.Adverts === undefined ? [] : [new ConsoleAdvertHandler(parts.Hives, parts.Adverts), new ConsoleDomainVerifyHandler(parts.Hives, parts.Adverts)]),
             new PullHandler([new HiveIntentPulls(parts.Hives, parts.Intents, parts.Sequences), ...(parts.PullSources ?? [])]),
             new IntentDecisionHandler(parts.Hives, parts.Intents),
             new HiveKeyRotationHandler(parts.Hives),

@@ -433,6 +433,7 @@ export class ControlPlaneServer
         const exchange = internalSettings === undefined ? undefined : await HiveChannel.Compose({
             Session: database.Session, Hives: directory, Intents: intents, Sequences: intentSequences, Codes: codes, Observations: observations, Keys: keys, KeyRef: signing.PlatformSigner.KeyRef, ChannelUrl: agentChannelUrl,
             Hosts: hostChannel, Issuers: issuers, Names: hiveNames, ...(hiveDns === undefined ? {} : { Dns: hiveDns }), ...(dnsChallenges === undefined ? {} : { Challenges: dnsChallenges }), RegistryGrants: true,
+            Adverts: new ConsoleAdvertReceiver(directory, adverts, undefined, ownerResets, emailDomains),
         })
         const internalStart = internalSettings === undefined ? undefined
             : new InternalHost(internalSettings, {
