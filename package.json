@@ -1,6 +1,6 @@
 {
   "name": "@pragmatic-tech-ai/pragmatic-platform-admin",
-  "version": "0.1.18",
+  "version": "0.1.19",
   "private": true,
   "description": "The platform admin console (operator plane, release catalogue, co-hosted tenant plane): the pragmatic-platform-admin image.",
   "license": "Apache-2.0",
@@ -35,7 +35,7 @@
     "@pragmatic-tech-ai/pragmatic-protocol": "^0.14.0",
     "@pragmatic-tech-ai/pragmatic-realm-adapters": "^0.24.0",
     "@pragmatic-tech-ai/pragmatic-realm-custom": "^0.24.0",
-    "@pragmatic-tech-ai/pragmatic-release-toolkit": "^0.24.0",
+    "@pragmatic-tech-ai/pragmatic-release-toolkit": "^0.30.0",
     "@pragmatic-tech-ai/pragmatic-tenant-plane": "^0.24.0",
     "@pragmatic-tech-ai/todl": "^0.66.5",
     "@pragmatic-tech-ai/todl-runtime": "^0.7.1",
@@ -68,5 +68,8 @@
     "WritableDirs": [
       "dist/data"
     ]
+  },
+  "overrides": {
+    "@pragmatic-tech-ai/pragmatic-release-toolkit": "$@pragmatic-tech-ai/pragmatic-release-toolkit"
   }
 }

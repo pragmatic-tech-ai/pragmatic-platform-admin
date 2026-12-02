@@ -9,5 +9,5 @@ export class PlatformAdminGolden
 {
     public static readonly Fixture = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'pragmatic-platform-admin.component.json')
     /** At 0.1.18 (option hiveDns since C5.2: the hive zone DNS and the ACME DNS-01 answers). */
-    public static readonly Digest = 'sha256:412c48817daaa9d6bee042faad59759eff974e03b8a663e795ee11f59e056e07'
+    public static readonly Digest = 'sha256:8a3aa884f8255652bd3d0f63138f892817be36773ee171f9d08366e9fb74f780'
 }
