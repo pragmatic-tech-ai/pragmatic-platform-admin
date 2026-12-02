@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "component": "pragmatic-platform-admin",
-  "version": "0.1.19",
+  "version": "0.1.20",
   "options": [
     {
       "name": "core",
@@ -108,15 +108,8 @@
           "type": "string",
           "required": false,
           "secret": false,
-          "default": "local",
-          "description": "PRAGMATIC_ADMIN_INFRA_TARGET: local (this host's Docker and kind), none, or hosted (registered clusters over the mesh)."
-        },
-        {
-          "name": "kubeconfig",
-          "type": "string",
-          "required": false,
-          "secret": true,
-          "description": "PRAGMATIC_ADMIN_KUBECONFIG_FILE: The shared kubeconfig of the legacy hosted clusters (a mounted secret file); a hive placed by a host agent carries its own credential."
+          "default": "none",
+          "description": "PRAGMATIC_ADMIN_INFRA_TARGET: none (the default; takes no infrastructure target) or hosted (registered clusters over the mesh, pushed to over an in-process API client). The pre-C5.3 local (this host's Docker and kind) is retired and refused."
         },
         {
           "name": "sealingKey",
@@ -131,13 +124,6 @@
           "required": false,
           "secret": false,
           "description": "PRAGMATIC_AGENT_CHANNEL_URL: Public URL of the agent channel that hive install bundles point at."
-        },
-        {
-          "name": "desktopTenantPlaneUrl",
-          "type": "url",
-          "required": false,
-          "secret": false,
-          "description": "PRAGMATIC_DESKTOP_TENANT_PLANE_URL: Where the desktop app finds the tenant plane (derived from the tenant plane settings when unset)."
         }
       ]
     },

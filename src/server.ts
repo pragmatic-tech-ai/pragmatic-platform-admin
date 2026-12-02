@@ -39,7 +39,6 @@ import { NoInfraTargetOrchestrators, NoTargetEnvironmentRuntime, NoTargetIdpDriv
 import { RefusingEnvironmentAdmin } from './refusing-environment-admin.js'
 import { ConsoleEnv } from './console-env.js'
 import { HostedHiveOrchestratorFactory } from './hosted-hive-orchestrator-factory.js'
-import { HostedKubeconfig } from './hosted-kubeconfig.js'
 import type { IClusterCredentialSource } from './hosted-cluster-kube-transport.js'
 import { HostChannel } from './hosts/host-channel.js'
 import { HostStore } from './hosts/host-record.js'
@@ -239,11 +238,6 @@ export class ControlPlaneServer
         // (registered clusters on our machines, pushed over the mesh) drives them by their own credential. Image digests are
         // read from registry references only, and tenants are records whose sign-in lives in their home hive.
         console.log(ControlPlaneServer.InfraTargetLogPrefix + infra)
-        if (infra === InfraTargetMode.Hosted)
-        {
-            // Before anything spawns kubectl: every child inherits KUBECONFIG from here.
-            HostedKubeconfig.Apply(process.env)
-        }
         const hostRuntime = new NoTargetEnvironmentRuntime()
         const registry = new EnvironmentRegistry(await database.Map(PlatformAdminRegistry.Environments), hostRuntime)
         const digests: IImageDigest = new RegistryRefImageDigest()

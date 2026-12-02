@@ -8,6 +8,6 @@ import { fileURLToPath } from 'node:url'
 export class PlatformAdminGolden
 {
     public static readonly Fixture = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'pragmatic-platform-admin.component.json')
-    /** At 0.1.18 (option hiveDns since C5.2: the hive zone DNS and the ACME DNS-01 answers). */
-    public static readonly Digest = 'sha256:8a3aa884f8255652bd3d0f63138f892817be36773ee171f9d08366e9fb74f780'
+    /** At 0.1.20 (C5.3/D40: the slim image's descriptor — infraTarget default `none`, the retired `kubeconfig` and `desktopTenantPlaneUrl` settings dropped). */
+    public static readonly Digest = 'sha256:85e3ffc184d631194c50f7c0eaab7c5706fc24b6258c16dfcf32e01a864460d0'
 }
