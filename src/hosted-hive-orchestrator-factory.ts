@@ -1,7 +1,8 @@
+import { ApiKubectl, KubeApiClient } from '@pragmatic-tech-ai/pragmatic-kube'
 import { EffectiveRegistry, HiveBackend, InfraMode, K8sManifestBuilder, KubectlHiveOrchestrator, UnsupportedBackendError, type HiveRecord, type IHiveOrchestrator } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
 import type { IImageDigest, ISignatureStore } from '@pragmatic-tech-ai/pragmatic-release-toolkit'
 import { ClusterCredentialHandover } from '@pragmatic-tech-ai/pragmatic-hive-protocol'
-import { CredentialKubeconfigExec, HostedClusterKubectl, type IClusterCredentialSource } from './hosted-cluster-kubectl.js'
+import { HostedClusterKubeTransport, type IClusterCredentialSource, type IKubeHttpsRequester } from './hosted-cluster-kube-transport.js'
 import { NoInfraTargetBackendError } from './no-infra-target.js'
 import { PlatformHiveOrchestratorFactory } from './platform-hive-orchestrator-factory.js'
 import { HiveReach } from './hive-reach.js'
@@ -22,9 +23,9 @@ export class HostedClusterRefMissingError extends UnsupportedBackendError
 
 /**
  * `PRAGMATIC_ADMIN_INFRA_TARGET=hosted`: drives only clusters on our machines, over the mesh. A hive placed by a host
- * agent (C5.1) names its own credential (configRef `clusters/<placement>`): every kubectl call reads it from the sealed
- * secret store into a private temp kubeconfig, removed after the call (also when it fails), so a rotated credential is
- * used from the next call on. A legacy record names a context of the single shared kubeconfig (HostedKubeconfig). It
+ * agent (C5.1) names its own credential (configRef `clusters/<placement>`): every call reads it from the sealed secret store and
+ * talks to that cluster's API server directly (ApiKubectl over HostedClusterKubeTransport; no kubectl binary, no temp file), so a
+ * rotated credential is used from the next call on. A legacy record names a context of the single shared kubeconfig (HostedKubeconfig). It
  * never falls back to the local development cluster and never provisions (kind is never reached); images are verified
  * by registry digest through the digests the platform factory is given.
  */
@@ -33,7 +34,7 @@ export class HostedHiveOrchestratorFactory extends PlatformHiveOrchestratorFacto
     private static readonly CredentialPrefix = ClusterCredentialHandover.ReferenceFor('')
 
     /** `credentials`: the sealed secret store; without it a placed hive's credential reference is unsupported. */
-    public constructor(localContext?: string, dataRoot?: string, digests?: IImageDigest, signatures?: ISignatureStore, private readonly credentials?: IClusterCredentialSource, private readonly tempRoot?: string)
+    public constructor(localContext?: string, dataRoot?: string, digests?: IImageDigest, signatures?: ISignatureStore, private readonly credentials?: IClusterCredentialSource, private readonly requester?: IKubeHttpsRequester)
     {
         super(localContext, dataRoot, digests, signatures)
     }
@@ -73,7 +74,7 @@ export class HostedHiveOrchestratorFactory extends PlatformHiveOrchestratorFacto
         {
             throw new UnsupportedBackendError(hive.cluster.backend, hive.cluster.mode)
         }
-        const kubectl = new HostedClusterKubectl(new CredentialKubeconfigExec(this.credentials, ref, undefined, this.tempRoot))
+        const kubectl = new ApiKubectl(new KubeApiClient(new HostedClusterKubeTransport(this.credentials, ref, this.requester)))
         return new KubectlHiveOrchestrator(kubectl, new K8sManifestBuilder(), EffectiveRegistry.For(hive), this.Verifier(), hive.trustRootRef)
     }
 }

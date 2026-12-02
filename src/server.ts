@@ -40,7 +40,7 @@ import { RefusingEnvironmentAdmin } from './refusing-environment-admin.js'
 import { ConsoleEnv } from './console-env.js'
 import { HostedHiveOrchestratorFactory } from './hosted-hive-orchestrator-factory.js'
 import { HostedKubeconfig } from './hosted-kubeconfig.js'
-import { PrivateKubeconfig, type IClusterCredentialSource } from './hosted-cluster-kubectl.js'
+import type { IClusterCredentialSource } from './hosted-cluster-kube-transport.js'
 import { HostChannel } from './hosts/host-channel.js'
 import { HostStore } from './hosts/host-record.js'
 import { ServiceAccountIssuers, ServiceAccountIssuerStore } from './hive-identity/service-account-issuers.js'
@@ -235,8 +235,6 @@ export class ControlPlaneServer
         const sealed = await SealedSecretStore.Open(await database.Map(PlatformAdminRegistry.SealedSecrets), masterKey)
         // Read before any listener starts: a set but unusable file stops the start.
         const sealingKey = PlatformSealingKey.Of(process.env)
-        // No per-call kubeconfig of a previous process survives it (one that died mid-call left its directory).
-        await PrivateKubeconfig.Sweep()
         // `none` (no target) wires every container seam to a refusing stand-in (environments, IdP) and drives no hive; `hosted`
         // (registered clusters on our machines, pushed over the mesh) drives them by their own credential. Image digests are
         // read from registry references only, and tenants are records whose sign-in lives in their home hive.
