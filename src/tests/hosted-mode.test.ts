@@ -3,9 +3,9 @@ import assert from 'node:assert/strict'
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { HostedClusterRefMissingError, HostedHiveOrchestratorFactory } from '../hosted-hive-orchestrator-factory.js'
+import { HostedClusterRefMissingError, HostedHiveOrchestratorFactory, LegacyKubeconfigContextRetiredError } from '../hosted-hive-orchestrator-factory.js'
 import { HostedKubeconfig } from '../hosted-kubeconfig.js'
-import { UnsupportedBackendError, KubectlHiveOrchestrator, HiveBackend, InfraMode, type HiveRecord } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
+import { UnsupportedBackendError, HiveBackend, InfraMode, type HiveRecord } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
 import { NoInfraTargetBackendError } from '../no-infra-target.js'
 import { RegistryRefImageDigest } from '../image-digest.js'
 import { ControlPlaneServer } from '../server.js'
@@ -60,12 +60,10 @@ class HostedFixture
 
 describe('HostedHiveOrchestratorFactory', () =>
 {
-    it('drives an attached Local hive through its configRef context', () =>
+    it('a legacy kubeconfig-context hive refuses (hosted push needs a placed-cluster credential)', () =>
     {
-        const orchestrator = HostedFixture.Factory().For(HostedFixture.Hive(HiveBackend.Local, InfraMode.Attach, HostedFixture.Context))
-        assert.ok(orchestrator instanceof KubectlHiveOrchestrator)
-        const kubectl = (orchestrator as unknown as { kubectl: { context: string } }).kubectl
-        assert.equal(kubectl.context, HostedFixture.Context)
+        assert.throws(() => HostedFixture.Factory().For(HostedFixture.Hive(HiveBackend.Local, InfraMode.Attach, HostedFixture.Context)), (err: unknown) =>
+            err instanceof LegacyKubeconfigContextRetiredError && err instanceof UnsupportedBackendError && /retired/.test(err.message) && /own cluster credential/.test(err.message))
     })
 
     it('refuses an attached Local hive without a configRef, with the copy, as a 400-class backend error', () =>
@@ -156,7 +154,7 @@ describe('ControlPlaneServer.OrchestratorsOf', () =>
     {
         const factory = ControlPlaneServer.OrchestratorsOf(InfraTargetMode.Hosted, join(tmpdir(), HostedFixture.DataDir), new RegistryRefImageDigest(), undefined as never)
         assert.ok(factory instanceof HostedHiveOrchestratorFactory)
-        assert.ok(factory.For(HostedFixture.Hive(HiveBackend.Local, InfraMode.Attach, HostedFixture.Context)) instanceof KubectlHiveOrchestrator)
+        assert.throws(() => factory.For(HostedFixture.Hive(HiveBackend.Local, InfraMode.Attach, HostedFixture.Context)), LegacyKubeconfigContextRetiredError)
     })
 
     it('an unset setting is none, so a stale deployment never drives a hive', () =>

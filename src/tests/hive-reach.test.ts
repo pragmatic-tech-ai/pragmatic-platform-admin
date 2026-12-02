@@ -11,7 +11,7 @@ import { HiveBackend, InfraMode, IngressTlsSource, UnsupportedBackendError, type
 import { ControlPlaneProblems } from '../control-plane-problems.js'
 import { HiveChannelWorld } from '../hive-channel/tests/hive-channel-world.js'
 import { HiveNotPushableError, HiveReach } from '../hive-reach.js'
-import { HostedHiveOrchestratorFactory } from '../hosted-hive-orchestrator-factory.js'
+import { HostedHiveOrchestratorFactory, LegacyKubeconfigContextRetiredError } from '../hosted-hive-orchestrator-factory.js'
 import { PlatformHiveOrchestratorFactory } from '../platform-hive-orchestrator-factory.js'
 import type { PlatformHiveRecord } from '../platform-records.js'
 import { ResRecorder } from './res-recorder.js'
@@ -67,7 +67,14 @@ describe('HiveReach', () =>
                 assert.throws(() => factory.For(ReachCases.Record(level)), ReachCases.NotPushable)
             }
             const hosted: HiveRecord = { ...ReachCases.Record(CustomerHiveLevel.Hosted), cluster: { backend: HiveBackend.Local, mode: InfraMode.Attach, configRef: 'kind-pragmatic-hive' } }
-            assert.doesNotThrow(() => factory.For(hosted))
+            if (factory instanceof HostedHiveOrchestratorFactory)
+            {
+                assert.throws(() => factory.For(hosted), LegacyKubeconfigContextRetiredError)
+            }
+            else
+            {
+                assert.doesNotThrow(() => factory.For(hosted))
+            }
             const legacy: HiveRecord = { ...ReachCases.Record(undefined), cluster: { backend: HiveBackend.Aks, mode: InfraMode.Attach } }
             assert.throws(() => factory.For(legacy), (error: unknown) => error instanceof UnsupportedBackendError)
         }

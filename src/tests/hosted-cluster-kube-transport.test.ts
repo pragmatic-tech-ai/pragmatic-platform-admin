@@ -5,7 +5,7 @@ import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { RequestOptions } from 'node:https'
-import { ApiKubectl, KubeContentType, KubeMethod, KubectlCli, type KubeResponse } from '@pragmatic-tech-ai/pragmatic-kube'
+import { ApiKubectl, KubeContentType, KubeMethod, type KubeResponse } from '@pragmatic-tech-ai/pragmatic-kube'
 import { HiveBackend, InfraMode, KubectlHiveOrchestrator, type HiveRecord } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
 import { ClusterCredentialHandover } from '@pragmatic-tech-ai/pragmatic-hive-protocol'
 import { HostedClusterKubeTransport, HostedCredentialInvalidError, HostedKubeconfig, type IClusterCredentialSource, type IKubeHttpsRequester } from '../hosted-cluster-kube-transport.js'
@@ -205,14 +205,12 @@ describe('the hosted push', () =>
 {
     const T = TransportCases
 
-    it('a placed hive is driven through the API client; a legacy record keeps its context', () =>
+    it('a placed hive is driven through the API client', () =>
     {
         const factory = new HostedHiveOrchestratorFactory(undefined, join(tmpdir(), 'hosted-kube-data'), new RegistryRefImageDigest(), undefined, new FakeCredentials())
         const placed = factory.For(T.Hive(T.Ref)) as KubectlHiveOrchestrator
         assert.ok(placed instanceof KubectlHiveOrchestrator)
         assert.ok(placed.Kubectl instanceof ApiKubectl)
-        const legacy = factory.For(T.Hive('pragmatic-hive')) as KubectlHiveOrchestrator
-        assert.ok(legacy.Kubectl instanceof KubectlCli)
     })
 
     it('the hosted push suite runs with no kubectl on PATH', async () =>
