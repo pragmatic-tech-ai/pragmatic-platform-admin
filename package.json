@@ -1,6 +1,6 @@
 {
   "name": "@pragmatic-tech-ai/pragmatic-platform-admin",
-  "version": "0.1.17",
+  "version": "0.1.18",
   "private": true,
   "description": "The platform admin console (operator plane, release catalogue, co-hosted tenant plane): the pragmatic-platform-admin image.",
   "license": "Apache-2.0",
