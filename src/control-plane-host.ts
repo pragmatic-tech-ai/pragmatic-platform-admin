@@ -268,7 +268,6 @@ export class ControlPlaneHost
     // Automation-catalogue action ids (<console>.<area>.<verb>) and their ceilings — the reviewed security artifact.
     // None = the non-delegable wall (credentials / controls-over-operators); Supervised = the default for a mutation;
     // Autonomous = own-session plumbing. See the agentic-identities permission-model design §5.1/§5.2.
-    private static readonly ActionSignIn = 'platform.session.sign-in'
     private static readonly ActionLogout = 'platform.session.logout'
     private static readonly ActionWsTicket = 'platform.session.ws-ticket'
     private static readonly ActionChangePassword = 'platform.session.change-password'
