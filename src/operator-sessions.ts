@@ -1,5 +1,6 @@
 import type { IncomingMessage } from 'node:http'
 import {
+    AutomationPrincipal,
     InMemorySessionRepository,
     InMemoryThrottleRepository,
     InMemoryTicketRepository,
@@ -135,16 +136,16 @@ export class OperatorSessionGate extends SessionGate
 
     public override async Current(req: IncomingMessage): Promise<SessionRecord | null>
     {
-        // An automation session (a realm service token on the Bearer header) is transient and self-contained: it is
-        // returned as-is, never run through the operator/staff claim refresh below (which would reject it — it is
-        // neither an operator account nor a staff session).
-        const service = await this.ServiceSession(req)
-        if (service !== null)
-        {
-            return service
-        }
+        // super.Current already tries the service authenticator before the cookie, so asking once here covers both; an
+        // automation session (a realm service token on the Bearer header) is transient and self-contained and comes
+        // back as-is, never run through the operator/staff claim refresh below (which would reject it — it is neither
+        // an operator account nor a staff session).
         const session = await super.Current(req)
-        return session === null ? null : await this.Refreshed(session)
+        if (session === null || AutomationPrincipal.IsService(session))
+        {
+            return session
+        }
+        return await this.Refreshed(session)
     }
 
     /**

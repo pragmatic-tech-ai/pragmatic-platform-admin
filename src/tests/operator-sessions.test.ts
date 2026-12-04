@@ -1,7 +1,7 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import type { IncomingMessage } from 'node:http'
-import { SessionClaims } from '@pragmatic-tech-ai/pragmatic-app-host'
+import { SessionClaims, SessionRecord, type IServiceTokenAuthenticator } from '@pragmatic-tech-ai/pragmatic-app-host'
 import { OperatorRole, type IOperatorIdentity, type OperatorPrincipal, type OperatorSummary } from '../operator-identity.js'
 import { OperatorPasswordAuthenticator, OperatorRoleClaims, OperatorSessions, StaffSessionPolicy } from '../operator-sessions.js'
 import { StaffOperatorRole, type IStaffOperatorStanding } from '../operator-sign-in/operator-directory.js'
@@ -52,6 +52,18 @@ class SessionFixture
     }
 }
 
+/** Counts how many times the gate asks it to authenticate a request; never recognises one (returns null). */
+class CountingAuthenticator implements IServiceTokenAuthenticator
+{
+    public Calls = 0
+
+    public async Authenticate(): Promise<SessionRecord | null>
+    {
+        this.Calls += 1
+        return null
+    }
+}
+
 describe('OperatorRoleClaims', () =>
 {
     it('carries the email and the console role in app_roles, and reads them back (ReadOnly unless Full)', () =>
@@ -91,6 +103,20 @@ describe('OperatorSessions', () =>
         operators.Principals.delete('p1')
         assert.equal(await gate.Current(request), null)
         assert.equal(await gate.Current(SessionFixture.Request('cp_session=unknown')), null)
+    })
+
+    it('asks the service authenticator at most once per request, then falls through to the cookie session', async () =>
+    {
+        const operators = new LiveOperators()
+        operators.Principals.set('p1', { email: LiveOperators.Email, principalId: 'p1', role: OperatorRole.Full })
+        const sessions = new OperatorSessions(OperatorSessions.InMemory(), false)
+        const authenticator = new CountingAuthenticator()
+        const gate = sessions.GateOver(operators, undefined, authenticator)
+        const issued = await sessions.Store.Issue('p1', OperatorRoleClaims.Of(operators.Principals.get('p1') as OperatorPrincipal))
+        const request = { headers: { cookie: `cp_session=${issued.Token}`, authorization: 'Bearer not-a-service-token' } } as unknown as IncomingMessage
+        const current = await gate.Current(request)
+        assert.deepEqual(current?.Claims.Values('app_roles'), ['operator.full'])
+        assert.equal(authenticator.Calls, 1)
     })
 
     it('a staff session takes its role from the directory on every request; another principal\'s standing never counts', async () =>
