@@ -1,4 +1,4 @@
-import { HttpMethod, JsonApi, RouteAuth, type RequestContext, type RouteTable } from '@pragmatic-tech-ai/pragmatic-app-host'
+import { AutomationCeiling, HttpMethod, JsonApi, RouteAuth, type RequestContext, type RouteTable } from '@pragmatic-tech-ai/pragmatic-app-host'
 import { IntentActions, ProtocolDecodeError } from '@pragmatic-tech-ai/pragmatic-hive-protocol'
 import { OperatorRoleClaims } from '../operator-sessions.js'
 import type { IntentOutbox } from './intent-outbox.js'
@@ -53,6 +53,9 @@ export class OperatorIntentRoutes
     private static readonly OperatorPrefix = 'operator:'
     private static readonly StatusOk = 200
     private static readonly StatusCreated = 201
+    private static readonly PublishActionId = 'platform.intents.publish'
+    private static readonly ReleaseSelectActionId = 'platform.intents.release-select'
+    private static readonly ReissueActionId = 'platform.intents.reissue'
 
     public constructor(private readonly publisher: IntentPublisher, private readonly outbox: IntentOutbox, private readonly releases: IReleaseSelection)
     {
@@ -62,9 +65,9 @@ export class OperatorIntentRoutes
     {
         const R = OperatorIntentRoutes
         table.Add({ Method: HttpMethod.Get, Pattern: R.HiveIntentsPath, Auth: RouteAuth.Session, AppRole: OperatorRoleClaims.Any, Handler: async ctx => this.Run(ctx, () => this.List(ctx)) })
-        table.Add({ Method: HttpMethod.Post, Pattern: R.HiveIntentsPath, Auth: RouteAuth.Session, AppRole: OperatorRoleClaims.Full, BodyLimit: R.MaxBodyBytes, Handler: async ctx => this.Run(ctx, () => this.Publish(ctx)) })
-        table.Add({ Method: HttpMethod.Post, Pattern: R.HiveReleasePath, Auth: RouteAuth.Session, AppRole: OperatorRoleClaims.Full, BodyLimit: R.MaxBodyBytes, Handler: async ctx => this.Run(ctx, () => this.SelectRelease(ctx)) })
-        table.Add({ Method: HttpMethod.Post, Pattern: R.ReissuePath, Auth: RouteAuth.Session, AppRole: OperatorRoleClaims.Full, Handler: async ctx => this.Run(ctx, () => this.Reissue(ctx)) })
+        table.Add({ Method: HttpMethod.Post, Pattern: R.HiveIntentsPath, Auth: RouteAuth.Session, AppRole: OperatorRoleClaims.Full, ActionId: R.PublishActionId, Ceiling: AutomationCeiling.Supervised, BodyLimit: R.MaxBodyBytes, Handler: async ctx => this.Run(ctx, () => this.Publish(ctx)) })
+        table.Add({ Method: HttpMethod.Post, Pattern: R.HiveReleasePath, Auth: RouteAuth.Session, AppRole: OperatorRoleClaims.Full, ActionId: R.ReleaseSelectActionId, Ceiling: AutomationCeiling.Supervised, BodyLimit: R.MaxBodyBytes, Handler: async ctx => this.Run(ctx, () => this.SelectRelease(ctx)) })
+        table.Add({ Method: HttpMethod.Post, Pattern: R.ReissuePath, Auth: RouteAuth.Session, AppRole: OperatorRoleClaims.Full, ActionId: R.ReissueActionId, Ceiling: AutomationCeiling.Supervised, Handler: async ctx => this.Run(ctx, () => this.Reissue(ctx)) })
     }
 
     public Dto(record: IntentRecord): OperatorIntentDto

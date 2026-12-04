@@ -5,6 +5,7 @@ import {
     AppHost,
     AppHostConfig,
     AuditTrail,
+    AutomationCeiling,
     CacheControl,
     ClaimsAuthorizer,
     HttpMethod,
@@ -264,6 +265,41 @@ export class ControlPlaneHost
     private static readonly GraphPath = '/api/environments/:env/graphs/:graph'
     private static readonly PromotePath = '/api/environments/:env/graphs/:graph/promote'
     private static readonly LoadedGraphPath = '/api/environments/:env/loaded-graph'
+    // Automation-catalogue action ids (<console>.<area>.<verb>) and their ceilings — the reviewed security artifact.
+    // None = the non-delegable wall (credentials / controls-over-operators); Supervised = the default for a mutation;
+    // Autonomous = own-session plumbing. See the agentic-identities permission-model design §5.1/§5.2.
+    private static readonly ActionSignIn = 'platform.session.sign-in'
+    private static readonly ActionLogout = 'platform.session.logout'
+    private static readonly ActionWsTicket = 'platform.session.ws-ticket'
+    private static readonly ActionChangePassword = 'platform.session.change-password'
+    private static readonly ActionOperatorsCreate = 'platform.operators.create'
+    private static readonly ActionOperatorsMutate = 'platform.operators.mutate'
+    private static readonly ActionOperatorsSetStaffDisabled = 'platform.operators.set-staff-disabled'
+    private static readonly ActionReleasesRefresh = 'platform.releases.refresh'
+    private static readonly ActionReleasesWithdraw = 'platform.releases.withdraw'
+    private static readonly ActionReleasesRestore = 'platform.releases.restore'
+    private static readonly ActionProvisionRun = 'platform.provision.run'
+    private static readonly ActionTenantCreate = 'platform.tenant.create'
+    private static readonly ActionTenantDelete = 'platform.tenant.delete'
+    private static readonly ActionTenantResetOwnerPassword = 'platform.tenant.reset-owner-password'
+    private static readonly ActionHiveCreate = 'platform.hive.create'
+    private static readonly ActionHiveDelete = 'platform.hive.delete'
+    private static readonly ActionHiveInstallConsole = 'platform.hive.install-console'
+    private static readonly ActionHiveRemoveConsole = 'platform.hive.remove-console'
+    private static readonly ActionGatingSet = 'platform.gating.set'
+    private static readonly ActionGatingUnset = 'platform.gating.unset'
+    private static readonly ActionEmailDomainsSet = 'platform.email-domains.set'
+    private static readonly ActionGraphsCreate = 'platform.graphs.create'
+    private static readonly ActionGraphsDelete = 'platform.graphs.delete'
+    private static readonly ActionGraphsPromote = 'platform.graphs.promote'
+    private static readonly TenantPolicyArea = 'platform.tenant-policy.'
+    private static readonly HivePolicyArea = 'platform.hive-policy.'
+    private static readonly PolicyVerbSetChannels = 'set-channels'
+    private static readonly PolicyVerbSetMinVersion = 'set-min-version'
+    private static readonly PolicyVerbClearMinVersion = 'clear-min-version'
+    private static readonly PolicyVerbSetHold = 'set-hold'
+    private static readonly PolicyVerbClearHold = 'clear-hold'
+    private static readonly EmailDomainActionPrefix = 'platform.email-domains.'
     // Route parameters.
     private static readonly SubjectField = 'subject'
     private static readonly ClaimsField = 'claims'
@@ -472,9 +508,9 @@ export class ControlPlaneHost
         {
             table.Add({ Method: HttpMethod.Get, Pattern: pattern, Auth: RouteAuth.Session, AppRole: role, Handler: async ctx => { await handler(ctx) } })
         }
-        const write = (method: HttpMethod, pattern: string, handler: (ctx: RequestContext) => Promise<void> | void, bodyLimit?: number): void =>
+        const write = (method: HttpMethod, pattern: string, actionId: string, ceiling: AutomationCeiling, handler: (ctx: RequestContext) => Promise<void> | void, bodyLimit?: number): void =>
         {
-            table.Add({ Method: method, Pattern: pattern, Auth: RouteAuth.Session, AppRole: full, Handler: async ctx => { await handler(ctx) }, ...(bodyLimit === undefined ? {} : { BodyLimit: bodyLimit }) })
+            table.Add({ Method: method, Pattern: pattern, Auth: RouteAuth.Session, AppRole: full, ActionId: actionId, Ceiling: ceiling, Handler: async ctx => { await handler(ctx) }, ...(bodyLimit === undefined ? {} : { BodyLimit: bodyLimit }) })
         }
         // Public.
         table.Add({ Method: HttpMethod.Get, Pattern: C.PingPath, Auth: RouteAuth.Public, Handler: async ctx => ctx.WriteJson(C.StatusOk, { ok: true }) })
@@ -484,42 +520,45 @@ export class ControlPlaneHost
         {
             for (const method of C.RetiredPlaneMethods)
             {
-                table.Add({ Method: method, Pattern: pattern, Auth: RouteAuth.Session, AppRole: any, Handler: async ctx => ctx.WriteJson(C.StatusNotFound, { error: C.NotFoundMessage }) })
+                // Gone-route stubs: an unconditional 404, no state change — exempt from the action catalogue.
+                table.Add({ Method: method, Pattern: pattern, Auth: RouteAuth.Session, AppRole: any, Reads: true, Handler: async ctx => ctx.WriteJson(C.StatusNotFound, { error: C.NotFoundMessage }) })
             }
         }
         // Break-glass: the operator password sign-in stays whatever else is configured.
-        new PasswordLoginEndpoint(new OperatorPasswordAuthenticator(this.options.Operator, this.audit, C.LoginPath), this.gate, this.sessions.LoginThrottle).Register(table, C.LoginPath)
+        // Sign-in is authentication plumbing, not a governed console action (the agent uses its own KMS credential): exempt.
+        new PasswordLoginEndpoint(new OperatorPasswordAuthenticator(this.options.Operator, this.audit, C.LoginPath), this.gate, this.sessions.LoginThrottle).Register(table, C.LoginPath, { Reads: true })
         this.options.OperatorSignIn?.Register(table)
         table.Add({ Method: HttpMethod.Get, Pattern: C.SessionMethodsPath, Auth: RouteAuth.Public, Handler: async ctx => this.HandleSessionMethods(ctx) })
         table.Add({ Method: HttpMethod.Get, Pattern: C.SessionPath, Auth: RouteAuth.Public, Handler: async ctx => this.HandleSession(ctx) })
-        table.Add({ Method: HttpMethod.Post, Pattern: C.LogoutPath, Auth: RouteAuth.Public, Audited: false, Handler: ctx => this.HandleLogout(ctx) })
+        table.Add({ Method: HttpMethod.Post, Pattern: C.LogoutPath, Auth: RouteAuth.Public, Audited: false, ActionId: C.ActionLogout, Ceiling: AutomationCeiling.Autonomous, Handler: ctx => this.HandleLogout(ctx) })
         const discovery = this.options.Discovery
         if (discovery !== undefined)
         {
-            table.Add({ Method: HttpMethod.Post, Pattern: C.DiscoverPath, Auth: RouteAuth.Public, Audited: false, Handler: ctx => discovery.Handle(ctx.Request, ctx.Response, ctx.ClientAddress) })
+            // Desktop sign-in method discovery: a public lookup, no state change — exempt.
+            table.Add({ Method: HttpMethod.Post, Pattern: C.DiscoverPath, Auth: RouteAuth.Public, Audited: false, Reads: true, Handler: ctx => discovery.Handle(ctx.Request, ctx.Response, ctx.ClientAddress) })
         }
         // The operator's own session.
-        new WsTicketEndpoint(this.sessions.Tickets).Register(table, C.TicketPath)
-        table.Add({ Method: HttpMethod.Post, Pattern: C.SessionPasswordPath, Auth: RouteAuth.Session, AppRole: any, Handler: ctx => this.HandleChangeOwnPassword(ctx) })
+        new WsTicketEndpoint(this.sessions.Tickets).Register(table, C.TicketPath, { ActionId: C.ActionWsTicket, Ceiling: AutomationCeiling.Autonomous })
+        table.Add({ Method: HttpMethod.Post, Pattern: C.SessionPasswordPath, Auth: RouteAuth.Session, AppRole: any, ActionId: C.ActionChangePassword, Ceiling: AutomationCeiling.None, Handler: ctx => this.HandleChangeOwnPassword(ctx) })
         table.AddSocket({ Pattern: C.EventsPath, Auth: RouteAuth.Session, AppRole: any, Handler: (ws, ctx) => this.AdmitClient(ws, ctx) })
         // Operators.
         read(C.OperatorsPath, ctx => this.HandleListOperators(ctx), full)
         read(C.StaffOperatorsPath, ctx => this.HandleListStaffOperators(ctx), full)
-        write(HttpMethod.Post, C.StaffOperatorDisabledPath, ctx => this.HandleStaffOperatorDisabled(ctx))
-        write(HttpMethod.Post, C.OperatorsPath, ctx => this.HandleCreateOperator(ctx))
-        write(HttpMethod.Post, C.OperatorMutationPath, ctx => this.HandleOperatorMutation(ctx))
+        write(HttpMethod.Post, C.StaffOperatorDisabledPath, C.ActionOperatorsSetStaffDisabled, AutomationCeiling.None, ctx => this.HandleStaffOperatorDisabled(ctx))
+        write(HttpMethod.Post, C.OperatorsPath, C.ActionOperatorsCreate, AutomationCeiling.None, ctx => this.HandleCreateOperator(ctx))
+        write(HttpMethod.Post, C.OperatorMutationPath, C.ActionOperatorsMutate, AutomationCeiling.None, ctx => this.HandleOperatorMutation(ctx))
         // Activity, releases, fleet-wide reads.
         read(C.ActivityPath, ctx => this.HandleActivity(ctx))
         read(C.ManifestsPath, ctx => ctx.WriteJson(C.StatusOk, [...this.options.Deployments.AllManifests()]))
-        write(HttpMethod.Post, C.ReleasesRefreshPath, ctx => this.HandleReleasesRefresh(ctx))
-        write(HttpMethod.Post, C.ManifestWithdrawnPath, ctx => this.HandleWithdraw(ctx))
-        write(HttpMethod.Delete, C.ManifestWithdrawnPath, ctx => this.HandleRestore(ctx))
+        write(HttpMethod.Post, C.ReleasesRefreshPath, C.ActionReleasesRefresh, AutomationCeiling.Supervised, ctx => this.HandleReleasesRefresh(ctx))
+        write(HttpMethod.Post, C.ManifestWithdrawnPath, C.ActionReleasesWithdraw, AutomationCeiling.Supervised, ctx => this.HandleWithdraw(ctx))
+        write(HttpMethod.Delete, C.ManifestWithdrawnPath, C.ActionReleasesRestore, AutomationCeiling.Supervised, ctx => this.HandleRestore(ctx))
         read(C.PoliciesPath, ctx => ctx.WriteJson(C.StatusOk, [...this.options.Deployments.AllPolicies()]))
         read(C.GatingAllPath, ctx => ctx.WriteJson(C.StatusOk, [...this.options.Deployments.AllGating()]))
         read(C.SelectionsPath, ctx => ctx.WriteJson(C.StatusOk, [...this.options.Deployments.AllSelections()]))
         read(C.RolloutsPath, ctx => this.HandleRollouts(ctx))
         read(C.FleetPath, ctx => ctx.WriteJson(C.StatusOk, this.BuildFleet()))
-        write(HttpMethod.Post, C.ProvisionPath, ctx => this.HandleProvision(ctx))
+        write(HttpMethod.Post, C.ProvisionPath, C.ActionProvisionRun, AutomationCeiling.Supervised, ctx => this.HandleProvision(ctx))
         // Platform records.
         // Clients are read-only: the clients ledger owns them (operators never type commercial facts into the console).
         for (const resource of Object.values(PlatformResource))
@@ -529,25 +568,27 @@ export class ControlPlaneHost
             read(collection + C.ItemSuffix, ctx => this.HandleGetPlatform(resource, ctx))
             if (resource !== PlatformResource.Clients)
             {
-                write(HttpMethod.Post, collection, ctx => this.HandleCreatePlatform(resource, ctx))
-                write(HttpMethod.Delete, collection + C.ItemSuffix, ctx => this.HandleDeletePlatform(resource, ctx))
+                const createId = resource === PlatformResource.Tenants ? C.ActionTenantCreate : C.ActionHiveCreate
+                const deleteId = resource === PlatformResource.Tenants ? C.ActionTenantDelete : C.ActionHiveDelete
+                write(HttpMethod.Post, collection, createId, AutomationCeiling.Supervised, ctx => this.HandleCreatePlatform(resource, ctx))
+                write(HttpMethod.Delete, collection + C.ItemSuffix, deleteId, AutomationCeiling.Supervised, ctx => this.HandleDeletePlatform(resource, ctx))
             }
         }
         // Tenant rollout, policy, owner and email domains.
         read(C.TenantManifestsPath, ctx => ctx.WriteJson(C.StatusOk, [...this.options.Deployments.AdoptableForTenant(ctx.Param(C.IdParam))]))
-        write(HttpMethod.Post, C.TenantGatingPath, ctx => this.HandleGate(ctx))
-        write(HttpMethod.Delete, C.TenantGatingVersionPath, ctx => this.HandleUngate(ctx))
-        write(HttpMethod.Post, C.TenantOwnerPasswordPath, ctx => this.HandleOwnerPasswordReset(ctx))
-        this.AddPolicyRoutes(write, C.TenantPolicyPrefix, false)
-        this.AddPolicyRoutes(write, C.HivePolicyPrefix, true)
+        write(HttpMethod.Post, C.TenantGatingPath, C.ActionGatingSet, AutomationCeiling.Supervised, ctx => this.HandleGate(ctx))
+        write(HttpMethod.Delete, C.TenantGatingVersionPath, C.ActionGatingUnset, AutomationCeiling.Supervised, ctx => this.HandleUngate(ctx))
+        write(HttpMethod.Post, C.TenantOwnerPasswordPath, C.ActionTenantResetOwnerPassword, AutomationCeiling.None, ctx => this.HandleOwnerPasswordReset(ctx))
+        this.AddPolicyRoutes(write, C.TenantPolicyPrefix, C.TenantPolicyArea, false)
+        this.AddPolicyRoutes(write, C.HivePolicyPrefix, C.HivePolicyArea, true)
         const domains = this.options.EmailDomains
         if (domains !== undefined)
         {
             read(C.TenantEmailDomainsPath, ctx => this.HandleEmailDomainsReport(ctx, domains))
-            write(HttpMethod.Put, C.TenantEmailDomainsPath, ctx => this.HandleSetEmailDomains(ctx, domains), TenantEmailDomainsLimits.MaxBodyBytes)
+            write(HttpMethod.Put, C.TenantEmailDomainsPath, C.ActionEmailDomainsSet, AutomationCeiling.Supervised, ctx => this.HandleSetEmailDomains(ctx, domains), TenantEmailDomainsLimits.MaxBodyBytes)
             for (const action of Object.values(EmailDomainAction))
             {
-                write(HttpMethod.Post, C.TenantEmailDomainsPath + C.PathSeparator + action, ctx => this.HandleEmailDomainAction(ctx, domains, action), TenantEmailDomainsLimits.MaxBodyBytes)
+                write(HttpMethod.Post, C.TenantEmailDomainsPath + C.PathSeparator + action, C.EmailDomainActionPrefix + action, AutomationCeiling.Supervised, ctx => this.HandleEmailDomainAction(ctx, domains, action), TenantEmailDomainsLimits.MaxBodyBytes)
             }
         }
         // Hives.
@@ -555,31 +596,33 @@ export class ControlPlaneHost
         read(C.HiveHealthPath, ctx => this.HandleHiveHealth(ctx))
         read(C.HiveObservationsPath, ctx => this.HandleHiveObservations(ctx))
         read(C.HiveLedgerPath, ctx => this.HandleHiveLedger(ctx))
-        write(HttpMethod.Put, C.HiveConsolePath, ctx => this.HandleSetHiveConsole(ctx))
-        write(HttpMethod.Delete, C.HiveConsolePath, ctx => this.HandleRemoveHiveConsole(ctx))
+        write(HttpMethod.Put, C.HiveConsolePath, C.ActionHiveInstallConsole, AutomationCeiling.Supervised, ctx => this.HandleSetHiveConsole(ctx))
+        write(HttpMethod.Delete, C.HiveConsolePath, C.ActionHiveRemoveConsole, AutomationCeiling.Supervised, ctx => this.HandleRemoveHiveConsole(ctx))
         // Hosts (C5.1).
-        this.options.Hosts?.Register((pattern, handler) => read(pattern, handler), (method, pattern, handler) => write(method, pattern, handler))
+        this.options.Hosts?.Register((pattern, handler) => read(pattern, handler), (method, pattern, actionId, ceiling, handler) => write(method, pattern, actionId, ceiling, handler))
         this.options.Intents?.Register(table)
         this.options.Registry?.Register(table)
         // Environments and graphs.
         read(C.EnvironmentsPath, async ctx => ctx.WriteJson(C.StatusOk, (await this.options.Service.ListReconciled()).map(r => EnvironmentDtoMapper.ToDto(r))))
         read(C.LoadedGraphPath, async ctx => ctx.WriteJson(C.StatusOk, await this.options.Graphs.GetLoaded(ctx.Param(C.EnvParam))))
         read(C.GraphsPath, async ctx => ctx.WriteJson(C.StatusOk, await this.options.Graphs.List(ctx.Param(C.EnvParam))))
-        write(HttpMethod.Post, C.GraphsPath, ctx => this.HandleCreateGraph(ctx))
+        write(HttpMethod.Post, C.GraphsPath, C.ActionGraphsCreate, AutomationCeiling.Supervised, ctx => this.HandleCreateGraph(ctx))
         read(C.GraphPath, async ctx => ctx.WriteJson(C.StatusOk, await this.options.Graphs.Get(ctx.Param(C.EnvParam), ctx.Param(C.GraphParam))))
-        write(HttpMethod.Delete, C.GraphPath, ctx => this.HandleDeleteGraph(ctx))
-        write(HttpMethod.Post, C.PromotePath, ctx => this.HandlePromote(ctx))
+        write(HttpMethod.Delete, C.GraphPath, C.ActionGraphsDelete, AutomationCeiling.Supervised, ctx => this.HandleDeleteGraph(ctx))
+        write(HttpMethod.Post, C.PromotePath, C.ActionGraphsPromote, AutomationCeiling.Supervised, ctx => this.HandlePromote(ctx))
         return table
     }
 
-    /** The release-policy routes under `prefix` (a tenant's or, resolved to its tenant, a hive's). */
-    private AddPolicyRoutes(write: (method: HttpMethod, pattern: string, handler: (ctx: RequestContext) => Promise<void>) => void, prefix: string, forHive: boolean): void
+    /** The release-policy routes under `prefix` (a tenant's or, resolved to its tenant, a hive's); `area` is the policy
+     *  action-id prefix (platform.tenant-policy. or platform.hive-policy.). Every policy write is Supervised. */
+    private AddPolicyRoutes(write: (method: HttpMethod, pattern: string, actionId: string, ceiling: AutomationCeiling, handler: (ctx: RequestContext) => Promise<void>) => void, prefix: string, area: string, forHive: boolean): void
     {
-        write(HttpMethod.Put, prefix + PolicySetting.Channels, ctx => this.HandlePolicy(ctx, forHive, PolicySetting.Channels, true))
-        write(HttpMethod.Put, prefix + PolicySetting.MinVersion, ctx => this.HandlePolicy(ctx, forHive, PolicySetting.MinVersion, true))
-        write(HttpMethod.Delete, prefix + PolicySetting.MinVersion, ctx => this.HandlePolicy(ctx, forHive, PolicySetting.MinVersion, false))
-        write(HttpMethod.Post, prefix + PolicySetting.Hold, ctx => this.HandlePolicy(ctx, forHive, PolicySetting.Hold, true))
-        write(HttpMethod.Delete, prefix + PolicySetting.Hold, ctx => this.HandlePolicy(ctx, forHive, PolicySetting.Hold, false))
+        const C = ControlPlaneHost
+        write(HttpMethod.Put, prefix + PolicySetting.Channels, area + C.PolicyVerbSetChannels, AutomationCeiling.Supervised, ctx => this.HandlePolicy(ctx, forHive, PolicySetting.Channels, true))
+        write(HttpMethod.Put, prefix + PolicySetting.MinVersion, area + C.PolicyVerbSetMinVersion, AutomationCeiling.Supervised, ctx => this.HandlePolicy(ctx, forHive, PolicySetting.MinVersion, true))
+        write(HttpMethod.Delete, prefix + PolicySetting.MinVersion, area + C.PolicyVerbClearMinVersion, AutomationCeiling.Supervised, ctx => this.HandlePolicy(ctx, forHive, PolicySetting.MinVersion, false))
+        write(HttpMethod.Post, prefix + PolicySetting.Hold, area + C.PolicyVerbSetHold, AutomationCeiling.Supervised, ctx => this.HandlePolicy(ctx, forHive, PolicySetting.Hold, true))
+        write(HttpMethod.Delete, prefix + PolicySetting.Hold, area + C.PolicyVerbClearHold, AutomationCeiling.Supervised, ctx => this.HandlePolicy(ctx, forHive, PolicySetting.Hold, false))
     }
 
     // ---- The operator's session -------------------------------------------------------------------------------------

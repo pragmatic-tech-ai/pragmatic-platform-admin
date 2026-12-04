@@ -1,4 +1,4 @@
-import { CacheControl, HttpMethod, type RequestContext } from '@pragmatic-tech-ai/pragmatic-app-host'
+import { AutomationCeiling, CacheControl, HttpMethod, type RequestContext } from '@pragmatic-tech-ai/pragmatic-app-host'
 import type { HostReportJson, ResourcesJson } from '@pragmatic-tech-ai/pragmatic-hive-protocol'
 import type { PlacementRecord } from '../placement/placement-record.js'
 import type { HostRecord } from './host-record.js'
@@ -59,7 +59,7 @@ export type HostRow = {
 
 /** The route table's add functions (ControlPlaneHost.Routes): a read admits every operator, a write operator.full. */
 export type HostRouteRead = (pattern: string, handler: (ctx: RequestContext) => Promise<void> | void) => void
-export type HostRouteWrite = (method: HttpMethod, pattern: string, handler: (ctx: RequestContext) => Promise<void> | void) => void
+export type HostRouteWrite = (method: HttpMethod, pattern: string, actionId: string, ceiling: AutomationCeiling, handler: (ctx: RequestContext) => Promise<void> | void) => void
 
 /**
  * The operator routes of hosts (C5.1): `POST /api/hosts/enrolment-code` (operator.full) issues a host code and answers
@@ -70,6 +70,7 @@ export class HostRoutes
 {
     public static readonly HostsPath = '/api/hosts'
     public static readonly EnrolmentCodePath = '/api/hosts/enrolment-code'
+    private static readonly EnrolmentCodeActionId = 'platform.hosts.enrolment-code'
     private static readonly StatusOk = 200
     private static readonly StatusCreated = 201
     private static readonly EmailClaim = 'email'
@@ -83,7 +84,7 @@ export class HostRoutes
     {
         const H = HostRoutes
         read(H.HostsPath, ctx => this.HandleList(ctx))
-        write(HttpMethod.Post, H.EnrolmentCodePath, ctx => this.HandleIssue(ctx))
+        write(HttpMethod.Post, H.EnrolmentCodePath, H.EnrolmentCodeActionId, AutomationCeiling.Supervised, ctx => this.HandleIssue(ctx))
     }
 
     /** Every host as the operator sees it, newest enrolment first. */

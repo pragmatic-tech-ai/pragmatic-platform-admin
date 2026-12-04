@@ -1,4 +1,4 @@
-import { HttpMethod, JsonApi, RouteAuth, type RequestContext, type RouteTable } from '@pragmatic-tech-ai/pragmatic-app-host'
+import { AutomationCeiling, HttpMethod, JsonApi, RouteAuth, type RequestContext, type RouteTable } from '@pragmatic-tech-ai/pragmatic-app-host'
 import { OperatorRoleClaims } from '../operator-sessions.js'
 
 /** Where the registry revocation of a hive is kept (PlatformDirectory). */
@@ -21,6 +21,8 @@ export class RegistryOperatorRoutes
     private static readonly StatusNoContent = 204
     private static readonly RevokedAudit = 'registry-revoked'
     private static readonly RestoredAudit = 'registry-restored'
+    private static readonly RevokeActionId = 'platform.registry.revoke'
+    private static readonly RestoreActionId = 'platform.registry.restore'
 
     public constructor(private readonly revocations: IRegistryRevocations)
     {
@@ -29,8 +31,8 @@ export class RegistryOperatorRoutes
     public Register(table: RouteTable): void
     {
         const R = RegistryOperatorRoutes
-        table.Add({ Method: HttpMethod.Post, Pattern: R.RevokePath, Auth: RouteAuth.Session, AppRole: OperatorRoleClaims.Full, Handler: async ctx => this.Set(ctx, true) })
-        table.Add({ Method: HttpMethod.Post, Pattern: R.RestorePath, Auth: RouteAuth.Session, AppRole: OperatorRoleClaims.Full, Handler: async ctx => this.Set(ctx, false) })
+        table.Add({ Method: HttpMethod.Post, Pattern: R.RevokePath, Auth: RouteAuth.Session, AppRole: OperatorRoleClaims.Full, ActionId: R.RevokeActionId, Ceiling: AutomationCeiling.Supervised, Handler: async ctx => this.Set(ctx, true) })
+        table.Add({ Method: HttpMethod.Post, Pattern: R.RestorePath, Auth: RouteAuth.Session, AppRole: OperatorRoleClaims.Full, ActionId: R.RestoreActionId, Ceiling: AutomationCeiling.Supervised, Handler: async ctx => this.Set(ctx, false) })
     }
 
     private async Set(ctx: RequestContext, revoked: boolean): Promise<void>

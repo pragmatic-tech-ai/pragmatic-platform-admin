@@ -1,0 +1,80 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { AutomationCeiling, RouteCatalogue } from '@pragmatic-tech-ai/pragmatic-app-host'
+import type { CatalogueEntry } from '@pragmatic-tech-ai/pragmatic-app-host'
+import type { IEnvironmentService, IGraphService } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
+import { ControlPlaneHost } from '../src/control-plane-host.js'
+import type { ControlPlaneHostOptions } from '../src/control-plane-host.js'
+import { HostRoutes } from '../src/hosts/host-routes.js'
+import { OperatorIntentRoutes } from '../src/intents/operator-intent-routes.js'
+import { RegistryOperatorRoutes } from '../src/registry/registry-operator-routes.js'
+import { TwoTokenOperator } from '../src/tests/two-operator-fixture.js'
+
+/**
+ * Builds the platform-admin console's live route table and the action catalogue over it. The host is composed with all
+ * three optional operator route modules (hosts, intents, registry) present, so the table enumerates every mutating
+ * route the console can serve: a route added later with no id/ceiling breaks this build.
+ */
+class Fixture
+{
+    private static readonly OperatorsMutateId = 'platform.operators.mutate'
+    private static readonly OperatorsCreateId = 'platform.operators.create'
+    private static readonly ChangePasswordId = 'platform.session.change-password'
+    private static readonly ResetOwnerPasswordId = 'platform.tenant.reset-owner-password'
+
+    public static get MutateId(): string { return Fixture.OperatorsMutateId }
+    public static get CreateId(): string { return Fixture.OperatorsCreateId }
+    public static get ChangePassword(): string { return Fixture.ChangePasswordId }
+    public static get ResetOwnerPassword(): string { return Fixture.ResetOwnerPasswordId }
+
+    public static async Catalogue(): Promise<readonly CatalogueEntry[]>
+    {
+        const host = await Fixture.Host()
+        return RouteCatalogue.Of(host.Routes().All())
+    }
+
+    public static async AssertCompleteDoesNotThrow(): Promise<void>
+    {
+        const host = await Fixture.Host()
+        RouteCatalogue.AssertComplete(host.Routes().All())
+    }
+
+    private static async Host(): Promise<ControlPlaneHost>
+    {
+        const sessions = (await TwoTokenOperator.Sessions()).Sessions
+        const hosts = new HostRoutes(
+            { List: () => [] },
+            { List: () => [], HoldingSlotOn: () => [] },
+            { IssueHostCode: async () => ({ Code: 'x', ExpiresAt: new Date() }) })
+        const options: ControlPlaneHostOptions = {
+            Service: {} as IEnvironmentService,
+            Graphs: {} as IGraphService,
+            Operator: new TwoTokenOperator(),
+            Sessions: sessions,
+            Directory: {} as ControlPlaneHostOptions['Directory'],
+            Deployments: {} as ControlPlaneHostOptions['Deployments'],
+            Provisioning: {} as ControlPlaneHostOptions['Provisioning'],
+            Observations: {} as ControlPlaneHostOptions['Observations'],
+            EmailDomains: {} as ControlPlaneHostOptions['EmailDomains'],
+            Hosts: hosts,
+            Intents: new OperatorIntentRoutes({} as never, {} as never, {} as never),
+            Registry: new RegistryOperatorRoutes({} as never),
+        }
+        return new ControlPlaneHost(options)
+    }
+}
+
+test('the platform-admin route table is a complete action catalogue', async () =>
+{
+    await Fixture.AssertCompleteDoesNotThrow()
+})
+
+test('the credential and agent-control routes carry the None ceiling (the wall)', async () =>
+{
+    const catalogue = await Fixture.Catalogue()
+    const ceilingOf = (actionId: string): AutomationCeiling | undefined => catalogue.find(entry => entry.ActionId === actionId)?.Ceiling
+    assert.equal(ceilingOf(Fixture.MutateId), AutomationCeiling.None)
+    assert.equal(ceilingOf(Fixture.CreateId), AutomationCeiling.None)
+    assert.equal(ceilingOf(Fixture.ChangePassword), AutomationCeiling.None)
+    assert.equal(ceilingOf(Fixture.ResetOwnerPassword), AutomationCeiling.None)
+})
