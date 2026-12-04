@@ -640,7 +640,7 @@ class PortalText
     public static readonly TenantsSubtitle = 'Customer workspaces. Each is bound to exactly one hive.'
     public static readonly TenantDetailCaption = 'Hive binding'
     public static readonly BackLabel = 'Back'
-    public static readonly ClientsSubtitle = 'Contracting organisations. Each has one or more tenants; each tenant runs in exactly one hive.'
+    public static readonly ClientsSubtitle = 'Organisations and people the clients ledger states, with their plan and limits. Each has tenants; each tenant runs in exactly one hive.'
     public static readonly CreateClientLabel = 'Create client'
     // A single-line dialog caption: wrapped text renders as one SVG text per line.
     public static readonly CancelLabel = 'Cancel'
@@ -698,6 +698,7 @@ enum RailEntry
     Clients,
     Tenants,
     Hives,
+    Hosts,
     Releases,
     ReleasePolicy,
     Activity,
@@ -850,7 +851,7 @@ test.describe('admin portal', () =>
     {
         await page.goto(base)
         await expect(PortalSteps.Text(page, PortalText.FleetSubtitle)).toBeVisible()
-        for (const entry of [RailEntry.Clients, RailEntry.Tenants, RailEntry.Hives, RailEntry.Releases,
+        for (const entry of [RailEntry.Clients, RailEntry.Tenants, RailEntry.Hives, RailEntry.Hosts, RailEntry.Releases,
             RailEntry.ReleasePolicy, RailEntry.Activity, RailEntry.Settings, RailEntry.Fleet])
         {
             await PortalSteps.OpenSection(page, entry)
