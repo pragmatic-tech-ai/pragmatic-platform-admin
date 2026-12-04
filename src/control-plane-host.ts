@@ -26,6 +26,7 @@ import type { HiveObservationRegistry } from './hive-observation-record.js'
 import type { OwnerPasswordReset, TenantProvisioningService } from './tenant-provisioning-service.js'
 import { OperatorRole, OperatorSelfLockoutError, type IOperatorIdentity, type OperatorPrincipal } from './operator-identity.js'
 import { OperatorPasswordAuthenticator, OperatorRoleClaims, OperatorSessions, StaffSessionPolicy, type OperatorSessionGate } from './operator-sessions.js'
+import type { OperatorServiceBearer } from './operator-service-bearer.js'
 import type { OperatorOidcSignIn } from './operator-sign-in/operator-oidc-sign-in.js'
 import type { OperatorDirectory } from './operator-sign-in/operator-directory.js'
 import { type DesktopDiscoveryEndpoint, ReleaseRegistryUnavailableError } from '@pragmatic-tech-ai/pragmatic-platform-link'
@@ -186,6 +187,10 @@ export interface ControlPlaneHostOptions
     Intents?: OperatorIntentRoutes
     /** The operator's revoke and restore of a hive's image pulls (C3.5). */
     Registry?: RegistryOperatorRoutes
+    /** Accepts a realm-issued service access token on the `authorization: Bearer` header as an audited automation
+     *  session (`agent:<id>`). Undefined: the console takes no service bearer and behaves exactly as before (only the
+     *  cookie signs principals in); the automation-ceiling wall governs service principals only, so it is inert then. */
+    ServiceBearer?: OperatorServiceBearer
 }
 
 /**
@@ -420,7 +425,7 @@ export class ControlPlaneHost
         this.sessions = options.Sessions
         const signIn = options.OperatorSignIn
         const staff = signIn === undefined || options.StaffOperators === undefined ? undefined : new StaffSessionPolicy(signIn.Issuer, options.StaffOperators)
-        this.gate = options.Sessions.GateOver(options.Operator, staff)
+        this.gate = options.Sessions.GateOver(options.Operator, staff, options.ServiceBearer)
         if (signIn !== undefined)
         {
             // The staff callback arrives as a cross-site redirect from the realm: a Strict cookie would not travel on the

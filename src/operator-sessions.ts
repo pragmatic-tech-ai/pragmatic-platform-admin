@@ -17,6 +17,7 @@ import {
     WsTicketStore,
     type IPasswordAuthenticator,
     type ISessionRepository,
+    type IServiceTokenAuthenticator,
     type IThrottleRepository,
     type ITicketRepository,
     type LoginThrottleOptions,
@@ -127,13 +128,21 @@ export class OperatorRoleClaims
  */
 export class OperatorSessionGate extends SessionGate
 {
-    public constructor(sessions: SessionStore, cookie: SessionCookie, private readonly operators: IOperatorIdentity, private readonly staff?: StaffSessionPolicy)
+    public constructor(sessions: SessionStore, cookie: SessionCookie, private readonly operators: IOperatorIdentity, private readonly staff?: StaffSessionPolicy, services?: IServiceTokenAuthenticator)
     {
-        super(sessions, cookie)
+        super(sessions, cookie, undefined, services)
     }
 
     public override async Current(req: IncomingMessage): Promise<SessionRecord | null>
     {
+        // An automation session (a realm service token on the Bearer header) is transient and self-contained: it is
+        // returned as-is, never run through the operator/staff claim refresh below (which would reject it — it is
+        // neither an operator account nor a staff session).
+        const service = await this.ServiceSession(req)
+        if (service !== null)
+        {
+            return service
+        }
         const session = await super.Current(req)
         return session === null ? null : await this.Refreshed(session)
     }
@@ -289,9 +298,9 @@ export class OperatorSessions
 
     /** The authentication step over these sessions, refreshing each session's claims from `operators`; staff sessions
      *  authenticate only through `staff` (staff sign-in on). */
-    public GateOver(operators: IOperatorIdentity, staff?: StaffSessionPolicy): OperatorSessionGate
+    public GateOver(operators: IOperatorIdentity, staff?: StaffSessionPolicy, services?: IServiceTokenAuthenticator): OperatorSessionGate
     {
-        return new OperatorSessionGate(this.Store, this.Cookie, operators, staff)
+        return new OperatorSessionGate(this.Store, this.Cookie, operators, staff, services)
     }
 
     /** Process-local repositories: tests and tools that keep nothing (`now`: the tickets' and throttles' clock). */

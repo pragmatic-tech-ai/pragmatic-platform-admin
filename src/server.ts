@@ -79,6 +79,7 @@ import { FileSignatureStore } from './signature-store.js'
 import { PlatformAdminDatabase, PlatformAdminRegistry } from './platform-admin-database.js'
 import { OperatorSessions } from './operator-sessions.js'
 import { OperatorOidcSettings, OperatorOidcSettingsError } from './operator-sign-in/operator-oidc-settings.js'
+import { OperatorServiceBearer, OperatorServiceBearerSettings } from './operator-service-bearer.js'
 import { OperatorOidcSignIn } from './operator-sign-in/operator-oidc-sign-in.js'
 import { OperatorDirectory } from './operator-sign-in/operator-directory.js'
 import { PlatformAdminImport } from './platform-admin-import.js'
@@ -225,6 +226,10 @@ export class ControlPlaneServer
         const sessions = new OperatorSessions(await database.SessionRepositories(), opts.secureCookie)
         const operator = await OperatorIdentity.Compose({ session: database.Session, masterKeyFile: opts.masterKeyFile, operatorEmail: opts.operatorEmail, initialPassword: opts.initialPassword, sessions: sessions.Store })
         const staffSignIn = await ControlPlaneServer.StaffSignInOf(operatorOidc, database, sessions, new AuditTrail(await database.Audit(), { MaxTargetLength: ControlPlaneHost.MaxAuditTargetLength }))
+        // The console's automation bearer: a realm-issued service access token becomes an audited `agent:<id>` session.
+        // Off unless the operator sign-in realm is configured (the realm that issues the coordinator's service account).
+        const serviceBearerSettings = OperatorServiceBearerSettings.Of(process.env, operatorOidc)
+        const serviceBearer = serviceBearerSettings === undefined ? undefined : new OperatorServiceBearer(serviceBearerSettings)
         const masterKey = MasterKeyFile.Load(opts.masterKeyFile)
         const signatures = await database.Signatures()
         // Secrets sealed under the master key: console keys, the dev CA, and the hosted clusters' credentials (C5.1), which the
@@ -374,6 +379,7 @@ export class ControlPlaneServer
             Discovery: discovery,
             Adverts: adverts, Approvals: approvals, EmailDomains: emailDomains, Releases: releases?.Refresher,
             OperatorSignIn: staffSignIn?.SignIn, StaffOperators: staffSignIn?.Directory,
+            ServiceBearer: serviceBearer,
             Entitlements: new OperatorEntitlementGate(entitlements, usage, clientLock),
             Hosts: new HostRoutes(hostRegistry, hostedPlacements, codes),
             Intents: new OperatorIntentRoutes(intentPublisher, intents, deployments), Registry: new RegistryOperatorRoutes(directory),
