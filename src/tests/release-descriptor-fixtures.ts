@@ -93,7 +93,6 @@ export class ReleaseDescriptorFixtures
             [ReleaseApp.HiveAgent]: of(ReleaseApp.HiveAgent),
             [ReleaseApp.TenantAdmin]: of(ReleaseApp.TenantAdmin),
             [ReleaseApp.TenantIdp]: of(ReleaseApp.TenantIdp),
-            [ReleaseApp.UiUnpack]: of(ReleaseApp.UiUnpack),
             [ReleaseApp.Postgres]: of(ReleaseApp.Postgres),
             [ReleaseApp.HostAgent]: of(ReleaseApp.HostAgent),
         }

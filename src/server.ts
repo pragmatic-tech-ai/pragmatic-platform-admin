@@ -10,7 +10,7 @@ import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { mkdir, rename, writeFile } from 'node:fs/promises'
 import { isIP } from 'node:net'
 import { dirname, join, resolve } from 'node:path'
-import { TenantAccountIndex, UserSeeder, type IEnvironmentService, HiveOrchestratorFactory, ManifestRegistry, AdoptionLedgerRegistry, ConsoleFingerprintKeys, type ITenantEmailDomains, EnvironmentPlacement, BundleBuilderAdapter, UserSeederAdapter, EnvironmentRuntimeResolver, InClusterEnvironmentRuntime, EnvironmentRegistry, InClusterRegistry, K8sManifestBuilder, EnvironmentService, GraphService, NetPortProbe, PortAllocator, type IIdpService, IdpAdminClient, TenantSessions, TenantPrincipalSessions, MasterKeyFile } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
+import { TenantAccountIndex, UserSeeder, type IEnvironmentService, HiveOrchestratorFactory, ManifestRegistry, AdoptionLedgerRegistry, ConsoleFingerprintKeys, type ITenantEmailDomains, EnvironmentPlacement, BundleBuilderAdapter, UserSeederAdapter, EnvironmentRuntimeResolver, InClusterEnvironmentRuntime, EnvironmentRegistry, EnvironmentService, GraphService, NetPortProbe, PortAllocator, type IIdpService, IdpAdminClient, TenantSessions, TenantPrincipalSessions, MasterKeyFile } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
 import { SealedSecretStore } from './sealed-secret-store.js'
 import { LocalDesktopDiscoveryBackend } from './desktop-discovery-backend.js'
 import { DesktopDiscoveryEndpoint } from '@pragmatic-tech-ai/pragmatic-platform-link'
@@ -69,8 +69,7 @@ import { ClientRegistry } from './client-registry.js'
 import { HiveRegistry } from './hive-registry.js'
 import { PlatformDirectory } from './platform-directory.js'
 import { TenantRegistry } from './tenant-registry.js'
-import { UiDeployActuator } from './ui-deploy-actuator.js'
-import { OciRegistryClient, ReleaseApp, UiArtifactSigner, FileKeyStore, type IKeyStore, type IImageSigner, type IImageDigest, ImageSigner, type ISignatureStore } from '@pragmatic-tech-ai/pragmatic-release-toolkit'
+import { ReleaseApp, FileKeyStore, type IKeyStore, type IImageSigner, type IImageDigest, ImageSigner, type ISignatureStore } from '@pragmatic-tech-ai/pragmatic-release-toolkit'
 import { KeyStores } from './key-stores.js'
 import { PinnedKeyStore } from './pinned-key-store.js'
 import { ManifestSigner, type IManifestSigner } from './manifest-signer.js'
@@ -167,7 +166,6 @@ export class ControlPlaneServer
     private static readonly TrustAdoptedPrefix = 'Platform signing key '
     private static readonly TrustAdoptedInfix = ' set as the trust root of hives: '
     private static readonly HiveIdSeparator = ', '
-    private static readonly HttpScheme = 'http://'
     /** The operator portal SPA is served from PRAGMATIC_ADMIN_PORTAL_DIR, by default `<compiled control plane>/../portal/dist`. */
     public static readonly PortalSegment = 'portal'
     private static readonly PortalDirEnvVar = 'PRAGMATIC_ADMIN_PORTAL_DIR'
@@ -267,7 +265,7 @@ export class ControlPlaneServer
         const placement = new EnvironmentPlacement(directory)
         // The platform never acts as an environment's Owner: no tunnel pool, no admin connection (an environment's accounts and
         // graphs are administered from its own hive's console), so an in-cluster environment has no reach from here.
-        const service = new EnvironmentService(registry, allocator, new EnvironmentRuntimeResolver(hostRuntime, new InClusterEnvironmentRuntime(orchestrators, placement, directory, bundle, signing.PlatformSigner), directory, orchestrators), seeder, dataRoot, proxy, directory, idpService, conn => new IdpAdminClient(conn), ControlPlaneServer.UiDeployerOf(orchestrators, registry, keys))
+        const service = new EnvironmentService(registry, allocator, new EnvironmentRuntimeResolver(hostRuntime, new InClusterEnvironmentRuntime(orchestrators, placement, directory, bundle, signing.PlatformSigner), directory, orchestrators), seeder, dataRoot, proxy, directory, idpService, conn => new IdpAdminClient(conn))
         const graphService = new GraphService(registry, proxy, service)
         const portalRoot = ControlPlaneServer.PortalRootOf(process.env, here)
         const audit = await database.Audit()
@@ -622,11 +620,6 @@ export class ControlPlaneServer
         }
     }
 
-    /** The UI deploy actuator: pushes via the control-plane registry address and signs with the control plane's key store. */
-    private static UiDeployerOf(orchestrators: HiveOrchestratorFactory, registry: EnvironmentRegistry, keys: IKeyStore): UiDeployActuator
-    {
-        return new UiDeployActuator(new OciRegistryClient(ControlPlaneServer.HttpScheme + InClusterRegistry.PushBase()), new UiArtifactSigner(keys), keys, orchestrators, new K8sManifestBuilder(), registry)
-    }
 
     /** The platform signing key ref: the operator's own (PRAGMATIC_ADMIN_SIGNING_KEY_REF, trimmed) or the generated platform key. */
     public static SigningKeyRefOf(env: NodeJS.ProcessEnv): string

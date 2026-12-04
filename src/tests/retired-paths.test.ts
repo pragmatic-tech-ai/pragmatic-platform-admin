@@ -13,7 +13,9 @@ class RetiredPathsGuard
         'NoTargetHiveOrchestratorFactory', 'DevPlatformImages', 'InfraTargetMode.Local',
         'StartTenantPlane', 'TenantPlaneComposer', 'AdminProxy', 'IAdminAccess', 'ClusterTunnelPool',
         'ConsoleOwnerResets', 'LocalAgentChannelBackend', 'HiveBootstrapBundle', 'HiveAgentInstaller',
-        'HiveAgentUninstaller', 'TenantConsoleInstaller', 'TenantAdminBootstrap', 'InHiveIdpAdmin'
+        'HiveAgentUninstaller', 'TenantConsoleInstaller', 'TenantAdminBootstrap', 'InHiveIdpAdmin',
+        // The signed-UI-artifact / in-cluster app-UI route (retired 2026-12-04; env-server Publish is the one route).
+        'UiDeployActuator', 'UiDeployError', 'IUiDeployActuator', 'UiArtifactSigner', 'ui-unpack'
     ]
     private static readonly RetiredFilePath = 'environments/seed/docker.ts'
     private static readonly RetiredImageTools: readonly string[] = ['kubectl', 'kind', 'docker-cli', 'openssl']

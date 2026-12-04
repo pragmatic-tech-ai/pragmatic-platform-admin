@@ -489,10 +489,10 @@ describe('ReleaseCatalog.Refresh', () =>
         await CatalogFixture.Run(async fx =>
         {
             const descriptor = fx.Descriptor(CatalogFixture.V1)
-            descriptor.images[ReleaseApp.UiUnpack] = { ...descriptor.images[ReleaseApp.UiUnpack], repository: 'elsewhere/pragmatic-ui-unpack' }
+            descriptor.images[ReleaseApp.TenantIdp] = { ...descriptor.images[ReleaseApp.TenantIdp], repository: 'elsewhere/pragmatic-tenant-idp' }
             await fx.PushDescriptor(CatalogFixture.V1, ReleaseDescriptorCodec.Encode(descriptor))
             await fx.Catalog().Refresh()
-            assert.equal(fx.Reason(CatalogFixture.V1), 'image repository mismatch: pragmatic-ui-unpack')
+            assert.equal(fx.Reason(CatalogFixture.V1), 'image repository mismatch: pragmatic-tenant-idp')
         })
     })
 
@@ -902,7 +902,7 @@ describe('ReleaseCatalog countersigning', () =>
                 const signer = new ImageSigner(new RegistryRefImageDigest(), store, new FileKeyStore(keysDir))
                 const { descriptor } = await fx.Publish(CatalogFixture.V1)
                 await fx.Catalog(undefined, undefined, new PlatformReleaseCountersigner(signer, PlatformSigningKey.DefaultRef)).Refresh()
-                assert.equal(ReleaseApps.Schema2Apps.length, 9)
+                assert.equal(ReleaseApps.Schema2Apps.length, 8)
                 for (const [app, image] of ReleaseDescriptorCodec.ImagesOf(descriptor))
                 {
                     assert.ok(await store.Get(image.digest, PlatformSigningKey.DefaultRef) !== undefined, app)
@@ -930,13 +930,13 @@ describe('ReleaseCatalog countersigning', () =>
                 await fx.Catalog().Refresh()
                 const countersigner = new PlatformReleaseCountersigner(signer, PlatformSigningKey.DefaultRef, store)
                 await fx.Catalog(undefined, undefined, countersigner).Refresh()
-                assert.equal(signer.Calls, 9)
+                assert.equal(signer.Calls, 8)
                 for (const [app, image] of ReleaseDescriptorCodec.ImagesOf(descriptor))
                 {
                     assert.ok(await store.HasKeyed(image.digest, PlatformSigningKey.DefaultRef), app)
                 }
                 await fx.Catalog(undefined, undefined, countersigner).Refresh()
-                assert.equal(signer.Calls, 9)
+                assert.equal(signer.Calls, 8)
             })
         }
         finally
@@ -954,12 +954,12 @@ describe('ReleaseCatalog countersigning', () =>
             const signer = new RejectingSigner()
             const result = await fx.Catalog(undefined, undefined, new PlatformReleaseCountersigner(signer, PlatformSigningKey.DefaultRef)).Refresh()
             assert.deepEqual(result.imported, [CatalogFixture.V1])
-            assert.equal(signer.Calls, 9)
+            assert.equal(signer.Calls, 8)
             assert.equal(fx.Release(CatalogFixture.V1)?.release?.state, ReleaseState.Verified)
         })
     })
 
-    it('a schema-1 release (published before pragmatic-postgres) imports and is countersigned with its eight images', async () =>
+    it('a schema-1 release (published before pragmatic-postgres) imports and is countersigned with its seven images', async () =>
     {
         const dir = await mkdtemp(join(tmpdir(), CatalogFixture.TempPrefix))
         try
@@ -977,7 +977,7 @@ describe('ReleaseCatalog countersigning', () =>
                 assert.deepEqual(result.imported, [CatalogFixture.V1])
                 const images = fx.Release(CatalogFixture.V1)?.release?.images ?? {}
                 assert.deepEqual(Object.keys(images).sort(), [...ReleaseApps.Schema1Apps].sort())
-                assert.equal(signer.Calls, 8)
+                assert.equal(signer.Calls, 7)
             })
         }
         finally
