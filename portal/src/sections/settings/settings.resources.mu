@@ -9,9 +9,9 @@
 // DialogService surface with its own Cancel / Invite buttons; its password
 // box masks what is typed.
 //
-// The roster uses a keyed row template set as the ListBox's ItemTemplate (a
-// ListBox resolves implicit templates only for MuralBase items) and the shared
-// PortalTable ListBox template.
+// The operator and staff-operator tables are DataGrids: one column model drives
+// header and rows, so columns align and resize. Cells that are more than plain
+// text render through keyed cell templates.
 
 import SettingsPageViewModel from "./settings-page-view-model.js"
 import OperatorRowViewModel from "./settings-page-view-model.js"
@@ -80,80 +80,55 @@ resources SettingsResources {
                     }
                     TextBlock [ Text = "No operators are listed.", Foreground = @Fg2,
                                 Visibility = $HasNoOperators << ToVisibility ]
-                    Grid [ Style = @PortalTableColumns, Visibility = $HasOperators << ToVisibility ] {
-                        RowDefinitions {
-                            RowDefinition [ Height = GridLength.Auto ]
+                    DataGrid [ HorizontalAlignment = Stretch, ItemsSource = $Operators, Visibility = $HasOperators << ToVisibility ] {
+                        Columns {
+                            DataGridTemplateColumn [ Header = "Email",  MinWidth = 140, CellTemplate = @OperatorEmailCell ]
+                            DataGridTextColumn     [ Header = "Role",   MinWidth = 100, BindingPath = "RoleLabel" ]
+                            DataGridTextColumn     [ Header = "Status", MinWidth = 80,  BindingPath = "StatusLabel" ]
                         }
-                        ColumnDefinitions {
-                            ColumnDefinition [ Width = GridLength.Star ]
-                            ColumnDefinition [ Width = GridLength.Star ]
-                            ColumnDefinition [ Width = GridLength.Star ]
-                        }
-                        TextBlock [ Grid.Column = 0, Text = "Email", Style = @PortalTableLinkHeader ]
-                        TextBlock [ Grid.Column = 1, Text = "Role", Style = @PortalTableHeader ]
-                        TextBlock [ Grid.Column = 2, Text = "Status", Style = @PortalTableHeader ]
                     }
-                    ListBox [ Style = @PortalTableList, HorizontalAlignment = Stretch, ItemsSource = $Operators, ItemTemplate = @OperatorRowTemplate ]
 
                     // Staff operators: signed in through the Pragmatic staff realm, which gives their role.
                     StackPanel [ Orientation = Vertical, Margin = (0,24,0,0), Visibility = $HasStaffOperators << ToVisibility ] {
                         TextBlock [ Text = "Staff operators", Style = @UiLabel, Foreground = @Fg1 ]
                         TextBlock [ Text = "Signed in through the Pragmatic staff realm, which gives their role. Disable refuses one here whatever the realm says.",
                                     Style = @UiCaption, Foreground = @Fg2, TextWrapping = Wrap, Margin = (0,2,0,8) ]
-                        Grid [ Style = @PortalTableColumns ] {
-                            RowDefinitions {
-                                RowDefinition [ Height = GridLength.Auto ]
+                        DataGrid [ HorizontalAlignment = Stretch, ItemsSource = $StaffOperators ] {
+                            Columns {
+                                DataGridTemplateColumn [ Header = "Email",        MinWidth = 140, CellTemplate = @StaffOperatorEmailCell ]
+                                DataGridTextColumn     [ Header = "Role",         MinWidth = 100, BindingPath = "RoleLabel" ]
+                                DataGridTextColumn     [ Header = "Last sign-in", MinWidth = 120, BindingPath = "LastSignInLabel" ]
+                                DataGridTextColumn     [ Header = "Status",       MinWidth = 80,  BindingPath = "StatusLabel" ]
+                                DataGridTemplateColumn [ Header = "",             MinWidth = 100, CellTemplate = @StaffOperatorToggleCell ]
                             }
-                            ColumnDefinitions {
-                                ColumnDefinition [ Width = GridLength.Star ]
-                                ColumnDefinition [ Width = GridLength.Star ]
-                                ColumnDefinition [ Width = GridLength.Star ]
-                                ColumnDefinition [ Width = GridLength.Star ]
-                                ColumnDefinition [ Width = GridLength.Auto ]
-                            }
-                            TextBlock [ Grid.Column = 0, Text = "Email", Style = @PortalTableHeader ]
-                            TextBlock [ Grid.Column = 1, Text = "Role", Style = @PortalTableHeader ]
-                            TextBlock [ Grid.Column = 2, Text = "Last sign-in", Style = @PortalTableHeader ]
-                            TextBlock [ Grid.Column = 3, Text = "Status", Style = @PortalTableHeader ]
                         }
-                        ListBox [ Style = @PortalTableList, HorizontalAlignment = Stretch, ItemsSource = $StaffOperators, ItemTemplate = @StaffOperatorRowTemplate ]
                     }
                 }
             }
         }
     }
 
-    DataTemplate x:key="OperatorRowTemplate" [ DataType = OperatorRowViewModel ] {
-        Grid [ Style = @PortalTableColumns ] {
-            ColumnDefinitions {
-                ColumnDefinition [ Width = GridLength.Star ]
-                ColumnDefinition [ Width = GridLength.Star ]
-                ColumnDefinition [ Width = GridLength.Star ]
-            }
-            Button [ Grid.Column = 0, Variant = Ghost, Command = $OpenCommand, HorizontalAlignment = Left ] {
-                TextBlock [ Text = $Email, Style = @UiLabel ]
-            }
-            TextBlock [ Grid.Column = 1, Text = $RoleLabel, Foreground = @Fg1, VerticalAlignment = Center ]
-            TextBlock [ Grid.Column = 2, Text = $StatusLabel, Foreground = @Fg1, VerticalAlignment = Center ]
+    // Cell templates for the operator roster DataGrid's template column. Role
+    // and Status are plain @Fg1 text columns bound by field; the email opens
+    // the operator's detail (a Ghost link button). The cell's DataContext is
+    // the OperatorRowViewModel.
+    DataTemplate x:key="OperatorEmailCell" [ DataType = OperatorRowViewModel ] {
+        Button [ Variant = Ghost, Command = $OpenCommand, HorizontalAlignment = Left ] {
+            TextBlock [ Text = $Email, Style = @UiLabel ]
         }
     }
 
-    DataTemplate x:key="StaffOperatorRowTemplate" [ DataType = StaffOperatorRowViewModel ] {
-        Grid [ Style = @PortalTableColumns ] {
-            ColumnDefinitions {
-                ColumnDefinition [ Width = GridLength.Star ]
-                ColumnDefinition [ Width = GridLength.Star ]
-                ColumnDefinition [ Width = GridLength.Star ]
-                ColumnDefinition [ Width = GridLength.Star ]
-                ColumnDefinition [ Width = GridLength.Auto ]
-            }
-            TextBlock [ Grid.Column = 0, Text = $Email, Style = @UiLabel, Foreground = @Fg0, VerticalAlignment = Center ]
-            TextBlock [ Grid.Column = 1, Text = $RoleLabel, Foreground = @Fg1, VerticalAlignment = Center ]
-            TextBlock [ Grid.Column = 2, Text = $LastSignInLabel, Foreground = @Fg1, VerticalAlignment = Center ]
-            TextBlock [ Grid.Column = 3, Text = $StatusLabel, Foreground = @Fg1, VerticalAlignment = Center ]
-            Button [ Grid.Column = 4, Variant = Secondary, Command = $ToggleCommand, Visibility = $ShowsToggle << ToVisibility ] {
-                TextBlock [ Text = $ToggleText ]
-            }
+    // Cell templates for the staff operators DataGrid's template columns. Role,
+    // Last sign-in and Status are plain @Fg1 text columns; the email is styled
+    // and the toggle is a command button. The cell's DataContext is the
+    // StaffOperatorRowViewModel.
+    DataTemplate x:key="StaffOperatorEmailCell" [ DataType = StaffOperatorRowViewModel ] {
+        TextBlock [ Text = $Email, Style = @UiLabel, Foreground = @Fg0, VerticalAlignment = Center ]
+    }
+
+    DataTemplate x:key="StaffOperatorToggleCell" [ DataType = StaffOperatorRowViewModel ] {
+        Button [ Variant = Secondary, Command = $ToggleCommand, Visibility = $ShowsToggle << ToVisibility ] {
+            TextBlock [ Text = $ToggleText ]
         }
     }
 

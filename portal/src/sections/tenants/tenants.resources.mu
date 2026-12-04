@@ -50,58 +50,47 @@ resources TenantsResources {
             TextBlock [ DockPanel.Dock = Top, Text = $ErrorText, Foreground = @StateDangerInk,
                         TextWrapping = Wrap, Visibility = $IsError << ToVisibility ]
 
-            // Populated: the tenants table. The page scrolls header and rows
-            // together, so both get the same width.
+            // Populated: the tenants table. A DataGrid drives header + rows from
+            // one column model, so columns align and each header boundary carries
+            // a drag gripper to resize the pair. The page's ScrollViewer scrolls
+            // header and rows together.
             ScrollViewer [ HorizontalScrollEnabled = false, Visibility = $IsPopulated << ToVisibility ] {
-                StackPanel [ Orientation = Vertical ] {
-                    Grid [ Style = @PortalTableColumns ] {
-                        RowDefinitions {
-                            RowDefinition [ Height = GridLength.Auto ]
-                        }
-                        ColumnDefinitions {
-                            ColumnDefinition [ Width = GridLength.Star ]
-                            ColumnDefinition [ Width = GridLength.Star ]
-                            ColumnDefinition [ Width = GridLength.Star ]
-                            ColumnDefinition [ Width = GridLength.Star ]
-                            ColumnDefinition [ Width = GridLength.Star ]
-                            ColumnDefinition [ Width = GridLength.Star ]
-                        }
-                        TextBlock [ Grid.Column = 0, Text = "Tenant", Style = @PortalTableLinkHeader ]
-                        TextBlock [ Grid.Column = 1, Text = "Client", Style = @PortalTableHeader ]
-                        TextBlock [ Grid.Column = 2, Text = "Hive (1:1)", Style = @PortalTableHeader ]
-                        TextBlock [ Grid.Column = 3, Text = "Hive connection", Style = @PortalTableHeader ]
-                        TextBlock [ Grid.Column = 4, Text = "Environments (observed)", Style = @PortalTableHeader ]
-                        TextBlock [ Grid.Column = 5, Text = "Created", Style = @PortalTableHeader ]
+                DataGrid [ HorizontalAlignment = Stretch, ItemsSource = $Rows ] {
+                    Columns {
+                        DataGridTemplateColumn [ Header = "Tenant",                 MinWidth = 120, CellTemplate = @TenantNameCell ]
+                        DataGridTextColumn     [ Header = "Client",                 MinWidth = 100, BindingPath = "ClientName" ]
+                        DataGridTextColumn     [ Header = "Hive (1:1)",             MinWidth = 100, BindingPath = "HiveName" ]
+                        DataGridTemplateColumn [ Header = "Hive connection",        MinWidth = 120, CellTemplate = @TenantConnectionCell ]
+                        DataGridTextColumn     [ Header = "Environments (observed)", MinWidth = 120, BindingPath = "EnvCountText" ]
+                        DataGridTemplateColumn [ Header = "Created",                MinWidth = 100, CellTemplate = @TenantCreatedCell ]
                     }
-                    ListBox [ Style = @PortalTableList, HorizontalAlignment = Stretch, ItemsSource = $Rows, ItemTemplate = @TenantRowTemplate ]
                 }
             }
         }
     }
 
-    // A tenants-table row; the name opens the tenant's detail.
-    DataTemplate x:key="TenantRowTemplate" [ DataType = TenantRowViewModel ] {
-        Grid [ Style = @PortalTableColumns ] {
-            ColumnDefinitions {
-                ColumnDefinition [ Width = GridLength.Star ]
-                ColumnDefinition [ Width = GridLength.Star ]
-                ColumnDefinition [ Width = GridLength.Star ]
-                ColumnDefinition [ Width = GridLength.Star ]
-                ColumnDefinition [ Width = GridLength.Star ]
-                ColumnDefinition [ Width = GridLength.Star ]
-            }
-            Button [ Grid.Column = 0, Variant = Ghost, Command = $OpenCommand, HorizontalAlignment = Left ] {
-                TextBlock [ Text = $DisplayName, Style = @UiLabel ]
-            }
-            TextBlock [ Grid.Column = 1, Text = $ClientName, Foreground = @Fg1, VerticalAlignment = Center ]
-            TextBlock [ Grid.Column = 2, Text = $HiveName, Foreground = @Fg1, VerticalAlignment = Center ]
-            StackPanel [ Grid.Column = 3, Orientation = Vertical, VerticalAlignment = Center ] {
-                TextBlock [ Text = $ConnectionLabel, Foreground = @Fg1 ]
-                TextBlock [ Text = $LastSeenLabel, Style = @UiCaption, Foreground = @Fg2 ]
-            }
-            TextBlock [ Grid.Column = 4, Text = $EnvCountText, Foreground = @Fg1, VerticalAlignment = Center ]
-            TextBlock [ Grid.Column = 5, Text = $CreatedLabel, Foreground = @Fg2, VerticalAlignment = Center ]
+    // Cell templates for the tenants DataGrid's template columns. The plain
+    // @Fg1 text columns (Client, Hive, Environments) are DataGridTextColumns
+    // bound by field; these three carry a command button, a stacked two-line
+    // cell and a muted (@Fg2) text. The cell's DataContext is the TenantRowViewModel.
+
+    // The tenant name opens the tenant's detail (a Ghost link button).
+    DataTemplate x:key="TenantNameCell" [ DataType = TenantRowViewModel ] {
+        Button [ Variant = Ghost, Command = $OpenCommand, HorizontalAlignment = Left ] {
+            TextBlock [ Text = $DisplayName, Style = @UiLabel ]
         }
+    }
+
+    // Connection over last-seen.
+    DataTemplate x:key="TenantConnectionCell" [ DataType = TenantRowViewModel ] {
+        StackPanel [ Orientation = Vertical, VerticalAlignment = Center ] {
+            TextBlock [ Text = $ConnectionLabel, Foreground = @Fg1 ]
+            TextBlock [ Text = $LastSeenLabel, Style = @UiCaption, Foreground = @Fg2 ]
+        }
+    }
+
+    DataTemplate x:key="TenantCreatedCell" [ DataType = TenantRowViewModel ] {
+        TextBlock [ Text = $CreatedLabel, Foreground = @Fg2, VerticalAlignment = Center ]
     }
 
     DataTemplate [ DataType = TenantDetailPageViewModel ] {

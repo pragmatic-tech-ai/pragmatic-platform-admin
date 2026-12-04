@@ -96,58 +96,49 @@ resources HivesResources {
             TextBlock [ DockPanel.Dock = Top, Text = $ErrorText, Foreground = @StateDangerInk,
                         TextWrapping = Wrap, Visibility = $IsError << ToVisibility ]
 
-            // Populated: the hives table. The page scrolls header and rows
-            // together, so both get the same width.
+            // Populated: the hives table. A DataGrid drives header + rows from
+            // one column model, so columns align and each header boundary carries
+            // a drag gripper to resize the pair. The page's ScrollViewer scrolls
+            // header and rows together (the DataGrid takes its full height here).
             ScrollViewer [ HorizontalScrollEnabled = false, Visibility = $IsPopulated << ToVisibility ] {
-                StackPanel [ Orientation = Vertical ] {
-                    Grid [ Style = @PortalTableColumns ] {
-                        RowDefinitions {
-                            RowDefinition [ Height = GridLength.Auto ]
-                        }
-                        ColumnDefinitions {
-                            ColumnDefinition [ Width = GridLength.Star ]
-                            ColumnDefinition [ Width = GridLength.Star ]
-                            ColumnDefinition [ Width = GridLength.Star ]
-                            ColumnDefinition [ Width = GridLength.Star ]
-                            ColumnDefinition [ Width = GridLength.Star ]
-                            ColumnDefinition [ Width = GridLength.Star ]
-                        }
-                        TextBlock [ Grid.Column = 0, Text = "Hive", Style = @PortalTableLinkHeader ]
-                        TextBlock [ Grid.Column = 1, Text = "Client / tenant", Style = @PortalTableHeader ]
-                        TextBlock [ Grid.Column = 2, Text = "Cluster", Style = @PortalTableHeader ]
-                        TextBlock [ Grid.Column = 3, Text = "Connection", Style = @PortalTableHeader ]
-                        TextBlock [ Grid.Column = 4, Text = "Health", Style = @PortalTableHeader ]
-                        TextBlock [ Grid.Column = 5, Text = "Registry credential", Style = @PortalTableHeader ]
+                DataGrid [ HorizontalAlignment = Stretch, ItemsSource = $Rows ] {
+                    Columns {
+                        DataGridTemplateColumn [ Header = "Hive",                MinWidth = 120, CellTemplate = @HiveNameCell ]
+                        DataGridTextColumn     [ Header = "Client / tenant",     MinWidth = 100, BindingPath = "OwnerLabel" ]
+                        DataGridTextColumn     [ Header = "Cluster",             MinWidth = 100, BindingPath = "ClusterLabel" ]
+                        DataGridTemplateColumn [ Header = "Connection",          MinWidth = 120, CellTemplate = @HiveConnectionCell ]
+                        DataGridTextColumn     [ Header = "Health",              MinWidth = 80,  BindingPath = "HealthLabel" ]
+                        DataGridTemplateColumn [ Header = "Registry credential", MinWidth = 120, CellTemplate = @HiveCredentialCell ]
                     }
-                    ListBox [ Style = @PortalTableList, HorizontalAlignment = Stretch, ItemsSource = $Rows, ItemTemplate = @HiveRowTemplate ]
                 }
             }
         }
     }
 
-    // A hives-table row; the name opens the hive's detail.
-    DataTemplate x:key="HiveRowTemplate" [ DataType = HiveRowViewModel ] {
-        Grid [ Style = @PortalTableColumns ] {
-            ColumnDefinitions {
-                ColumnDefinition [ Width = GridLength.Star ]
-                ColumnDefinition [ Width = GridLength.Star ]
-                ColumnDefinition [ Width = GridLength.Star ]
-                ColumnDefinition [ Width = GridLength.Star ]
-                ColumnDefinition [ Width = GridLength.Star ]
-                ColumnDefinition [ Width = GridLength.Star ]
-            }
-            Button [ Grid.Column = 0, Variant = Ghost, Command = $OpenCommand, HorizontalAlignment = Left ] {
-                TextBlock [ Text = $DisplayName, Style = @UiLabel ]
-            }
-            TextBlock [ Grid.Column = 1, Text = $OwnerLabel, Foreground = @Fg1, VerticalAlignment = Center ]
-            TextBlock [ Grid.Column = 2, Text = $ClusterLabel, Foreground = @Fg1, VerticalAlignment = Center ]
-            StackPanel [ Grid.Column = 3, Orientation = Vertical, VerticalAlignment = Center ] {
-                TextBlock [ Text = $ConnectionLabel, Foreground = @Fg1 ]
-                TextBlock [ Text = $LastSeenLabel, Style = @UiCaption, Foreground = @Fg2 ]
-            }
-            TextBlock [ Grid.Column = 4, Text = $HealthLabel, Foreground = @Fg1, VerticalAlignment = Center ]
-            TextBlock [ Grid.Column = 5, Text = $CredentialLabel, Style = @Code, Foreground = @Fg2, VerticalAlignment = Center ]
+    // Cell templates for the hives DataGrid's template columns. The plain
+    // @Fg1 text columns (Client/tenant, Cluster, Health) are DataGridTextColumns
+    // bound by field; these three carry a command button, a stacked two-line
+    // cell and a monospace reference, so they render through a template. The
+    // cell's DataContext is the HiveRowViewModel.
+
+    // The hive name opens the hive's detail (a Ghost link button).
+    DataTemplate x:key="HiveNameCell" [ DataType = HiveRowViewModel ] {
+        Button [ Variant = Ghost, Command = $OpenCommand, HorizontalAlignment = Left ] {
+            TextBlock [ Text = $DisplayName, Style = @UiLabel ]
         }
+    }
+
+    // Connection over last-seen.
+    DataTemplate x:key="HiveConnectionCell" [ DataType = HiveRowViewModel ] {
+        StackPanel [ Orientation = Vertical, VerticalAlignment = Center ] {
+            TextBlock [ Text = $ConnectionLabel, Foreground = @Fg1 ]
+            TextBlock [ Text = $LastSeenLabel, Style = @UiCaption, Foreground = @Fg2 ]
+        }
+    }
+
+    // Registry credential, by reference name only (monospace, muted).
+    DataTemplate x:key="HiveCredentialCell" [ DataType = HiveRowViewModel ] {
+        TextBlock [ Text = $CredentialLabel, Style = @Code, Foreground = @Fg2, VerticalAlignment = Center ]
     }
 
     DataTemplate [ DataType = HiveDetailPageViewModel ] {
@@ -301,7 +292,13 @@ resources HivesResources {
                     TextBlock [ Text = "Referenced by name. No secret value is shown here.",
                                 Style = @UiCaption, Foreground = @Fg2, Margin = (0,0,0,6) ]
                     Border [ Fill = @Bg1, Stroke = Pen [ Brush = @Border ], Padding = (12,10,12,10), Margin = (0,0,0,16) ] {
-                        ListBox [ Style = @PortalTableList, HorizontalAlignment = Stretch, ItemsSource = $Credentials, ItemTemplate = @HiveCredentialRowTemplate ]
+                        DataGrid [ HorizontalAlignment = Stretch, ItemsSource = $Credentials ] {
+                            Columns {
+                                DataGridTextColumn [ Header = "Kind", MinWidth = 100, BindingPath = "Kind" ]
+                                DataGridTemplateColumn [ Header = "Name", MinWidth = 120, CellTemplate = @HiveCredentialNameCell ]
+                                DataGridTemplateColumn [ Header = "Status", MinWidth = 80, CellTemplate = @HiveCredentialStatusCell ]
+                            }
+                        }
                     }
 
                     // Rollout: the target version and each environment against it.
@@ -314,8 +311,14 @@ resources HivesResources {
                             }
                             TextBlock [ Text = "No rollout reported yet.", Foreground = @Fg2,
                                         Visibility = $HasNoRollout << ToVisibility ]
-                            ListBox [ Style = @PortalTableList, HorizontalAlignment = Stretch, ItemsSource = $RolloutRows, ItemTemplate = @HiveRolloutRowTemplate,
-                                      Visibility = $HasRollout << ToVisibility ]
+                            DataGrid [ HorizontalAlignment = Stretch, ItemsSource = $RolloutRows,
+                                       Visibility = $HasRollout << ToVisibility ] {
+                                Columns {
+                                    DataGridTemplateColumn [ Header = "Environment", MinWidth = 100, CellTemplate = @HiveRolloutEnvironmentCell ]
+                                    DataGridTemplateColumn [ Header = "Running image", MinWidth = 140, CellTemplate = @HiveRolloutImageCell ]
+                                    DataGridTextColumn [ Header = "State", MinWidth = 80, BindingPath = "StateLabel" ]
+                                }
+                            }
                         }
                     }
 
@@ -352,8 +355,14 @@ resources HivesResources {
                         StackPanel [ Orientation = Vertical ] {
                             TextBlock [ Text = "No version changes recorded yet.", Foreground = @Fg2,
                                         Visibility = $HasNoLedger << ToVisibility ]
-                            ListBox [ Style = @PortalTableList, HorizontalAlignment = Stretch, ItemsSource = $LedgerRows, ItemTemplate = @HiveLedgerRowTemplate,
-                                      Visibility = $HasLedger << ToVisibility ]
+                            DataGrid [ HorizontalAlignment = Stretch, ItemsSource = $LedgerRows,
+                                       Visibility = $HasLedger << ToVisibility ] {
+                                Columns {
+                                    DataGridTemplateColumn [ Header = "When", MinWidth = 100, CellTemplate = @HiveLedgerWhenCell ]
+                                    DataGridTemplateColumn [ Header = "Action", MinWidth = 100, CellTemplate = @HiveLedgerActionCell ]
+                                    DataGridTemplateColumn [ Header = "Version", MinWidth = 100, CellTemplate = @HiveLedgerVersionCell ]
+                                }
+                            }
                         }
                     }
 
@@ -363,8 +372,13 @@ resources HivesResources {
                         StackPanel [ Orientation = Vertical ] {
                             TextBlock [ Text = "No check-ins recorded yet.", Foreground = @Fg2,
                                         Visibility = $HasNoCheckIns << ToVisibility ]
-                            ListBox [ Style = @PortalTableList, HorizontalAlignment = Stretch, ItemsSource = $CheckIns, ItemTemplate = @HiveCheckInRowTemplate,
-                                      Visibility = $HasCheckIns << ToVisibility ]
+                            DataGrid [ HorizontalAlignment = Stretch, ItemsSource = $CheckIns,
+                                       Visibility = $HasCheckIns << ToVisibility ] {
+                                Columns {
+                                    DataGridTemplateColumn [ Header = "When", MinWidth = 100, CellTemplate = @HiveCheckInWhenCell ]
+                                    DataGridTemplateColumn [ Header = "Summary", MinWidth = 140, CellTemplate = @HiveCheckInSummaryCell ]
+                                }
+                            }
                         }
                     }
                 }
@@ -383,8 +397,15 @@ resources HivesResources {
                     TextBlock [ Text = $ErrorText, Foreground = @StateDangerInk, TextWrapping = Wrap, Visibility = $HasError << ToVisibility, Margin = (0,0,0,8) ]
                     TextBlock [ Text = $NoticeText, Foreground = @StateSuccessInk, TextWrapping = Wrap, Visibility = $HasNotice << ToVisibility, Margin = (0,0,0,8) ]
                     TextBlock [ Text = "No intents published yet.", Foreground = @Fg2, Visibility = $HasNoIntents << ToVisibility, Margin = (0,0,0,8) ]
-                    ListBox [ Style = @PortalTableList, HorizontalAlignment = Stretch, ItemsSource = $Rows, ItemTemplate = @HiveIntentRowTemplate,
-                              Visibility = $HasIntents << ToVisibility, Margin = (0,0,0,12) ]
+                    DataGrid [ HorizontalAlignment = Stretch, ItemsSource = $Rows,
+                       Visibility = $HasIntents << ToVisibility, Margin = (0,0,0,12) ] {
+                        Columns {
+                            DataGridTemplateColumn [ Header = "Intent", MinWidth = 140, CellTemplate = @HiveIntentSentenceCell ]
+                            DataGridTemplateColumn [ Header = "Status", MinWidth = 100, CellTemplate = @HiveIntentStatusCell ]
+                            DataGridTemplateColumn [ Header = "Expires", MinWidth = 100, CellTemplate = @HiveIntentExpiryCell ]
+                            DataGridTemplateColumn [ Header = "", MinWidth = 80, CellTemplate = @HiveIntentReissueCell ]
+                        }
+                    }
                     TextBlock [ Text = "Publish an intent", Style = @UiCaption, Foreground = @Fg2 ]
                     ComboBox [ ItemsSource = $Choices, SelectedItem = $SelectedChoice, HorizontalAlignment = Stretch, Margin = (0,0,0,8) ]
                     TextBox [ UsesNativeInput = true, Text = $EnvironmentName, Placeholder = "Environment name, e.g. prod", Visibility = $NeedsEnvironment << ToVisibility, Margin = (0,0,0,8) ]
@@ -406,71 +427,61 @@ resources HivesResources {
         }
     }
 
-    DataTemplate x:key="HiveIntentRowTemplate" [ DataType = HiveIntentRowViewModel ] {
-        Grid [ Margin = (0,2,0,2) ] {
-            ColumnDefinitions {
-                ColumnDefinition [ Width = GridLength.Star ]
-                ColumnDefinition [ Width = GridLength.Star ]
-                ColumnDefinition [ Width = GridLength.Star ]
-                ColumnDefinition [ Width = GridLength.Auto ]
-            }
-            TextBlock [ Grid.Column = 0, Text = $Sentence, Foreground = @Fg0, TextWrapping = Wrap ]
-            TextBlock [ Grid.Column = 1, Text = $StatusLabel, Foreground = @Fg1, TextWrapping = Wrap ]
-            TextBlock [ Grid.Column = 2, Text = $ExpiryLabel, Foreground = @Fg2 ]
-            Button [ Grid.Column = 3, Variant = Ghost, Command = $ReissueCommand, Visibility = $CanReissue << ToVisibility ] {
-                TextBlock [ Text = "Reissue" ]
-            }
+    // Cell templates for the hive detail sub-list DataGrids. Plain @Fg1 columns
+    // are DataGridTextColumns; styled, muted, wrapped or command cells render here.
+
+    DataTemplate x:key="HiveIntentSentenceCell" [ DataType = HiveIntentRowViewModel ] {
+        TextBlock [ Text = $Sentence, Foreground = @Fg0, TextWrapping = Wrap ]
+    }
+
+    DataTemplate x:key="HiveIntentStatusCell" [ DataType = HiveIntentRowViewModel ] {
+        TextBlock [ Text = $StatusLabel, Foreground = @Fg1, TextWrapping = Wrap ]
+    }
+
+    DataTemplate x:key="HiveIntentExpiryCell" [ DataType = HiveIntentRowViewModel ] {
+        TextBlock [ Text = $ExpiryLabel, Foreground = @Fg2 ]
+    }
+
+    DataTemplate x:key="HiveIntentReissueCell" [ DataType = HiveIntentRowViewModel ] {
+        Button [ Variant = Ghost, Command = $ReissueCommand, Visibility = $CanReissue << ToVisibility ] {
+            TextBlock [ Text = "Reissue" ]
         }
     }
 
-    DataTemplate x:key="HiveCredentialRowTemplate" [ DataType = HiveCredentialViewModel ] {
-        Grid [ Margin = (0,2,0,2) ] {
-            ColumnDefinitions {
-                ColumnDefinition [ Width = GridLength.Star ]
-                ColumnDefinition [ Width = GridLength.Star ]
-                ColumnDefinition [ Width = GridLength.Star ]
-            }
-            TextBlock [ Grid.Column = 0, Text = $Kind, Foreground = @Fg1 ]
-            TextBlock [ Grid.Column = 1, Text = $Name, Style = @Code, Foreground = @Fg0 ]
-            TextBlock [ Grid.Column = 2, Text = $Status, Foreground = @Fg2 ]
-        }
+    DataTemplate x:key="HiveCredentialNameCell" [ DataType = HiveCredentialViewModel ] {
+        TextBlock [ Text = $Name, Style = @Code, Foreground = @Fg0 ]
     }
 
-    DataTemplate x:key="HiveRolloutRowTemplate" [ DataType = HiveRolloutRowViewModel ] {
-        Grid [ Margin = (0,2,0,2) ] {
-            ColumnDefinitions {
-                ColumnDefinition [ Width = GridLength.Star ]
-                ColumnDefinition [ Width = GridLength.Star ]
-                ColumnDefinition [ Width = GridLength.Star ]
-            }
-            TextBlock [ Grid.Column = 0, Text = $Environment, Foreground = @Fg0 ]
-            TextBlock [ Grid.Column = 1, Text = $RunningImage, Style = @Code, Foreground = @Fg1 ]
-            TextBlock [ Grid.Column = 2, Text = $StateLabel, Foreground = @Fg1 ]
-        }
+    DataTemplate x:key="HiveCredentialStatusCell" [ DataType = HiveCredentialViewModel ] {
+        TextBlock [ Text = $Status, Foreground = @Fg2 ]
     }
 
-    DataTemplate x:key="HiveLedgerRowTemplate" [ DataType = HiveLedgerRowViewModel ] {
-        Grid [ Margin = (0,2,0,2) ] {
-            ColumnDefinitions {
-                ColumnDefinition [ Width = GridLength.Star ]
-                ColumnDefinition [ Width = GridLength.Star ]
-                ColumnDefinition [ Width = GridLength.Star ]
-            }
-            TextBlock [ Grid.Column = 0, Text = $WhenLabel, Foreground = @Fg2 ]
-            TextBlock [ Grid.Column = 1, Text = $ActionLabel, Foreground = @Fg0 ]
-            TextBlock [ Grid.Column = 2, Text = $Version, Style = @Code, Foreground = @Fg1 ]
-        }
+    DataTemplate x:key="HiveRolloutEnvironmentCell" [ DataType = HiveRolloutRowViewModel ] {
+        TextBlock [ Text = $Environment, Foreground = @Fg0 ]
     }
 
-    DataTemplate x:key="HiveCheckInRowTemplate" [ DataType = HiveCheckInRowViewModel ] {
-        Grid [ Margin = (0,2,0,2) ] {
-            ColumnDefinitions {
-                ColumnDefinition [ Width = GridLength.Star ]
-                ColumnDefinition [ Width = GridLength.Star ]
-            }
-            TextBlock [ Grid.Column = 0, Text = $WhenLabel, Foreground = @Fg2 ]
-            TextBlock [ Grid.Column = 1, Text = $SummaryLabel, Foreground = @Fg0 ]
-        }
+    DataTemplate x:key="HiveRolloutImageCell" [ DataType = HiveRolloutRowViewModel ] {
+        TextBlock [ Text = $RunningImage, Style = @Code, Foreground = @Fg1 ]
+    }
+
+    DataTemplate x:key="HiveLedgerWhenCell" [ DataType = HiveLedgerRowViewModel ] {
+        TextBlock [ Text = $WhenLabel, Foreground = @Fg2 ]
+    }
+
+    DataTemplate x:key="HiveLedgerActionCell" [ DataType = HiveLedgerRowViewModel ] {
+        TextBlock [ Text = $ActionLabel, Foreground = @Fg0 ]
+    }
+
+    DataTemplate x:key="HiveLedgerVersionCell" [ DataType = HiveLedgerRowViewModel ] {
+        TextBlock [ Text = $Version, Style = @Code, Foreground = @Fg1 ]
+    }
+
+    DataTemplate x:key="HiveCheckInWhenCell" [ DataType = HiveCheckInRowViewModel ] {
+        TextBlock [ Text = $WhenLabel, Foreground = @Fg2 ]
+    }
+
+    DataTemplate x:key="HiveCheckInSummaryCell" [ DataType = HiveCheckInRowViewModel ] {
+        TextBlock [ Text = $SummaryLabel, Foreground = @Fg0 ]
     }
 
     // Create hive: register a hive record for a tenant without one.

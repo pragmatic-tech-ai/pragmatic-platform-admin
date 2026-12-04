@@ -7,9 +7,10 @@
 // release's detail adds its provenance and images. Withdraw uses the shared
 // name-to-confirm dialog (shell resources) with a reason.
 //
-// The releases table uses a keyed row template set as the ListBox's
-// ItemTemplate (a ListBox resolves implicit templates only for MuralBase
-// items) and the shared PortalTable ListBox template.
+// The releases table is a DataGrid (resizable columns); its richer cells use
+// keyed cell templates. The detail's small lists use keyed row templates set
+// as the ListBox's ItemTemplate (a ListBox resolves implicit templates only
+// for MuralBase items) and the shared PortalTable ListBox template.
 
 import ReleasesPageViewModel from "./releases-page-view-model.js"
 import ReleaseRowViewModel from "./releases-page-view-model.js"
@@ -45,65 +46,52 @@ resources ReleasesResources {
             TextBlock [ DockPanel.Dock = Top, Text = $ErrorText, Foreground = @StateDangerInk,
                         TextWrapping = Wrap, Visibility = $IsError << ToVisibility ]
 
-            // The page scrolls header and rows together, so both get the
-            // same width.
+            // The releases table: a DataGrid drives header + rows from one
+            // column model, so columns align and each header boundary carries a
+            // drag gripper to resize the pair. The page's ScrollViewer scrolls
+            // header and rows together.
             ScrollViewer [ HorizontalScrollEnabled = false, Visibility = $IsPopulated << ToVisibility ] {
-                StackPanel [ Orientation = Vertical ] {
-                    Grid [ Style = @PortalTableColumns ] {
-                        RowDefinitions {
-                            RowDefinition [ Height = GridLength.Auto ]
-                        }
-                        ColumnDefinitions {
-                            ColumnDefinition [ Width = GridLength.Star ]
-                            ColumnDefinition [ Width = GridLength.Star ]
-                            ColumnDefinition [ Width = GridLength.Star ]
-                            ColumnDefinition [ Width = GridLength.Star ]
-                            ColumnDefinition [ Width = GridLength.Star ]
-                            ColumnDefinition [ Width = GridLength.Star ]
-                            ColumnDefinition [ Width = GridLength.Star ]
-                            ColumnDefinition [ Width = GridLength.Star ]
-                        }
-                        TextBlock [ Grid.Column = 0, Text = "Version", Style = @PortalTableLinkHeader ]
-                        TextBlock [ Grid.Column = 1, Text = "Channel", Style = @PortalTableHeader ]
-                        TextBlock [ Grid.Column = 2, Text = "Verification", Style = @PortalTableHeader ]
-                        TextBlock [ Grid.Column = 3, Text = "Signature", Style = @PortalTableHeader ]
-                        TextBlock [ Grid.Column = 4, Text = "Status", Style = @PortalTableHeader ]
-                        TextBlock [ Grid.Column = 5, Text = "Published", Style = @PortalTableHeader ]
-                        TextBlock [ Grid.Column = 6, Text = "Adoption (observed)", Style = @PortalTableHeader ]
-                        TextBlock [ Grid.Column = 7, Text = "Image", Style = @PortalTableHeader ]
+                DataGrid [ HorizontalAlignment = Stretch, ItemsSource = $Rows ] {
+                    Columns {
+                        DataGridTemplateColumn [ Header = "Version",             MinWidth = 120, CellTemplate = @ReleaseVersionCell ]
+                        DataGridTextColumn     [ Header = "Channel",             MinWidth = 80,  BindingPath = "ChannelLabel" ]
+                        DataGridTextColumn     [ Header = "Verification",        MinWidth = 100, BindingPath = "VerificationLabel" ]
+                        DataGridTextColumn     [ Header = "Signature",           MinWidth = 100, BindingPath = "SignatureLabel" ]
+                        DataGridTextColumn     [ Header = "Status",              MinWidth = 80,  BindingPath = "StatusLabel" ]
+                        DataGridTemplateColumn [ Header = "Published",           MinWidth = 100, CellTemplate = @ReleasePublishedCell ]
+                        DataGridTemplateColumn [ Header = "Adoption (observed)", MinWidth = 120, CellTemplate = @ReleaseAdoptionCell ]
+                        DataGridTemplateColumn [ Header = "Image",               MinWidth = 120, CellTemplate = @ReleaseImageCell ]
                     }
-                    ListBox [ Style = @PortalTableList, HorizontalAlignment = Stretch, ItemsSource = $Rows, ItemTemplate = @ReleaseRowTemplate ]
                 }
             }
         }
     }
 
-    // A releases-table row; the version opens its detail.
-    DataTemplate x:key="ReleaseRowTemplate" [ DataType = ReleaseRowViewModel ] {
-        Grid [ Style = @PortalTableColumns ] {
-            ColumnDefinitions {
-                ColumnDefinition [ Width = GridLength.Star ]
-                ColumnDefinition [ Width = GridLength.Star ]
-                ColumnDefinition [ Width = GridLength.Star ]
-                ColumnDefinition [ Width = GridLength.Star ]
-                ColumnDefinition [ Width = GridLength.Star ]
-                ColumnDefinition [ Width = GridLength.Star ]
-                ColumnDefinition [ Width = GridLength.Star ]
-                ColumnDefinition [ Width = GridLength.Star ]
-            }
-            Button [ Grid.Column = 0, Variant = Ghost, Command = $OpenCommand, HorizontalAlignment = Left ] {
-                TextBlock [ Text = $Version, Style = @UiLabel ]
-            }
-            TextBlock [ Grid.Column = 1, Text = $ChannelLabel, Foreground = @Fg1, VerticalAlignment = Center ]
-            TextBlock [ Grid.Column = 2, Text = $VerificationLabel, Foreground = @Fg1, VerticalAlignment = Center ]
-            TextBlock [ Grid.Column = 3, Text = $SignatureLabel, Foreground = @Fg1, VerticalAlignment = Center ]
-            TextBlock [ Grid.Column = 4, Text = $StatusLabel, Foreground = @Fg1, VerticalAlignment = Center ]
-            TextBlock [ Grid.Column = 5, Text = $PublishedLabel, Style = @Code, Foreground = @Fg2, VerticalAlignment = Center ]
-            TextBlock [ Grid.Column = 6, Text = $AdoptionLabel, Foreground = @Fg1, VerticalAlignment = Center, TextTrimming = CharacterEllipsis ]
-            // A by-digest reference has no break point: one line, ellipsed, the full reference on hover.
-            TextBlock [ Grid.Column = 7, Text = $Image, Style = @Code, Foreground = @Fg2, VerticalAlignment = Center,
-                        TextTrimming = CharacterEllipsis, ToolTipService.ToolTip = $Image ]
+    // Cell templates for the releases DataGrid's template columns. The plain
+    // @Fg1 text columns (Channel, Verification, Signature, Status) are
+    // DataGridTextColumns bound by field; these four carry a command button or
+    // a monospace / trimmed cell, so they render through a template. The
+    // cell's DataContext is the ReleaseRowViewModel.
+
+    // The version opens its detail (a Ghost link button).
+    DataTemplate x:key="ReleaseVersionCell" [ DataType = ReleaseRowViewModel ] {
+        Button [ Variant = Ghost, Command = $OpenCommand, HorizontalAlignment = Left ] {
+            TextBlock [ Text = $Version, Style = @UiLabel ]
         }
+    }
+
+    DataTemplate x:key="ReleasePublishedCell" [ DataType = ReleaseRowViewModel ] {
+        TextBlock [ Text = $PublishedLabel, Style = @Code, Foreground = @Fg2, VerticalAlignment = Center ]
+    }
+
+    DataTemplate x:key="ReleaseAdoptionCell" [ DataType = ReleaseRowViewModel ] {
+        TextBlock [ Text = $AdoptionLabel, Foreground = @Fg1, VerticalAlignment = Center, TextTrimming = CharacterEllipsis ]
+    }
+
+    // A by-digest reference has no break point: one line, ellipsed, the full reference on hover.
+    DataTemplate x:key="ReleaseImageCell" [ DataType = ReleaseRowViewModel ] {
+        TextBlock [ Text = $Image, Style = @Code, Foreground = @Fg2, VerticalAlignment = Center,
+                    TextTrimming = CharacterEllipsis, ToolTipService.ToolTip = $Image ]
     }
 
     DataTemplate [ DataType = ReleaseDetailPageViewModel ] {
@@ -215,14 +203,25 @@ resources ReleasesResources {
                         StackPanel [ Orientation = Vertical, Visibility = $HasImages << ToVisibility ] {
                             TextBlock [ Text = "Images", Style = @UiLabel, Foreground = @Fg1, Margin = (0,0,0,6) ]
                             Border [ Fill = @Bg1, Stroke = Pen [ Brush = @Border ], Padding = (12,10,12,10), Margin = (0,0,0,16) ] {
-                                ListBox [ Style = @PortalTableList, HorizontalAlignment = Stretch, ItemsSource = $ImageRows, ItemTemplate = @ReleaseImageRowTemplate ]
+                                DataGrid [ HorizontalAlignment = Stretch, ItemsSource = $ImageRows ] {
+                                    Columns {
+                                        DataGridTemplateColumn [ Header = "Component",  MinWidth = 120, CellTemplate = @ReleaseImageAppCell ]
+                                        DataGridTemplateColumn [ Header = "Digest",     MinWidth = 100, CellTemplate = @ReleaseImageDigestCell ]
+                                        DataGridTemplateColumn [ Header = "Repository", MinWidth = 140, CellTemplate = @ReleaseImageRepositoryCell ]
+                                    }
+                                }
                             }
                         }
 
                         StackPanel [ Orientation = Vertical, Visibility = $HasSiblingCommits << ToVisibility ] {
                             TextBlock [ Text = "Sibling commits", Style = @UiLabel, Foreground = @Fg1, Margin = (0,0,0,6) ]
                             Border [ Fill = @Bg1, Stroke = Pen [ Brush = @Border ], Padding = (12,10,12,10), Margin = (0,0,0,16) ] {
-                                ListBox [ Style = @PortalTableList, HorizontalAlignment = Stretch, ItemsSource = $SiblingCommitRows, ItemTemplate = @ReleaseSiblingCommitRowTemplate ]
+                                DataGrid [ HorizontalAlignment = Stretch, ItemsSource = $SiblingCommitRows ] {
+                                    Columns {
+                                        DataGridTemplateColumn [ Header = "Repository", MinWidth = 120, CellTemplate = @ReleaseSiblingRepoCell ]
+                                        DataGridTemplateColumn [ Header = "Commit",     MinWidth = 100, CellTemplate = @ReleaseSiblingCommitCell ]
+                                    }
+                                }
                             }
                         }
                     }
@@ -242,8 +241,15 @@ resources ReleasesResources {
                         StackPanel [ Orientation = Vertical ] {
                             TextBlock [ Text = "No environment runs this version yet.", Foreground = @Fg2,
                                         Visibility = $HasNoAdoption << ToVisibility ]
-                            ListBox [ Style = @PortalTableList, HorizontalAlignment = Stretch, ItemsSource = $AdoptionRows, ItemTemplate = @ReleaseAdoptionRowTemplate,
-                                      Visibility = $HasAdoption << ToVisibility ]
+                            DataGrid [ HorizontalAlignment = Stretch, ItemsSource = $AdoptionRows,
+                                       Visibility = $HasAdoption << ToVisibility ] {
+                                Columns {
+                                    DataGridTemplateColumn [ Header = "Hive",        MinWidth = 100, CellTemplate = @ReleaseAdoptionHiveCell ]
+                                    DataGridTextColumn     [ Header = "Client / tenant", MinWidth = 100, BindingPath = "OwnerLabel" ]
+                                    DataGridTemplateColumn [ Header = "Environment", MinWidth = 100, CellTemplate = @ReleaseAdoptionEnvironmentCell ]
+                                    DataGridTextColumn     [ Header = "State",       MinWidth = 80,  BindingPath = "ReadyLabel" ]
+                                }
+                            }
                         }
                     }
                 }
@@ -251,44 +257,42 @@ resources ReleasesResources {
         }
     }
 
-    DataTemplate x:key="ReleaseAdoptionRowTemplate" [ DataType = ReleaseAdoptionRowViewModel ] {
-        Grid [ Margin = (0,2,0,2) ] {
-            ColumnDefinitions {
-                ColumnDefinition [ Width = GridLength.Star ]
-                ColumnDefinition [ Width = GridLength.Star ]
-                ColumnDefinition [ Width = GridLength.Star ]
-                ColumnDefinition [ Width = GridLength.Star ]
-            }
-            TextBlock [ Grid.Column = 0, Text = $HiveName, Foreground = @Fg0 ]
-            TextBlock [ Grid.Column = 1, Text = $OwnerLabel, Foreground = @Fg1 ]
-            TextBlock [ Grid.Column = 2, Text = $Environment, Style = @Code, Foreground = @Fg1 ]
-            TextBlock [ Grid.Column = 3, Text = $ReadyLabel, Foreground = @Fg1 ]
-        }
+    // Cell templates for the release-detail DataGrids' template columns. Cells
+    // with a non-@Fg1 foreground, a monospace style, a tooltip or wrapping render
+    // through a template; the DataContext is the row view model.
+
+    // Adoption: hive name (primary foreground).
+    DataTemplate x:key="ReleaseAdoptionHiveCell" [ DataType = ReleaseAdoptionRowViewModel ] {
+        TextBlock [ Text = $HiveName, Foreground = @Fg0 ]
     }
 
-    // One image of a registry release: app, short digest (full on hover), repository.
-    DataTemplate x:key="ReleaseImageRowTemplate" [ DataType = ReleaseImageRowViewModel ] {
-        Grid [ Margin = (0,2,0,2) ] {
-            ColumnDefinitions {
-                ColumnDefinition [ Width = GridLength.Star ]
-                ColumnDefinition [ Width = GridLength.Star ]
-                ColumnDefinition [ Width = GridLength.Star ]
-            }
-            TextBlock [ Grid.Column = 0, Text = $App, Style = @Code, Foreground = @Fg0 ]
-            TextBlock [ Grid.Column = 1, Text = $DigestLabel, Style = @Code, Foreground = @Fg1, ToolTipService.ToolTip = $Digest ]
-            TextBlock [ Grid.Column = 2, Text = $Repository, Style = @Code, Foreground = @Fg2, TextWrapping = Wrap ]
-        }
+    // Adoption: environment (monospace).
+    DataTemplate x:key="ReleaseAdoptionEnvironmentCell" [ DataType = ReleaseAdoptionRowViewModel ] {
+        TextBlock [ Text = $Environment, Style = @Code, Foreground = @Fg1 ]
     }
 
-    // One sibling repository and its short commit (full on hover).
-    DataTemplate x:key="ReleaseSiblingCommitRowTemplate" [ DataType = ReleaseSiblingCommitRowViewModel ] {
-        Grid [ Margin = (0,2,0,2) ] {
-            ColumnDefinitions {
-                ColumnDefinition [ Width = GridLength.Star ]
-                ColumnDefinition [ Width = GridLength.Star ]
-            }
-            TextBlock [ Grid.Column = 0, Text = $Repo, Foreground = @Fg0 ]
-            TextBlock [ Grid.Column = 1, Text = $CommitShort, Style = @Code, Foreground = @Fg1, ToolTipService.ToolTip = $Commit ]
-        }
+    // Image: app (monospace, primary foreground).
+    DataTemplate x:key="ReleaseImageAppCell" [ DataType = ReleaseImageRowViewModel ] {
+        TextBlock [ Text = $App, Style = @Code, Foreground = @Fg0 ]
+    }
+
+    // Image: short digest (full on hover).
+    DataTemplate x:key="ReleaseImageDigestCell" [ DataType = ReleaseImageRowViewModel ] {
+        TextBlock [ Text = $DigestLabel, Style = @Code, Foreground = @Fg1, ToolTipService.ToolTip = $Digest ]
+    }
+
+    // Image: repository (monospace, muted, wrapping).
+    DataTemplate x:key="ReleaseImageRepositoryCell" [ DataType = ReleaseImageRowViewModel ] {
+        TextBlock [ Text = $Repository, Style = @Code, Foreground = @Fg2, TextWrapping = Wrap ]
+    }
+
+    // Sibling commit: repository (primary foreground).
+    DataTemplate x:key="ReleaseSiblingRepoCell" [ DataType = ReleaseSiblingCommitRowViewModel ] {
+        TextBlock [ Text = $Repo, Foreground = @Fg0 ]
+    }
+
+    // Sibling commit: short commit (full on hover).
+    DataTemplate x:key="ReleaseSiblingCommitCell" [ DataType = ReleaseSiblingCommitRowViewModel ] {
+        TextBlock [ Text = $CommitShort, Style = @Code, Foreground = @Fg1, ToolTipService.ToolTip = $Commit ]
     }
 }

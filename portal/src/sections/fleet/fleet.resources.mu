@@ -7,10 +7,11 @@
 // service itself backs the rail capability; the side pane stays hidden, so
 // its template is empty.
 //
-// Table rows use keyed templates set as the ListBox's ItemTemplate: a ListBox
+// The hives table is a DataGrid (resizable columns); its richer cells render
+// through keyed cell templates. The Needs-attention list is a card list with
+// no header row, so it stays a ListBox with a keyed ItemTemplate: a ListBox
 // resolves implicit-by-type templates only for MuralBase items, and the row
-// view-models are Observables. Tables use the PortalTable ListBox template
-// (shell resources) so rows span the table width.
+// view-models are Observables.
 
 import PortalSectionService from "../../shell/portal-section-service.js"
 import FleetPageViewModel from "./fleet-page-view-model.js"
@@ -87,9 +88,18 @@ resources FleetResources {
                 }
 
                 TextBlock [ DockPanel.Dock = Top, Text = "Hives", Style = @UiLabel, Foreground = @Fg1, Margin = (0,0,0,6) ]
-                // Portal tables don't scroll themselves; this one has no header row.
+                // A DataGrid drives header + rows from one column model, so columns
+                // align and each header boundary carries a drag gripper to resize the pair.
                 ScrollViewer [ HorizontalScrollEnabled = false ] {
-                    ListBox [ Style = @PortalTableList, HorizontalAlignment = Stretch, ItemsSource = $Rows, ItemTemplate = @FleetHiveRowTemplate ]
+                    DataGrid [ HorizontalAlignment = Stretch, ItemsSource = $Rows ] {
+                        Columns {
+                            DataGridTemplateColumn [ Header = "Hive",          MinWidth = 120, CellTemplate = @FleetHiveNameCell ]
+                            DataGridTextColumn     [ Header = "Owner",         MinWidth = 100, BindingPath = "OwnerLabel" ]
+                            DataGridTextColumn     [ Header = "Connection",    MinWidth = 100, BindingPath = "ConnectionLabel" ]
+                            DataGridTemplateColumn [ Header = "Last check-in", MinWidth = 100, CellTemplate = @FleetLastSeenCell ]
+                            DataGridTemplateColumn [ Header = "Environments",  MinWidth = 100, CellTemplate = @FleetEnvironmentsCell ]
+                        }
+                    }
                 }
             }
         }
@@ -106,24 +116,23 @@ resources FleetResources {
         }
     }
 
-    // A hives-table row: name, owner, connection, last check-in, environments.
+    // Cell templates for the hives DataGrid's template columns. The plain @Fg1
+    // text columns (Owner, Connection) are DataGridTextColumns bound by field;
+    // the name carries a command button and the muted columns use @Fg2. The
+    // cell's DataContext is the FleetHiveRowViewModel.
+
     // The name opens the hive's detail in the Hives section.
-    DataTemplate x:key="FleetHiveRowTemplate" [ DataType = FleetHiveRowViewModel ] {
-        Grid [ Style = @PortalTableColumns ] {
-            ColumnDefinitions {
-                ColumnDefinition [ Width = GridLength.Star ]
-                ColumnDefinition [ Width = GridLength.Star ]
-                ColumnDefinition [ Width = GridLength.Star ]
-                ColumnDefinition [ Width = GridLength.Star ]
-                ColumnDefinition [ Width = GridLength.Star ]
-            }
-            Button [ Grid.Column = 0, Variant = Ghost, Command = $OpenCommand, HorizontalAlignment = Left ] {
-                TextBlock [ Text = $DisplayName, Style = @UiLabel ]
-            }
-            TextBlock [ Grid.Column = 1, Text = $OwnerLabel, Foreground = @Fg1, VerticalAlignment = Center ]
-            TextBlock [ Grid.Column = 2, Text = $ConnectionLabel, Foreground = @Fg1, VerticalAlignment = Center ]
-            TextBlock [ Grid.Column = 3, Text = $LastSeenLabel, Foreground = @Fg2, VerticalAlignment = Center ]
-            TextBlock [ Grid.Column = 4, Text = $EnvironmentsLabel, Foreground = @Fg2, VerticalAlignment = Center ]
+    DataTemplate x:key="FleetHiveNameCell" [ DataType = FleetHiveRowViewModel ] {
+        Button [ Variant = Ghost, Command = $OpenCommand, HorizontalAlignment = Left ] {
+            TextBlock [ Text = $DisplayName, Style = @UiLabel ]
         }
+    }
+
+    DataTemplate x:key="FleetLastSeenCell" [ DataType = FleetHiveRowViewModel ] {
+        TextBlock [ Text = $LastSeenLabel, Foreground = @Fg2, VerticalAlignment = Center ]
+    }
+
+    DataTemplate x:key="FleetEnvironmentsCell" [ DataType = FleetHiveRowViewModel ] {
+        TextBlock [ Text = $EnvironmentsLabel, Foreground = @Fg2, VerticalAlignment = Center ]
     }
 }

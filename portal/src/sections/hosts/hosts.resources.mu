@@ -5,9 +5,9 @@
 // one action (operator.full); the code it answers is shown once by the shared
 // one-time secret page (AppShellResources' template).
 //
-// The table uses a keyed row template set as the ListBox's ItemTemplate (a
-// ListBox resolves implicit templates only for MuralBase items) and the shared
-// PortalTable ListBox template.
+// The table is a DataGrid (resizable columns); columns that need more than a
+// plain bound text use keyed cell templates (the row view-models are
+// Observables, so cells are templated by key, not implicitly by type).
 
 import HostsPageViewModel from "./hosts-page-view-model.js"
 import HostRowViewModel from "./hosts-page-view-model.js"
@@ -38,49 +38,42 @@ resources HostsResources {
                         TextWrapping = Wrap, Visibility = $IsError << ToVisibility ]
 
             ScrollViewer [ HorizontalScrollEnabled = false, Visibility = $IsPopulated << ToVisibility ] {
-                StackPanel [ Orientation = Vertical ] {
-                    Grid [ Style = @PortalTableColumns ] {
-                        RowDefinitions {
-                            RowDefinition [ Height = GridLength.Auto ]
-                        }
-                        ColumnDefinitions {
-                            ColumnDefinition [ Width = GridLength.Star ]
-                            ColumnDefinition [ Width = GridLength.Star ]
-                            ColumnDefinition [ Width = GridLength.Star ]
-                            ColumnDefinition [ Width = GridLength.Star ]
-                            ColumnDefinition [ Width = GridLength.Star ]
-                            ColumnDefinition [ Width = GridLength.Star ]
-                        }
-                        TextBlock [ Grid.Column = 0, Text = "Machine", Style = @PortalTableHeader ]
-                        TextBlock [ Grid.Column = 1, Text = "Mesh address", Style = @PortalTableHeader ]
-                        TextBlock [ Grid.Column = 2, Text = "Last report (UTC)", Style = @PortalTableHeader ]
-                        TextBlock [ Grid.Column = 3, Text = "Free slots", Style = @PortalTableHeader ]
-                        TextBlock [ Grid.Column = 4, Text = "Capacity", Style = @PortalTableHeader ]
-                        TextBlock [ Grid.Column = 5, Text = "Placements", Style = @PortalTableHeader ]
+                DataGrid [ HorizontalAlignment = Stretch, ItemsSource = $Rows ] {
+                    Columns {
+                        DataGridTemplateColumn [ Header = "Machine",          MinWidth = 120, CellTemplate = @HostMachineCell ]
+                        DataGridTemplateColumn [ Header = "Mesh address",     MinWidth = 120, CellTemplate = @HostMeshAddressCell ]
+                        DataGridTemplateColumn [ Header = "Last report (UTC)", MinWidth = 140, CellTemplate = @HostLastReportCell ]
+                        DataGridTextColumn     [ Header = "Free slots",       MinWidth = 80,  BindingPath = "SlotsLabel" ]
+                        DataGridTemplateColumn [ Header = "Capacity",         MinWidth = 100, CellTemplate = @HostCapacityCell ]
+                        DataGridTemplateColumn [ Header = "Placements",       MinWidth = 100, CellTemplate = @HostPlacementsCell ]
                     }
-                    ListBox [ Style = @PortalTableList, HorizontalAlignment = Stretch, ItemsSource = $Rows, ItemTemplate = @HostRowTemplate ]
                 }
             }
         }
     }
 
-    // A host row.
-    DataTemplate x:key="HostRowTemplate" [ DataType = HostRowViewModel ] {
-        Grid [ Style = @PortalTableColumns ] {
-            ColumnDefinitions {
-                ColumnDefinition [ Width = GridLength.Star ]
-                ColumnDefinition [ Width = GridLength.Star ]
-                ColumnDefinition [ Width = GridLength.Star ]
-                ColumnDefinition [ Width = GridLength.Star ]
-                ColumnDefinition [ Width = GridLength.Star ]
-                ColumnDefinition [ Width = GridLength.Star ]
-            }
-            TextBlock [ Grid.Column = 0, Text = $Machine, Foreground = @Fg0, VerticalAlignment = Center ]
-            TextBlock [ Grid.Column = 1, Text = $MeshAddress, Style = @Code, Foreground = @Fg1, VerticalAlignment = Center ]
-            TextBlock [ Grid.Column = 2, Text = $LastReportLabel, Style = @Code, Foreground = @Fg2, VerticalAlignment = Center ]
-            TextBlock [ Grid.Column = 3, Text = $SlotsLabel, Foreground = @Fg1, VerticalAlignment = Center ]
-            TextBlock [ Grid.Column = 4, Text = $CapacityLabel, Foreground = @Fg1, VerticalAlignment = Center, TextWrapping = Wrap ]
-            TextBlock [ Grid.Column = 5, Text = $PlacementsLabel, Foreground = @Fg1, VerticalAlignment = Center, TextWrapping = Wrap ]
-        }
+    // Cell templates for the hosts DataGrid's template columns. Free slots is a
+    // plain @Fg1 text column; the rest carry a different foreground, a monospace
+    // style or wrapping, so they render through a template. The cell's
+    // DataContext is the HostRowViewModel.
+
+    DataTemplate x:key="HostMachineCell" [ DataType = HostRowViewModel ] {
+        TextBlock [ Text = $Machine, Foreground = @Fg0, VerticalAlignment = Center ]
+    }
+
+    DataTemplate x:key="HostMeshAddressCell" [ DataType = HostRowViewModel ] {
+        TextBlock [ Text = $MeshAddress, Style = @Code, Foreground = @Fg1, VerticalAlignment = Center ]
+    }
+
+    DataTemplate x:key="HostLastReportCell" [ DataType = HostRowViewModel ] {
+        TextBlock [ Text = $LastReportLabel, Style = @Code, Foreground = @Fg2, VerticalAlignment = Center ]
+    }
+
+    DataTemplate x:key="HostCapacityCell" [ DataType = HostRowViewModel ] {
+        TextBlock [ Text = $CapacityLabel, Foreground = @Fg1, VerticalAlignment = Center, TextWrapping = Wrap ]
+    }
+
+    DataTemplate x:key="HostPlacementsCell" [ DataType = HostRowViewModel ] {
+        TextBlock [ Text = $PlacementsLabel, Foreground = @Fg1, VerticalAlignment = Center, TextWrapping = Wrap ]
     }
 }

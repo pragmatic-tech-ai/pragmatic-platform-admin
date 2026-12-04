@@ -152,36 +152,31 @@ resources ShellResources {
                 TextBlock [ Text = "The hive reports no environments yet.", Foreground = @Fg2,
                             Visibility = $IsEmpty << ToVisibility ]
                 StackPanel [ Orientation = Vertical, Visibility = $HasRows << ToVisibility ] {
-                    Grid [ Margin = (4,0,4,4) ] {
-                        ColumnDefinitions {
-                            ColumnDefinition [ Width = GridLength.Star ]
-                            ColumnDefinition [ Width = GridLength.Star ]
-                            ColumnDefinition [ Width = GridLength.Star ]
-                            ColumnDefinition [ Width = GridLength.Star ]
+                    DataGrid [ HorizontalAlignment = Stretch, ItemsSource = $Rows ] {
+                        Columns {
+                            DataGridTemplateColumn [ Header = "Environment", MinWidth = 120, CellTemplate = @ObservedEnvNameCell ]
+                            DataGridTextColumn     [ Header = "Status",      MinWidth = 80,  BindingPath = "StatusLabel" ]
+                            DataGridTemplateColumn [ Header = "Image",       MinWidth = 120, CellTemplate = @ObservedEnvImageCell ]
+                            DataGridTemplateColumn [ Header = "Detail",      MinWidth = 120, CellTemplate = @ObservedEnvDetailCell ]
                         }
-                        TextBlock [ Grid.Column = 0, Text = "Environment", Style = @PortalTableHeader ]
-                        TextBlock [ Grid.Column = 1, Text = "Status", Style = @PortalTableHeader ]
-                        TextBlock [ Grid.Column = 2, Text = "Image", Style = @PortalTableHeader ]
-                        TextBlock [ Grid.Column = 3, Text = "Detail", Style = @PortalTableHeader ]
                     }
-                    ListBox [ Style = @PortalTableList, HorizontalAlignment = Stretch, ItemsSource = $Rows, ItemTemplate = @ObservedEnvironmentRowTemplate ]
                 }
             }
         }
     }
 
-    DataTemplate x:key="ObservedEnvironmentRowTemplate" [ DataType = ObservedEnvironmentRowViewModel ] {
-        Grid [ Margin = (4,2,4,2) ] {
-            ColumnDefinitions {
-                ColumnDefinition [ Width = GridLength.Star ]
-                ColumnDefinition [ Width = GridLength.Star ]
-                ColumnDefinition [ Width = GridLength.Star ]
-                ColumnDefinition [ Width = GridLength.Star ]
-            }
-            TextBlock [ Grid.Column = 0, Text = $Name, Style = @UiLabel, Foreground = @Fg0 ]
-            TextBlock [ Grid.Column = 1, Text = $StatusLabel, Foreground = @Fg1 ]
-            TextBlock [ Grid.Column = 2, Text = $Image, Foreground = @Fg2 ]
-            TextBlock [ Grid.Column = 3, Text = $Detail, Foreground = @Fg2, TextWrapping = Wrap ]
-        }
+    // Cell templates for the observed-environments DataGrid's template columns.
+    // Status is a plain @Fg1 DataGridTextColumn; the others carry a styled or
+    // muted-ink TextBlock. The cell's DataContext is the row view model.
+    DataTemplate x:key="ObservedEnvNameCell" [ DataType = ObservedEnvironmentRowViewModel ] {
+        TextBlock [ Text = $Name, Style = @UiLabel, Foreground = @Fg0 ]
+    }
+
+    DataTemplate x:key="ObservedEnvImageCell" [ DataType = ObservedEnvironmentRowViewModel ] {
+        TextBlock [ Text = $Image, Foreground = @Fg2 ]
+    }
+
+    DataTemplate x:key="ObservedEnvDetailCell" [ DataType = ObservedEnvironmentRowViewModel ] {
+        TextBlock [ Text = $Detail, Foreground = @Fg2, TextWrapping = Wrap ]
     }
 }

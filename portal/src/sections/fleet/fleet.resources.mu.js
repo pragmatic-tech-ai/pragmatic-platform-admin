@@ -2,6 +2,8 @@ import { PortalSectionService } from "../../shell/portal-section-service.js";
 import { FleetAttentionItemViewModel, FleetHiveRowViewModel, FleetPageViewModel } from "./fleet-page-view-model.js";
 import { Border, ColumnDefinition, DataTemplate, Dock, DockPanel, Grid, GridLength, Orientation, RowDefinition, StackPanel, TextBlock, TextWrapping } from "@pragmatic-tech-ai/mural/basic";
 import { Button, ButtonVariant } from "@pragmatic-tech-ai/mural/framework/buttons/button.js";
+import { DataGridTemplateColumn, DataGridTextColumn } from "@pragmatic-tech-ai/mural/framework/data-grid/data-grid-column.js";
+import { DataGrid } from "@pragmatic-tech-ai/mural/framework/data-grid/data-grid.js";
 import { ListBox } from "@pragmatic-tech-ai/mural/framework/list/list-box.js";
 import { ScrollViewer } from "@pragmatic-tech-ai/mural/framework/surfaces/scroll-viewer.js";
 import { DataContextBinding, DynamicResource, HorizontalAlignment, ResourceDictionary, Thickness, ToVisibility, VerticalAlignment } from "@pragmatic-tech-ai/mural/runtime";
@@ -188,102 +190,102 @@ export class FleetResources extends ResourceDictionary {
             _dockPanel10.AddChild(_textBlock36);
             const _scrollViewer37 = new ScrollViewer();
             _scrollViewer37.set_property_value(ScrollViewer.HorizontalScrollEnabledKey, false);
-            const _listBox38 = new ListBox();
-            _listBox38.set_property_value(ListBox.StyleKey, DynamicResource(_listBox38, "PortalTableList"));
-            _listBox38.set_property_value(ListBox.HorizontalAlignmentKey, HorizontalAlignment.Stretch);
-            _listBox38.set_property_value(ListBox.ItemsSourceKey, DataContextBinding(_listBox38, "Rows"));
-            _listBox38.set_property_value(ListBox.ItemTemplateKey, DynamicResource(_listBox38, "FleetHiveRowTemplate"));
-            _scrollViewer37.Content = _listBox38;
+            const _dataGrid38 = new DataGrid();
+            _dataGrid38.set_property_value(DataGrid.HorizontalAlignmentKey, HorizontalAlignment.Stretch);
+            _dataGrid38.set_property_value(DataGrid.ItemsSourceKey, DataContextBinding(_dataGrid38, "Rows"));
+            const _dataGridTemplateColumn39 = new DataGridTemplateColumn();
+            _dataGridTemplateColumn39.set_property_value(DataGridTemplateColumn.HeaderKey, "Hive");
+            _dataGridTemplateColumn39.set_property_value(DataGridTemplateColumn.MinWidthKey, 120);
+            _dataGridTemplateColumn39.set_property_value(DataGridTemplateColumn.CellTemplateKey, DynamicResource(_dataGridTemplateColumn39, "FleetHiveNameCell"));
+            _dataGrid38.Columns.Add(_dataGridTemplateColumn39);
+            const _dataGridTextColumn40 = new DataGridTextColumn();
+            _dataGridTextColumn40.set_property_value(DataGridTextColumn.HeaderKey, "Owner");
+            _dataGridTextColumn40.set_property_value(DataGridTextColumn.MinWidthKey, 100);
+            _dataGridTextColumn40.set_property_value(DataGridTextColumn.BindingPathKey, "OwnerLabel");
+            _dataGrid38.Columns.Add(_dataGridTextColumn40);
+            const _dataGridTextColumn41 = new DataGridTextColumn();
+            _dataGridTextColumn41.set_property_value(DataGridTextColumn.HeaderKey, "Connection");
+            _dataGridTextColumn41.set_property_value(DataGridTextColumn.MinWidthKey, 100);
+            _dataGridTextColumn41.set_property_value(DataGridTextColumn.BindingPathKey, "ConnectionLabel");
+            _dataGrid38.Columns.Add(_dataGridTextColumn41);
+            const _dataGridTemplateColumn42 = new DataGridTemplateColumn();
+            _dataGridTemplateColumn42.set_property_value(DataGridTemplateColumn.HeaderKey, "Last check-in");
+            _dataGridTemplateColumn42.set_property_value(DataGridTemplateColumn.MinWidthKey, 100);
+            _dataGridTemplateColumn42.set_property_value(DataGridTemplateColumn.CellTemplateKey, DynamicResource(_dataGridTemplateColumn42, "FleetLastSeenCell"));
+            _dataGrid38.Columns.Add(_dataGridTemplateColumn42);
+            const _dataGridTemplateColumn43 = new DataGridTemplateColumn();
+            _dataGridTemplateColumn43.set_property_value(DataGridTemplateColumn.HeaderKey, "Environments");
+            _dataGridTemplateColumn43.set_property_value(DataGridTemplateColumn.MinWidthKey, 100);
+            _dataGridTemplateColumn43.set_property_value(DataGridTemplateColumn.CellTemplateKey, DynamicResource(_dataGridTemplateColumn43, "FleetEnvironmentsCell"));
+            _dataGrid38.Columns.Add(_dataGridTemplateColumn43);
+            _scrollViewer37.Content = _dataGrid38;
             _dockPanel10.AddChild(_scrollViewer37);
             _dockPanel3.AddChild(_dockPanel10);
             return _dockPanel3;
         }, FleetPageViewModel);
         t.Set(FleetPageViewModel, _tmpl2);
-        const _tmpl39 = new DataTemplate((_data) => {
-            const _border40 = new Border();
-            _border40.set_property_value(Border.FillKey, DynamicResource(_border40, "StateWarningSoft"));
-            _border40.set_property_value(Border.PaddingKey, new Thickness(10, 6, 10, 6));
-            _border40.set_property_value(Border.MarginKey, new Thickness(0, 0, 0, 4));
-            const _stackPanel41 = new StackPanel();
-            _stackPanel41.set_property_value(StackPanel.OrientationKey, Orientation.Vertical);
-            const _textBlock42 = new TextBlock();
-            _textBlock42.set_property_value(TextBlock.TextKey, DataContextBinding(_textBlock42, "DisplayName"));
-            _textBlock42.set_property_value(TextBlock.StyleKey, DynamicResource(_textBlock42, "UiLabel"));
-            _textBlock42.set_property_value(TextBlock.ForegroundKey, DynamicResource(_textBlock42, "Fg0"));
-            _stackPanel41.AddChild(_textBlock42);
-            const _textBlock43 = new TextBlock();
-            _textBlock43.set_property_value(TextBlock.TextKey, DataContextBinding(_textBlock43, "OwnerLabel"));
-            _textBlock43.set_property_value(TextBlock.StyleKey, DynamicResource(_textBlock43, "UiCaption"));
-            _textBlock43.set_property_value(TextBlock.ForegroundKey, DynamicResource(_textBlock43, "Fg2"));
-            _stackPanel41.AddChild(_textBlock43);
-            const _textBlock44 = new TextBlock();
-            _textBlock44.set_property_value(TextBlock.TextKey, DataContextBinding(_textBlock44, "IssuesText"));
-            _textBlock44.set_property_value(TextBlock.StyleKey, DynamicResource(_textBlock44, "UiCaption"));
-            _textBlock44.set_property_value(TextBlock.ForegroundKey, DynamicResource(_textBlock44, "StateWarningInk"));
-            _stackPanel41.AddChild(_textBlock44);
-            _border40.SetChild(_stackPanel41);
-            return _border40;
+        const _tmpl44 = new DataTemplate((_data) => {
+            const _border45 = new Border();
+            _border45.set_property_value(Border.FillKey, DynamicResource(_border45, "StateWarningSoft"));
+            _border45.set_property_value(Border.PaddingKey, new Thickness(10, 6, 10, 6));
+            _border45.set_property_value(Border.MarginKey, new Thickness(0, 0, 0, 4));
+            const _stackPanel46 = new StackPanel();
+            _stackPanel46.set_property_value(StackPanel.OrientationKey, Orientation.Vertical);
+            const _textBlock47 = new TextBlock();
+            _textBlock47.set_property_value(TextBlock.TextKey, DataContextBinding(_textBlock47, "DisplayName"));
+            _textBlock47.set_property_value(TextBlock.StyleKey, DynamicResource(_textBlock47, "UiLabel"));
+            _textBlock47.set_property_value(TextBlock.ForegroundKey, DynamicResource(_textBlock47, "Fg0"));
+            _stackPanel46.AddChild(_textBlock47);
+            const _textBlock48 = new TextBlock();
+            _textBlock48.set_property_value(TextBlock.TextKey, DataContextBinding(_textBlock48, "OwnerLabel"));
+            _textBlock48.set_property_value(TextBlock.StyleKey, DynamicResource(_textBlock48, "UiCaption"));
+            _textBlock48.set_property_value(TextBlock.ForegroundKey, DynamicResource(_textBlock48, "Fg2"));
+            _stackPanel46.AddChild(_textBlock48);
+            const _textBlock49 = new TextBlock();
+            _textBlock49.set_property_value(TextBlock.TextKey, DataContextBinding(_textBlock49, "IssuesText"));
+            _textBlock49.set_property_value(TextBlock.StyleKey, DynamicResource(_textBlock49, "UiCaption"));
+            _textBlock49.set_property_value(TextBlock.ForegroundKey, DynamicResource(_textBlock49, "StateWarningInk"));
+            _stackPanel46.AddChild(_textBlock49);
+            _border45.SetChild(_stackPanel46);
+            return _border45;
         }, FleetAttentionItemViewModel);
-        t.Set("FleetAttentionItemTemplate", _tmpl39);
-        const _tmpl45 = new DataTemplate((_data) => {
-            const _grid46 = new Grid();
-            _grid46.set_property_value(Grid.StyleKey, DynamicResource(_grid46, "PortalTableColumns"));
-            const _columnDefinition47 = new ColumnDefinition();
-            _columnDefinition47.set_property_value(ColumnDefinition.WidthKey, GridLength.Star);
-            _grid46.ColumnDefinitions.Add(_columnDefinition47);
-            const _columnDefinition48 = new ColumnDefinition();
-            _columnDefinition48.set_property_value(ColumnDefinition.WidthKey, GridLength.Star);
-            _grid46.ColumnDefinitions.Add(_columnDefinition48);
-            const _columnDefinition49 = new ColumnDefinition();
-            _columnDefinition49.set_property_value(ColumnDefinition.WidthKey, GridLength.Star);
-            _grid46.ColumnDefinitions.Add(_columnDefinition49);
-            const _columnDefinition50 = new ColumnDefinition();
-            _columnDefinition50.set_property_value(ColumnDefinition.WidthKey, GridLength.Star);
-            _grid46.ColumnDefinitions.Add(_columnDefinition50);
-            const _columnDefinition51 = new ColumnDefinition();
-            _columnDefinition51.set_property_value(ColumnDefinition.WidthKey, GridLength.Star);
-            _grid46.ColumnDefinitions.Add(_columnDefinition51);
-            const _button52 = new Button();
-            _button52.set_property_value(Grid.ColumnKey, 0);
-            _button52.set_property_value(Button.VariantKey, ButtonVariant.Ghost);
-            _button52.set_property_value(Button.CommandKey, DataContextBinding(_button52, "OpenCommand"));
-            _button52.set_property_value(Button.HorizontalAlignmentKey, HorizontalAlignment.Left);
-            const _textBlock53 = new TextBlock();
-            _textBlock53.set_property_value(TextBlock.TextKey, DataContextBinding(_textBlock53, "DisplayName"));
-            _textBlock53.set_property_value(TextBlock.StyleKey, DynamicResource(_textBlock53, "UiLabel"));
-            _button52.Content = _textBlock53;
-            _grid46.AddChild(_button52);
+        t.Set("FleetAttentionItemTemplate", _tmpl44);
+        const _tmpl50 = new DataTemplate((_data) => {
+            const _button51 = new Button();
+            _button51.set_property_value(Button.VariantKey, ButtonVariant.Ghost);
+            _button51.set_property_value(Button.CommandKey, DataContextBinding(_button51, "OpenCommand"));
+            _button51.set_property_value(Button.HorizontalAlignmentKey, HorizontalAlignment.Left);
+            const _textBlock52 = new TextBlock();
+            _textBlock52.set_property_value(TextBlock.TextKey, DataContextBinding(_textBlock52, "DisplayName"));
+            _textBlock52.set_property_value(TextBlock.StyleKey, DynamicResource(_textBlock52, "UiLabel"));
+            _button51.Content = _textBlock52;
+            return _button51;
+        }, FleetHiveRowViewModel);
+        t.Set("FleetHiveNameCell", _tmpl50);
+        const _tmpl53 = new DataTemplate((_data) => {
             const _textBlock54 = new TextBlock();
-            _textBlock54.set_property_value(Grid.ColumnKey, 1);
-            _textBlock54.set_property_value(TextBlock.TextKey, DataContextBinding(_textBlock54, "OwnerLabel"));
-            _textBlock54.set_property_value(TextBlock.ForegroundKey, DynamicResource(_textBlock54, "Fg1"));
+            _textBlock54.set_property_value(TextBlock.TextKey, DataContextBinding(_textBlock54, "LastSeenLabel"));
+            _textBlock54.set_property_value(TextBlock.ForegroundKey, DynamicResource(_textBlock54, "Fg2"));
             _textBlock54.set_property_value(TextBlock.VerticalAlignmentKey, VerticalAlignment.Center);
-            _grid46.AddChild(_textBlock54);
-            const _textBlock55 = new TextBlock();
-            _textBlock55.set_property_value(Grid.ColumnKey, 2);
-            _textBlock55.set_property_value(TextBlock.TextKey, DataContextBinding(_textBlock55, "ConnectionLabel"));
-            _textBlock55.set_property_value(TextBlock.ForegroundKey, DynamicResource(_textBlock55, "Fg1"));
-            _textBlock55.set_property_value(TextBlock.VerticalAlignmentKey, VerticalAlignment.Center);
-            _grid46.AddChild(_textBlock55);
+            return _textBlock54;
+        }, FleetHiveRowViewModel);
+        t.Set("FleetLastSeenCell", _tmpl53);
+        const _tmpl55 = new DataTemplate((_data) => {
             const _textBlock56 = new TextBlock();
-            _textBlock56.set_property_value(Grid.ColumnKey, 3);
-            _textBlock56.set_property_value(TextBlock.TextKey, DataContextBinding(_textBlock56, "LastSeenLabel"));
+            _textBlock56.set_property_value(TextBlock.TextKey, DataContextBinding(_textBlock56, "EnvironmentsLabel"));
             _textBlock56.set_property_value(TextBlock.ForegroundKey, DynamicResource(_textBlock56, "Fg2"));
             _textBlock56.set_property_value(TextBlock.VerticalAlignmentKey, VerticalAlignment.Center);
-            _grid46.AddChild(_textBlock56);
-            const _textBlock57 = new TextBlock();
-            _textBlock57.set_property_value(Grid.ColumnKey, 4);
-            _textBlock57.set_property_value(TextBlock.TextKey, DataContextBinding(_textBlock57, "EnvironmentsLabel"));
-            _textBlock57.set_property_value(TextBlock.ForegroundKey, DynamicResource(_textBlock57, "Fg2"));
-            _textBlock57.set_property_value(TextBlock.VerticalAlignmentKey, VerticalAlignment.Center);
-            _grid46.AddChild(_textBlock57);
-            return _grid46;
+            return _textBlock56;
         }, FleetHiveRowViewModel);
-        t.Set("FleetHiveRowTemplate", _tmpl45);
+        t.Set("FleetEnvironmentsCell", _tmpl55);
         return t;
     }
     get FleetAttentionItemTemplate() { return this.Resolve("FleetAttentionItemTemplate"); }
     set FleetAttentionItemTemplate(v) { this.Set("FleetAttentionItemTemplate", v); }
-    get FleetHiveRowTemplate() { return this.Resolve("FleetHiveRowTemplate"); }
-    set FleetHiveRowTemplate(v) { this.Set("FleetHiveRowTemplate", v); }
+    get FleetHiveNameCell() { return this.Resolve("FleetHiveNameCell"); }
+    set FleetHiveNameCell(v) { this.Set("FleetHiveNameCell", v); }
+    get FleetLastSeenCell() { return this.Resolve("FleetLastSeenCell"); }
+    set FleetLastSeenCell(v) { this.Set("FleetLastSeenCell", v); }
+    get FleetEnvironmentsCell() { return this.Resolve("FleetEnvironmentsCell"); }
+    set FleetEnvironmentsCell(v) { this.Set("FleetEnvironmentsCell", v); }
 }

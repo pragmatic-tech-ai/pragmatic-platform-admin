@@ -1,7 +1,8 @@
 import { HostRowViewModel, HostsPageViewModel } from "./hosts-page-view-model.js";
-import { ColumnDefinition, DataTemplate, Dock, DockPanel, Grid, GridLength, Orientation, RowDefinition, StackPanel, TextBlock, TextWrapping } from "@pragmatic-tech-ai/mural/basic";
+import { DataTemplate, Dock, DockPanel, Orientation, StackPanel, TextBlock, TextWrapping } from "@pragmatic-tech-ai/mural/basic";
 import { Button, ButtonVariant } from "@pragmatic-tech-ai/mural/framework/buttons/button.js";
-import { ListBox } from "@pragmatic-tech-ai/mural/framework/list/list-box.js";
+import { DataGridTemplateColumn, DataGridTextColumn } from "@pragmatic-tech-ai/mural/framework/data-grid/data-grid-column.js";
+import { DataGrid } from "@pragmatic-tech-ai/mural/framework/data-grid/data-grid.js";
 import { ScrollViewer } from "@pragmatic-tech-ai/mural/framework/surfaces/scroll-viewer.js";
 import { DataContextBinding, DynamicResource, HorizontalAlignment, ResourceDictionary, Thickness, ToVisibility, VerticalAlignment } from "@pragmatic-tech-ai/mural/runtime";
 
@@ -84,139 +85,98 @@ export class HostsResources extends ResourceDictionary {
             const _scrollViewer13 = new ScrollViewer();
             _scrollViewer13.set_property_value(ScrollViewer.HorizontalScrollEnabledKey, false);
             _scrollViewer13.set_property_value(ScrollViewer.VisibilityKey, DataContextBinding(_scrollViewer13, "IsPopulated", ToVisibility));
-            const _stackPanel14 = new StackPanel();
-            _stackPanel14.set_property_value(StackPanel.OrientationKey, Orientation.Vertical);
-            const _grid15 = new Grid();
-            _grid15.set_property_value(Grid.StyleKey, DynamicResource(_grid15, "PortalTableColumns"));
-            const _rowDefinition16 = new RowDefinition();
-            _rowDefinition16.set_property_value(RowDefinition.HeightKey, GridLength.Auto);
-            _grid15.RowDefinitions.Add(_rowDefinition16);
-            const _columnDefinition17 = new ColumnDefinition();
-            _columnDefinition17.set_property_value(ColumnDefinition.WidthKey, GridLength.Star);
-            _grid15.ColumnDefinitions.Add(_columnDefinition17);
-            const _columnDefinition18 = new ColumnDefinition();
-            _columnDefinition18.set_property_value(ColumnDefinition.WidthKey, GridLength.Star);
-            _grid15.ColumnDefinitions.Add(_columnDefinition18);
-            const _columnDefinition19 = new ColumnDefinition();
-            _columnDefinition19.set_property_value(ColumnDefinition.WidthKey, GridLength.Star);
-            _grid15.ColumnDefinitions.Add(_columnDefinition19);
-            const _columnDefinition20 = new ColumnDefinition();
-            _columnDefinition20.set_property_value(ColumnDefinition.WidthKey, GridLength.Star);
-            _grid15.ColumnDefinitions.Add(_columnDefinition20);
-            const _columnDefinition21 = new ColumnDefinition();
-            _columnDefinition21.set_property_value(ColumnDefinition.WidthKey, GridLength.Star);
-            _grid15.ColumnDefinitions.Add(_columnDefinition21);
-            const _columnDefinition22 = new ColumnDefinition();
-            _columnDefinition22.set_property_value(ColumnDefinition.WidthKey, GridLength.Star);
-            _grid15.ColumnDefinitions.Add(_columnDefinition22);
-            const _textBlock23 = new TextBlock();
-            _textBlock23.set_property_value(Grid.ColumnKey, 0);
-            _textBlock23.set_property_value(TextBlock.TextKey, "Machine");
-            _textBlock23.set_property_value(TextBlock.StyleKey, DynamicResource(_textBlock23, "PortalTableHeader"));
-            _grid15.AddChild(_textBlock23);
-            const _textBlock24 = new TextBlock();
-            _textBlock24.set_property_value(Grid.ColumnKey, 1);
-            _textBlock24.set_property_value(TextBlock.TextKey, "Mesh address");
-            _textBlock24.set_property_value(TextBlock.StyleKey, DynamicResource(_textBlock24, "PortalTableHeader"));
-            _grid15.AddChild(_textBlock24);
-            const _textBlock25 = new TextBlock();
-            _textBlock25.set_property_value(Grid.ColumnKey, 2);
-            _textBlock25.set_property_value(TextBlock.TextKey, "Last report (UTC)");
-            _textBlock25.set_property_value(TextBlock.StyleKey, DynamicResource(_textBlock25, "PortalTableHeader"));
-            _grid15.AddChild(_textBlock25);
-            const _textBlock26 = new TextBlock();
-            _textBlock26.set_property_value(Grid.ColumnKey, 3);
-            _textBlock26.set_property_value(TextBlock.TextKey, "Free slots");
-            _textBlock26.set_property_value(TextBlock.StyleKey, DynamicResource(_textBlock26, "PortalTableHeader"));
-            _grid15.AddChild(_textBlock26);
-            const _textBlock27 = new TextBlock();
-            _textBlock27.set_property_value(Grid.ColumnKey, 4);
-            _textBlock27.set_property_value(TextBlock.TextKey, "Capacity");
-            _textBlock27.set_property_value(TextBlock.StyleKey, DynamicResource(_textBlock27, "PortalTableHeader"));
-            _grid15.AddChild(_textBlock27);
-            const _textBlock28 = new TextBlock();
-            _textBlock28.set_property_value(Grid.ColumnKey, 5);
-            _textBlock28.set_property_value(TextBlock.TextKey, "Placements");
-            _textBlock28.set_property_value(TextBlock.StyleKey, DynamicResource(_textBlock28, "PortalTableHeader"));
-            _grid15.AddChild(_textBlock28);
-            _stackPanel14.AddChild(_grid15);
-            const _listBox29 = new ListBox();
-            _listBox29.set_property_value(ListBox.StyleKey, DynamicResource(_listBox29, "PortalTableList"));
-            _listBox29.set_property_value(ListBox.HorizontalAlignmentKey, HorizontalAlignment.Stretch);
-            _listBox29.set_property_value(ListBox.ItemsSourceKey, DataContextBinding(_listBox29, "Rows"));
-            _listBox29.set_property_value(ListBox.ItemTemplateKey, DynamicResource(_listBox29, "HostRowTemplate"));
-            _stackPanel14.AddChild(_listBox29);
-            _scrollViewer13.Content = _stackPanel14;
+            const _dataGrid14 = new DataGrid();
+            _dataGrid14.set_property_value(DataGrid.HorizontalAlignmentKey, HorizontalAlignment.Stretch);
+            _dataGrid14.set_property_value(DataGrid.ItemsSourceKey, DataContextBinding(_dataGrid14, "Rows"));
+            const _dataGridTemplateColumn15 = new DataGridTemplateColumn();
+            _dataGridTemplateColumn15.set_property_value(DataGridTemplateColumn.HeaderKey, "Machine");
+            _dataGridTemplateColumn15.set_property_value(DataGridTemplateColumn.MinWidthKey, 120);
+            _dataGridTemplateColumn15.set_property_value(DataGridTemplateColumn.CellTemplateKey, DynamicResource(_dataGridTemplateColumn15, "HostMachineCell"));
+            _dataGrid14.Columns.Add(_dataGridTemplateColumn15);
+            const _dataGridTemplateColumn16 = new DataGridTemplateColumn();
+            _dataGridTemplateColumn16.set_property_value(DataGridTemplateColumn.HeaderKey, "Mesh address");
+            _dataGridTemplateColumn16.set_property_value(DataGridTemplateColumn.MinWidthKey, 120);
+            _dataGridTemplateColumn16.set_property_value(DataGridTemplateColumn.CellTemplateKey, DynamicResource(_dataGridTemplateColumn16, "HostMeshAddressCell"));
+            _dataGrid14.Columns.Add(_dataGridTemplateColumn16);
+            const _dataGridTemplateColumn17 = new DataGridTemplateColumn();
+            _dataGridTemplateColumn17.set_property_value(DataGridTemplateColumn.HeaderKey, "Last report (UTC)");
+            _dataGridTemplateColumn17.set_property_value(DataGridTemplateColumn.MinWidthKey, 140);
+            _dataGridTemplateColumn17.set_property_value(DataGridTemplateColumn.CellTemplateKey, DynamicResource(_dataGridTemplateColumn17, "HostLastReportCell"));
+            _dataGrid14.Columns.Add(_dataGridTemplateColumn17);
+            const _dataGridTextColumn18 = new DataGridTextColumn();
+            _dataGridTextColumn18.set_property_value(DataGridTextColumn.HeaderKey, "Free slots");
+            _dataGridTextColumn18.set_property_value(DataGridTextColumn.MinWidthKey, 80);
+            _dataGridTextColumn18.set_property_value(DataGridTextColumn.BindingPathKey, "SlotsLabel");
+            _dataGrid14.Columns.Add(_dataGridTextColumn18);
+            const _dataGridTemplateColumn19 = new DataGridTemplateColumn();
+            _dataGridTemplateColumn19.set_property_value(DataGridTemplateColumn.HeaderKey, "Capacity");
+            _dataGridTemplateColumn19.set_property_value(DataGridTemplateColumn.MinWidthKey, 100);
+            _dataGridTemplateColumn19.set_property_value(DataGridTemplateColumn.CellTemplateKey, DynamicResource(_dataGridTemplateColumn19, "HostCapacityCell"));
+            _dataGrid14.Columns.Add(_dataGridTemplateColumn19);
+            const _dataGridTemplateColumn20 = new DataGridTemplateColumn();
+            _dataGridTemplateColumn20.set_property_value(DataGridTemplateColumn.HeaderKey, "Placements");
+            _dataGridTemplateColumn20.set_property_value(DataGridTemplateColumn.MinWidthKey, 100);
+            _dataGridTemplateColumn20.set_property_value(DataGridTemplateColumn.CellTemplateKey, DynamicResource(_dataGridTemplateColumn20, "HostPlacementsCell"));
+            _dataGrid14.Columns.Add(_dataGridTemplateColumn20);
+            _scrollViewer13.Content = _dataGrid14;
             _dockPanel1.AddChild(_scrollViewer13);
             return _dockPanel1;
         }, HostsPageViewModel);
         t.Set(HostsPageViewModel, _tmpl0);
-        const _tmpl30 = new DataTemplate((_data) => {
-            const _grid31 = new Grid();
-            _grid31.set_property_value(Grid.StyleKey, DynamicResource(_grid31, "PortalTableColumns"));
-            const _columnDefinition32 = new ColumnDefinition();
-            _columnDefinition32.set_property_value(ColumnDefinition.WidthKey, GridLength.Star);
-            _grid31.ColumnDefinitions.Add(_columnDefinition32);
-            const _columnDefinition33 = new ColumnDefinition();
-            _columnDefinition33.set_property_value(ColumnDefinition.WidthKey, GridLength.Star);
-            _grid31.ColumnDefinitions.Add(_columnDefinition33);
-            const _columnDefinition34 = new ColumnDefinition();
-            _columnDefinition34.set_property_value(ColumnDefinition.WidthKey, GridLength.Star);
-            _grid31.ColumnDefinitions.Add(_columnDefinition34);
-            const _columnDefinition35 = new ColumnDefinition();
-            _columnDefinition35.set_property_value(ColumnDefinition.WidthKey, GridLength.Star);
-            _grid31.ColumnDefinitions.Add(_columnDefinition35);
-            const _columnDefinition36 = new ColumnDefinition();
-            _columnDefinition36.set_property_value(ColumnDefinition.WidthKey, GridLength.Star);
-            _grid31.ColumnDefinitions.Add(_columnDefinition36);
-            const _columnDefinition37 = new ColumnDefinition();
-            _columnDefinition37.set_property_value(ColumnDefinition.WidthKey, GridLength.Star);
-            _grid31.ColumnDefinitions.Add(_columnDefinition37);
-            const _textBlock38 = new TextBlock();
-            _textBlock38.set_property_value(Grid.ColumnKey, 0);
-            _textBlock38.set_property_value(TextBlock.TextKey, DataContextBinding(_textBlock38, "Machine"));
-            _textBlock38.set_property_value(TextBlock.ForegroundKey, DynamicResource(_textBlock38, "Fg0"));
-            _textBlock38.set_property_value(TextBlock.VerticalAlignmentKey, VerticalAlignment.Center);
-            _grid31.AddChild(_textBlock38);
-            const _textBlock39 = new TextBlock();
-            _textBlock39.set_property_value(Grid.ColumnKey, 1);
-            _textBlock39.set_property_value(TextBlock.TextKey, DataContextBinding(_textBlock39, "MeshAddress"));
-            _textBlock39.set_property_value(TextBlock.StyleKey, DynamicResource(_textBlock39, "Code"));
-            _textBlock39.set_property_value(TextBlock.ForegroundKey, DynamicResource(_textBlock39, "Fg1"));
-            _textBlock39.set_property_value(TextBlock.VerticalAlignmentKey, VerticalAlignment.Center);
-            _grid31.AddChild(_textBlock39);
-            const _textBlock40 = new TextBlock();
-            _textBlock40.set_property_value(Grid.ColumnKey, 2);
-            _textBlock40.set_property_value(TextBlock.TextKey, DataContextBinding(_textBlock40, "LastReportLabel"));
-            _textBlock40.set_property_value(TextBlock.StyleKey, DynamicResource(_textBlock40, "Code"));
-            _textBlock40.set_property_value(TextBlock.ForegroundKey, DynamicResource(_textBlock40, "Fg2"));
-            _textBlock40.set_property_value(TextBlock.VerticalAlignmentKey, VerticalAlignment.Center);
-            _grid31.AddChild(_textBlock40);
-            const _textBlock41 = new TextBlock();
-            _textBlock41.set_property_value(Grid.ColumnKey, 3);
-            _textBlock41.set_property_value(TextBlock.TextKey, DataContextBinding(_textBlock41, "SlotsLabel"));
-            _textBlock41.set_property_value(TextBlock.ForegroundKey, DynamicResource(_textBlock41, "Fg1"));
-            _textBlock41.set_property_value(TextBlock.VerticalAlignmentKey, VerticalAlignment.Center);
-            _grid31.AddChild(_textBlock41);
-            const _textBlock42 = new TextBlock();
-            _textBlock42.set_property_value(Grid.ColumnKey, 4);
-            _textBlock42.set_property_value(TextBlock.TextKey, DataContextBinding(_textBlock42, "CapacityLabel"));
-            _textBlock42.set_property_value(TextBlock.ForegroundKey, DynamicResource(_textBlock42, "Fg1"));
-            _textBlock42.set_property_value(TextBlock.VerticalAlignmentKey, VerticalAlignment.Center);
-            _textBlock42.set_property_value(TextBlock.TextWrappingKey, TextWrapping.Wrap);
-            _grid31.AddChild(_textBlock42);
-            const _textBlock43 = new TextBlock();
-            _textBlock43.set_property_value(Grid.ColumnKey, 5);
-            _textBlock43.set_property_value(TextBlock.TextKey, DataContextBinding(_textBlock43, "PlacementsLabel"));
-            _textBlock43.set_property_value(TextBlock.ForegroundKey, DynamicResource(_textBlock43, "Fg1"));
-            _textBlock43.set_property_value(TextBlock.VerticalAlignmentKey, VerticalAlignment.Center);
-            _textBlock43.set_property_value(TextBlock.TextWrappingKey, TextWrapping.Wrap);
-            _grid31.AddChild(_textBlock43);
-            return _grid31;
+        const _tmpl21 = new DataTemplate((_data) => {
+            const _textBlock22 = new TextBlock();
+            _textBlock22.set_property_value(TextBlock.TextKey, DataContextBinding(_textBlock22, "Machine"));
+            _textBlock22.set_property_value(TextBlock.ForegroundKey, DynamicResource(_textBlock22, "Fg0"));
+            _textBlock22.set_property_value(TextBlock.VerticalAlignmentKey, VerticalAlignment.Center);
+            return _textBlock22;
         }, HostRowViewModel);
-        t.Set("HostRowTemplate", _tmpl30);
+        t.Set("HostMachineCell", _tmpl21);
+        const _tmpl23 = new DataTemplate((_data) => {
+            const _textBlock24 = new TextBlock();
+            _textBlock24.set_property_value(TextBlock.TextKey, DataContextBinding(_textBlock24, "MeshAddress"));
+            _textBlock24.set_property_value(TextBlock.StyleKey, DynamicResource(_textBlock24, "Code"));
+            _textBlock24.set_property_value(TextBlock.ForegroundKey, DynamicResource(_textBlock24, "Fg1"));
+            _textBlock24.set_property_value(TextBlock.VerticalAlignmentKey, VerticalAlignment.Center);
+            return _textBlock24;
+        }, HostRowViewModel);
+        t.Set("HostMeshAddressCell", _tmpl23);
+        const _tmpl25 = new DataTemplate((_data) => {
+            const _textBlock26 = new TextBlock();
+            _textBlock26.set_property_value(TextBlock.TextKey, DataContextBinding(_textBlock26, "LastReportLabel"));
+            _textBlock26.set_property_value(TextBlock.StyleKey, DynamicResource(_textBlock26, "Code"));
+            _textBlock26.set_property_value(TextBlock.ForegroundKey, DynamicResource(_textBlock26, "Fg2"));
+            _textBlock26.set_property_value(TextBlock.VerticalAlignmentKey, VerticalAlignment.Center);
+            return _textBlock26;
+        }, HostRowViewModel);
+        t.Set("HostLastReportCell", _tmpl25);
+        const _tmpl27 = new DataTemplate((_data) => {
+            const _textBlock28 = new TextBlock();
+            _textBlock28.set_property_value(TextBlock.TextKey, DataContextBinding(_textBlock28, "CapacityLabel"));
+            _textBlock28.set_property_value(TextBlock.ForegroundKey, DynamicResource(_textBlock28, "Fg1"));
+            _textBlock28.set_property_value(TextBlock.VerticalAlignmentKey, VerticalAlignment.Center);
+            _textBlock28.set_property_value(TextBlock.TextWrappingKey, TextWrapping.Wrap);
+            return _textBlock28;
+        }, HostRowViewModel);
+        t.Set("HostCapacityCell", _tmpl27);
+        const _tmpl29 = new DataTemplate((_data) => {
+            const _textBlock30 = new TextBlock();
+            _textBlock30.set_property_value(TextBlock.TextKey, DataContextBinding(_textBlock30, "PlacementsLabel"));
+            _textBlock30.set_property_value(TextBlock.ForegroundKey, DynamicResource(_textBlock30, "Fg1"));
+            _textBlock30.set_property_value(TextBlock.VerticalAlignmentKey, VerticalAlignment.Center);
+            _textBlock30.set_property_value(TextBlock.TextWrappingKey, TextWrapping.Wrap);
+            return _textBlock30;
+        }, HostRowViewModel);
+        t.Set("HostPlacementsCell", _tmpl29);
         return t;
     }
-    get HostRowTemplate() { return this.Resolve("HostRowTemplate"); }
-    set HostRowTemplate(v) { this.Set("HostRowTemplate", v); }
+    get HostMachineCell() { return this.Resolve("HostMachineCell"); }
+    set HostMachineCell(v) { this.Set("HostMachineCell", v); }
+    get HostMeshAddressCell() { return this.Resolve("HostMeshAddressCell"); }
+    set HostMeshAddressCell(v) { this.Set("HostMeshAddressCell", v); }
+    get HostLastReportCell() { return this.Resolve("HostLastReportCell"); }
+    set HostLastReportCell(v) { this.Set("HostLastReportCell", v); }
+    get HostCapacityCell() { return this.Resolve("HostCapacityCell"); }
+    set HostCapacityCell(v) { this.Set("HostCapacityCell", v); }
+    get HostPlacementsCell() { return this.Resolve("HostPlacementsCell"); }
+    set HostPlacementsCell(v) { this.Set("HostPlacementsCell", v); }
 }

@@ -1,8 +1,10 @@
 import { ObservedEnvironmentRowViewModel, ObservedEnvironmentsViewModel } from "./observed-environments-view-model.js";
 import { PortalNameConfirmDialogViewModel } from "./portal-name-confirm-dialog-view-model.js";
 import { PortalSessionService } from "./portal-session-service.js";
-import { Border, ColumnDefinition, ContentPresenter, ControlTemplate, DataTemplate, Dock, DockPanel, Grid, GridLength, ItemsPresenter, Orientation, StackPanel, TargetedSetter, TemplatePropertyTrigger, TextBlock, TextBox, TextWrapping } from "@pragmatic-tech-ai/mural/basic";
+import { Border, ContentPresenter, ControlTemplate, DataTemplate, Dock, DockPanel, Grid, ItemsPresenter, Orientation, StackPanel, TargetedSetter, TemplatePropertyTrigger, TextBlock, TextBox, TextWrapping } from "@pragmatic-tech-ai/mural/basic";
 import { Button, ButtonVariant } from "@pragmatic-tech-ai/mural/framework/buttons/button.js";
+import { DataGridTemplateColumn, DataGridTextColumn } from "@pragmatic-tech-ai/mural/framework/data-grid/data-grid-column.js";
+import { DataGrid } from "@pragmatic-tech-ai/mural/framework/data-grid/data-grid.js";
 import { ListBox, ListBoxItem } from "@pragmatic-tech-ai/mural/framework/list/list-box.js";
 import { ScrollViewer } from "@pragmatic-tech-ai/mural/framework/surfaces/scroll-viewer.js";
 import { Application, Color, DataContextBinding, DynamicResource, HorizontalAlignment, ResourceDictionary, Setter, SetterFactory, Style, Thickness, ToVisibility, VerticalAlignment } from "@pragmatic-tech-ai/mural/runtime";
@@ -267,92 +269,58 @@ export class ShellResources extends ResourceDictionary {
             const _stackPanel65 = new StackPanel();
             _stackPanel65.set_property_value(StackPanel.OrientationKey, Orientation.Vertical);
             _stackPanel65.set_property_value(StackPanel.VisibilityKey, DataContextBinding(_stackPanel65, "HasRows", ToVisibility));
-            const _grid66 = new Grid();
-            _grid66.set_property_value(Grid.MarginKey, new Thickness(4, 0, 4, 4));
-            const _columnDefinition67 = new ColumnDefinition();
-            _columnDefinition67.set_property_value(ColumnDefinition.WidthKey, GridLength.Star);
-            _grid66.ColumnDefinitions.Add(_columnDefinition67);
-            const _columnDefinition68 = new ColumnDefinition();
-            _columnDefinition68.set_property_value(ColumnDefinition.WidthKey, GridLength.Star);
-            _grid66.ColumnDefinitions.Add(_columnDefinition68);
-            const _columnDefinition69 = new ColumnDefinition();
-            _columnDefinition69.set_property_value(ColumnDefinition.WidthKey, GridLength.Star);
-            _grid66.ColumnDefinitions.Add(_columnDefinition69);
-            const _columnDefinition70 = new ColumnDefinition();
-            _columnDefinition70.set_property_value(ColumnDefinition.WidthKey, GridLength.Star);
-            _grid66.ColumnDefinitions.Add(_columnDefinition70);
-            const _textBlock71 = new TextBlock();
-            _textBlock71.set_property_value(Grid.ColumnKey, 0);
-            _textBlock71.set_property_value(TextBlock.TextKey, "Environment");
-            _textBlock71.set_property_value(TextBlock.StyleKey, _style23);
-            _grid66.AddChild(_textBlock71);
-            const _textBlock72 = new TextBlock();
-            _textBlock72.set_property_value(Grid.ColumnKey, 1);
-            _textBlock72.set_property_value(TextBlock.TextKey, "Status");
-            _textBlock72.set_property_value(TextBlock.StyleKey, _style23);
-            _grid66.AddChild(_textBlock72);
-            const _textBlock73 = new TextBlock();
-            _textBlock73.set_property_value(Grid.ColumnKey, 2);
-            _textBlock73.set_property_value(TextBlock.TextKey, "Image");
-            _textBlock73.set_property_value(TextBlock.StyleKey, _style23);
-            _grid66.AddChild(_textBlock73);
-            const _textBlock74 = new TextBlock();
-            _textBlock74.set_property_value(Grid.ColumnKey, 3);
-            _textBlock74.set_property_value(TextBlock.TextKey, "Detail");
-            _textBlock74.set_property_value(TextBlock.StyleKey, _style23);
-            _grid66.AddChild(_textBlock74);
-            _stackPanel65.AddChild(_grid66);
-            const _listBox75 = new ListBox();
-            _listBox75.set_property_value(ListBox.StyleKey, _style19);
-            _listBox75.set_property_value(ListBox.HorizontalAlignmentKey, HorizontalAlignment.Stretch);
-            _listBox75.set_property_value(ListBox.ItemsSourceKey, DataContextBinding(_listBox75, "Rows"));
-            _listBox75.set_property_value(ListBox.ItemTemplateKey, DynamicResource(_listBox75, "ObservedEnvironmentRowTemplate"));
-            _stackPanel65.AddChild(_listBox75);
+            const _dataGrid66 = new DataGrid();
+            _dataGrid66.set_property_value(DataGrid.HorizontalAlignmentKey, HorizontalAlignment.Stretch);
+            _dataGrid66.set_property_value(DataGrid.ItemsSourceKey, DataContextBinding(_dataGrid66, "Rows"));
+            const _dataGridTemplateColumn67 = new DataGridTemplateColumn();
+            _dataGridTemplateColumn67.set_property_value(DataGridTemplateColumn.HeaderKey, "Environment");
+            _dataGridTemplateColumn67.set_property_value(DataGridTemplateColumn.MinWidthKey, 120);
+            _dataGridTemplateColumn67.set_property_value(DataGridTemplateColumn.CellTemplateKey, DynamicResource(_dataGridTemplateColumn67, "ObservedEnvNameCell"));
+            _dataGrid66.Columns.Add(_dataGridTemplateColumn67);
+            const _dataGridTextColumn68 = new DataGridTextColumn();
+            _dataGridTextColumn68.set_property_value(DataGridTextColumn.HeaderKey, "Status");
+            _dataGridTextColumn68.set_property_value(DataGridTextColumn.MinWidthKey, 80);
+            _dataGridTextColumn68.set_property_value(DataGridTextColumn.BindingPathKey, "StatusLabel");
+            _dataGrid66.Columns.Add(_dataGridTextColumn68);
+            const _dataGridTemplateColumn69 = new DataGridTemplateColumn();
+            _dataGridTemplateColumn69.set_property_value(DataGridTemplateColumn.HeaderKey, "Image");
+            _dataGridTemplateColumn69.set_property_value(DataGridTemplateColumn.MinWidthKey, 120);
+            _dataGridTemplateColumn69.set_property_value(DataGridTemplateColumn.CellTemplateKey, DynamicResource(_dataGridTemplateColumn69, "ObservedEnvImageCell"));
+            _dataGrid66.Columns.Add(_dataGridTemplateColumn69);
+            const _dataGridTemplateColumn70 = new DataGridTemplateColumn();
+            _dataGridTemplateColumn70.set_property_value(DataGridTemplateColumn.HeaderKey, "Detail");
+            _dataGridTemplateColumn70.set_property_value(DataGridTemplateColumn.MinWidthKey, 120);
+            _dataGridTemplateColumn70.set_property_value(DataGridTemplateColumn.CellTemplateKey, DynamicResource(_dataGridTemplateColumn70, "ObservedEnvDetailCell"));
+            _dataGrid66.Columns.Add(_dataGridTemplateColumn70);
+            _stackPanel65.AddChild(_dataGrid66);
             _stackPanel60.AddChild(_stackPanel65);
             _border59.SetChild(_stackPanel60);
             return _border59;
         }, ObservedEnvironmentsViewModel);
         t.Set(ObservedEnvironmentsViewModel, _tmpl58);
-        const _tmpl76 = new DataTemplate((_data) => {
-            const _grid77 = new Grid();
-            _grid77.set_property_value(Grid.MarginKey, new Thickness(4, 2, 4, 2));
-            const _columnDefinition78 = new ColumnDefinition();
-            _columnDefinition78.set_property_value(ColumnDefinition.WidthKey, GridLength.Star);
-            _grid77.ColumnDefinitions.Add(_columnDefinition78);
-            const _columnDefinition79 = new ColumnDefinition();
-            _columnDefinition79.set_property_value(ColumnDefinition.WidthKey, GridLength.Star);
-            _grid77.ColumnDefinitions.Add(_columnDefinition79);
-            const _columnDefinition80 = new ColumnDefinition();
-            _columnDefinition80.set_property_value(ColumnDefinition.WidthKey, GridLength.Star);
-            _grid77.ColumnDefinitions.Add(_columnDefinition80);
-            const _columnDefinition81 = new ColumnDefinition();
-            _columnDefinition81.set_property_value(ColumnDefinition.WidthKey, GridLength.Star);
-            _grid77.ColumnDefinitions.Add(_columnDefinition81);
-            const _textBlock82 = new TextBlock();
-            _textBlock82.set_property_value(Grid.ColumnKey, 0);
-            _textBlock82.set_property_value(TextBlock.TextKey, DataContextBinding(_textBlock82, "Name"));
-            _textBlock82.set_property_value(TextBlock.StyleKey, DynamicResource(_textBlock82, "UiLabel"));
-            _textBlock82.set_property_value(TextBlock.ForegroundKey, DynamicResource(_textBlock82, "Fg0"));
-            _grid77.AddChild(_textBlock82);
-            const _textBlock83 = new TextBlock();
-            _textBlock83.set_property_value(Grid.ColumnKey, 1);
-            _textBlock83.set_property_value(TextBlock.TextKey, DataContextBinding(_textBlock83, "StatusLabel"));
-            _textBlock83.set_property_value(TextBlock.ForegroundKey, DynamicResource(_textBlock83, "Fg1"));
-            _grid77.AddChild(_textBlock83);
-            const _textBlock84 = new TextBlock();
-            _textBlock84.set_property_value(Grid.ColumnKey, 2);
-            _textBlock84.set_property_value(TextBlock.TextKey, DataContextBinding(_textBlock84, "Image"));
-            _textBlock84.set_property_value(TextBlock.ForegroundKey, DynamicResource(_textBlock84, "Fg2"));
-            _grid77.AddChild(_textBlock84);
-            const _textBlock85 = new TextBlock();
-            _textBlock85.set_property_value(Grid.ColumnKey, 3);
-            _textBlock85.set_property_value(TextBlock.TextKey, DataContextBinding(_textBlock85, "Detail"));
-            _textBlock85.set_property_value(TextBlock.ForegroundKey, DynamicResource(_textBlock85, "Fg2"));
-            _textBlock85.set_property_value(TextBlock.TextWrappingKey, TextWrapping.Wrap);
-            _grid77.AddChild(_textBlock85);
-            return _grid77;
+        const _tmpl71 = new DataTemplate((_data) => {
+            const _textBlock72 = new TextBlock();
+            _textBlock72.set_property_value(TextBlock.TextKey, DataContextBinding(_textBlock72, "Name"));
+            _textBlock72.set_property_value(TextBlock.StyleKey, DynamicResource(_textBlock72, "UiLabel"));
+            _textBlock72.set_property_value(TextBlock.ForegroundKey, DynamicResource(_textBlock72, "Fg0"));
+            return _textBlock72;
         }, ObservedEnvironmentRowViewModel);
-        t.Set("ObservedEnvironmentRowTemplate", _tmpl76);
+        t.Set("ObservedEnvNameCell", _tmpl71);
+        const _tmpl73 = new DataTemplate((_data) => {
+            const _textBlock74 = new TextBlock();
+            _textBlock74.set_property_value(TextBlock.TextKey, DataContextBinding(_textBlock74, "Image"));
+            _textBlock74.set_property_value(TextBlock.ForegroundKey, DynamicResource(_textBlock74, "Fg2"));
+            return _textBlock74;
+        }, ObservedEnvironmentRowViewModel);
+        t.Set("ObservedEnvImageCell", _tmpl73);
+        const _tmpl75 = new DataTemplate((_data) => {
+            const _textBlock76 = new TextBlock();
+            _textBlock76.set_property_value(TextBlock.TextKey, DataContextBinding(_textBlock76, "Detail"));
+            _textBlock76.set_property_value(TextBlock.ForegroundKey, DynamicResource(_textBlock76, "Fg2"));
+            _textBlock76.set_property_value(TextBlock.TextWrappingKey, TextWrapping.Wrap);
+            return _textBlock76;
+        }, ObservedEnvironmentRowViewModel);
+        t.Set("ObservedEnvDetailCell", _tmpl75);
         return t;
     }
     get PortalTable() { return this.Resolve("PortalTable"); }
@@ -369,6 +337,10 @@ export class ShellResources extends ResourceDictionary {
     set PortalTableHeader(v) { this.Set("PortalTableHeader", v); }
     get PortalTableLinkHeader() { return this.Resolve("PortalTableLinkHeader"); }
     set PortalTableLinkHeader(v) { this.Set("PortalTableLinkHeader", v); }
-    get ObservedEnvironmentRowTemplate() { return this.Resolve("ObservedEnvironmentRowTemplate"); }
-    set ObservedEnvironmentRowTemplate(v) { this.Set("ObservedEnvironmentRowTemplate", v); }
+    get ObservedEnvNameCell() { return this.Resolve("ObservedEnvNameCell"); }
+    set ObservedEnvNameCell(v) { this.Set("ObservedEnvNameCell", v); }
+    get ObservedEnvImageCell() { return this.Resolve("ObservedEnvImageCell"); }
+    set ObservedEnvImageCell(v) { this.Set("ObservedEnvImageCell", v); }
+    get ObservedEnvDetailCell() { return this.Resolve("ObservedEnvDetailCell"); }
+    set ObservedEnvDetailCell(v) { this.Set("ObservedEnvDetailCell", v); }
 }

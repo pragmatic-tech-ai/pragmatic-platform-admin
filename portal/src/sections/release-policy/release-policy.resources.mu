@@ -51,50 +51,31 @@ resources ReleasePolicyResources {
                     // Policy rules: a tenant's applies to every hive of it; a
                     // hive's narrows it (unset values inherit the tenant's).
                     TextBlock [ Text = "Policy rules", Style = @UiLabel, Foreground = @Fg1, Margin = (0,0,0,6) ]
-                    Grid [ Style = @PortalTableColumns ] {
-                        RowDefinitions {
-                            RowDefinition [ Height = GridLength.Auto ]
+                    DataGrid [ HorizontalAlignment = Stretch, ItemsSource = $PolicyRows, Margin = (0,0,0,20) ] {
+                        Columns {
+                            DataGridTemplateColumn [ Header = "Applies to",       MinWidth = 100, CellTemplate = @PolicyAppliesToCell ]
+                            DataGridTemplateColumn [ Header = "Scope",            MinWidth = 80,  CellTemplate = @PolicyScopeCell ]
+                            DataGridTextColumn     [ Header = "Channels",         MinWidth = 100, BindingPath = "ChannelsLabel" ]
+                            DataGridTextColumn     [ Header = "Minimum version",  MinWidth = 120, BindingPath = "MinVersionLabel" ]
+                            DataGridTemplateColumn [ Header = "Hold",             MinWidth = 100, CellTemplate = @PolicyHoldCell ]
+                            DataGridTemplateColumn [ Header = "",                 MinWidth = 80,  CellTemplate = @PolicyEditCell ]
                         }
-                        ColumnDefinitions {
-                            ColumnDefinition [ Width = GridLength.Star ]
-                            ColumnDefinition [ Width = GridLength.Star ]
-                            ColumnDefinition [ Width = GridLength.Star ]
-                            ColumnDefinition [ Width = GridLength.Star ]
-                            ColumnDefinition [ Width = GridLength.Star ]
-                            ColumnDefinition [ Width = GridLength.Star ]
-                        }
-                        TextBlock [ Grid.Column = 0, Text = "Applies to", Style = @PortalTableHeader ]
-                        TextBlock [ Grid.Column = 1, Text = "Scope", Style = @PortalTableHeader ]
-                        TextBlock [ Grid.Column = 2, Text = "Channels", Style = @PortalTableHeader ]
-                        TextBlock [ Grid.Column = 3, Text = "Minimum version", Style = @PortalTableHeader ]
-                        TextBlock [ Grid.Column = 4, Text = "Hold", Style = @PortalTableHeader ]
                     }
-                    ListBox [ Style = @PortalTableList, HorizontalAlignment = Stretch, ItemsSource = $PolicyRows,
-                              ItemTemplate = @PolicyRuleRowTemplate, Margin = (0,0,0,20) ]
 
                     // Gated versions: allowed for a tenant, subject to its rules.
                     TextBlock [ Text = "Gated versions", Style = @UiLabel, Foreground = @Fg1, Margin = (0,0,0,6) ]
                     TextBlock [ Text = "No version is gated for any tenant yet.", Foreground = @Fg2, Margin = (0,0,0,20),
                                 Visibility = $HasNoGated << ToVisibility ]
                     StackPanel [ Orientation = Vertical, Visibility = $HasGated << ToVisibility ] {
-                        Grid [ Style = @PortalTableColumns ] {
-                            RowDefinitions {
-                                RowDefinition [ Height = GridLength.Auto ]
+                        DataGrid [ HorizontalAlignment = Stretch, ItemsSource = $GatedRows, Margin = (0,0,0,20) ] {
+                            Columns {
+                                DataGridTemplateColumn [ Header = "Client / tenant", MinWidth = 100, CellTemplate = @GatedOwnerCell ]
+                                DataGridTemplateColumn [ Header = "Version",         MinWidth = 100, CellTemplate = @GatedVersionCell ]
+                                DataGridTemplateColumn [ Header = "Gated",           MinWidth = 100, CellTemplate = @GatedGatedCell ]
+                                DataGridTextColumn     [ Header = "Adoptable?",      MinWidth = 100, BindingPath = "BlockedLabel" ]
+                                DataGridTemplateColumn [ Header = "",                MinWidth = 80,  CellTemplate = @GatedUngateCell ]
                             }
-                            ColumnDefinitions {
-                                ColumnDefinition [ Width = GridLength.Star ]
-                                ColumnDefinition [ Width = GridLength.Star ]
-                                ColumnDefinition [ Width = GridLength.Star ]
-                                ColumnDefinition [ Width = GridLength.Star ]
-                                ColumnDefinition [ Width = GridLength.Star ]
-                            }
-                            TextBlock [ Grid.Column = 0, Text = "Client / tenant", Style = @PortalTableHeader ]
-                            TextBlock [ Grid.Column = 1, Text = "Version", Style = @PortalTableHeader ]
-                            TextBlock [ Grid.Column = 2, Text = "Gated", Style = @PortalTableHeader ]
-                            TextBlock [ Grid.Column = 3, Text = "Adoptable?", Style = @PortalTableHeader ]
                         }
-                        ListBox [ Style = @PortalTableList, HorizontalAlignment = Stretch, ItemsSource = $GatedRows,
-                                  ItemTemplate = @GatedVersionRowTemplate, Margin = (0,0,0,20) ]
                     }
 
                     // Selected targets: the version each hive's tenant chose.
@@ -102,23 +83,14 @@ resources ReleasePolicyResources {
                     TextBlock [ Text = "No hive has a target selected yet.", Foreground = @Fg2, Margin = (0,0,0,20),
                                 Visibility = $HasNoTargets << ToVisibility ]
                     StackPanel [ Orientation = Vertical, Visibility = $HasTargets << ToVisibility ] {
-                        Grid [ Style = @PortalTableColumns ] {
-                            RowDefinitions {
-                                RowDefinition [ Height = GridLength.Auto ]
+                        DataGrid [ HorizontalAlignment = Stretch, ItemsSource = $TargetRows, Margin = (0,0,0,20) ] {
+                            Columns {
+                                DataGridTemplateColumn [ Header = "Hive",           MinWidth = 100, CellTemplate = @TargetHiveCell ]
+                                DataGridTextColumn     [ Header = "Client / tenant", MinWidth = 100, BindingPath = "OwnerLabel" ]
+                                DataGridTemplateColumn [ Header = "Target version", MinWidth = 100, CellTemplate = @TargetVersionCell ]
+                                DataGridTemplateColumn [ Header = "Selected",       MinWidth = 100, CellTemplate = @TargetSelectedCell ]
                             }
-                            ColumnDefinitions {
-                                ColumnDefinition [ Width = GridLength.Star ]
-                                ColumnDefinition [ Width = GridLength.Star ]
-                                ColumnDefinition [ Width = GridLength.Star ]
-                                ColumnDefinition [ Width = GridLength.Star ]
-                            }
-                            TextBlock [ Grid.Column = 0, Text = "Hive", Style = @PortalTableHeader ]
-                            TextBlock [ Grid.Column = 1, Text = "Client / tenant", Style = @PortalTableHeader ]
-                            TextBlock [ Grid.Column = 2, Text = "Target version", Style = @PortalTableHeader ]
-                            TextBlock [ Grid.Column = 3, Text = "Selected", Style = @PortalTableHeader ]
                         }
-                        ListBox [ Style = @PortalTableList, HorizontalAlignment = Stretch, ItemsSource = $TargetRows,
-                                  ItemTemplate = @SelectedTargetRowTemplate, Margin = (0,0,0,20) ]
                     }
 
                     // Rollout status: every hive environment against its target (observed).
@@ -129,27 +101,16 @@ resources ReleasePolicyResources {
                     TextBlock [ Text = "No rollout information yet.", Foreground = @Fg2, Margin = (0,0,0,20),
                                 Visibility = $HasNoRollouts << ToVisibility ]
                     StackPanel [ Orientation = Vertical, Visibility = $HasRollouts << ToVisibility ] {
-                        Grid [ Style = @PortalTableColumns ] {
-                            RowDefinitions {
-                                RowDefinition [ Height = GridLength.Auto ]
+                        DataGrid [ HorizontalAlignment = Stretch, ItemsSource = $RolloutRows, Margin = (0,0,0,20) ] {
+                            Columns {
+                                DataGridTemplateColumn [ Header = "Hive",           MinWidth = 100, CellTemplate = @RolloutHiveCell ]
+                                DataGridTextColumn     [ Header = "Client / tenant", MinWidth = 100, BindingPath = "OwnerLabel" ]
+                                DataGridTemplateColumn [ Header = "Environment",    MinWidth = 100, CellTemplate = @RolloutEnvironmentCell ]
+                                DataGridTemplateColumn [ Header = "Target",         MinWidth = 100, CellTemplate = @RolloutTargetCell ]
+                                DataGridTemplateColumn [ Header = "Running",        MinWidth = 100, CellTemplate = @RolloutRunningCell ]
+                                DataGridTextColumn     [ Header = "Status",         MinWidth = 80,  BindingPath = "StatusLabel" ]
                             }
-                            ColumnDefinitions {
-                                ColumnDefinition [ Width = GridLength.Star ]
-                                ColumnDefinition [ Width = GridLength.Star ]
-                                ColumnDefinition [ Width = GridLength.Star ]
-                                ColumnDefinition [ Width = GridLength.Star ]
-                                ColumnDefinition [ Width = GridLength.Star ]
-                                ColumnDefinition [ Width = GridLength.Star ]
-                            }
-                            TextBlock [ Grid.Column = 0, Text = "Hive", Style = @PortalTableHeader ]
-                            TextBlock [ Grid.Column = 1, Text = "Client / tenant", Style = @PortalTableHeader ]
-                            TextBlock [ Grid.Column = 2, Text = "Environment", Style = @PortalTableHeader ]
-                            TextBlock [ Grid.Column = 3, Text = "Target", Style = @PortalTableHeader ]
-                            TextBlock [ Grid.Column = 4, Text = "Running", Style = @PortalTableHeader ]
-                            TextBlock [ Grid.Column = 5, Text = "Status", Style = @PortalTableHeader ]
                         }
-                        ListBox [ Style = @PortalTableList, HorizontalAlignment = Stretch, ItemsSource = $RolloutRows,
-                                  ItemTemplate = @RolloutRowTemplate, Margin = (0,0,0,20) ]
                     }
 
                     // The adoption ledger: what each hive did, newest first.
@@ -157,118 +118,110 @@ resources ReleasePolicyResources {
                     TextBlock [ Text = "No adoptions recorded yet. When a tenant adopts a version, the hive reports the outcome here.",
                                 Foreground = @Fg2, TextWrapping = Wrap, Visibility = $HasNoLedger << ToVisibility ]
                     StackPanel [ Orientation = Vertical, Visibility = $HasLedger << ToVisibility ] {
-                        Grid [ Style = @PortalTableColumns ] {
-                            RowDefinitions {
-                                RowDefinition [ Height = GridLength.Auto ]
+                        DataGrid [ HorizontalAlignment = Stretch, ItemsSource = $LedgerRows ] {
+                            Columns {
+                                DataGridTemplateColumn [ Header = "Recorded", MinWidth = 100, CellTemplate = @LedgerWhenCell ]
+                                DataGridTemplateColumn [ Header = "Hive",     MinWidth = 100, CellTemplate = @LedgerHiveCell ]
+                                DataGridTemplateColumn [ Header = "Outcome",  MinWidth = 100, CellTemplate = @LedgerActionCell ]
+                                DataGridTemplateColumn [ Header = "Version",  MinWidth = 100, CellTemplate = @LedgerVersionCell ]
                             }
-                            ColumnDefinitions {
-                                ColumnDefinition [ Width = GridLength.Star ]
-                                ColumnDefinition [ Width = GridLength.Star ]
-                                ColumnDefinition [ Width = GridLength.Star ]
-                                ColumnDefinition [ Width = GridLength.Star ]
-                            }
-                            TextBlock [ Grid.Column = 0, Text = "Recorded", Style = @PortalTableHeader ]
-                            TextBlock [ Grid.Column = 1, Text = "Hive", Style = @PortalTableLinkHeader ]
-                            TextBlock [ Grid.Column = 2, Text = "Outcome", Style = @PortalTableHeader ]
-                            TextBlock [ Grid.Column = 3, Text = "Version", Style = @PortalTableHeader ]
                         }
-                        ListBox [ Style = @PortalTableList, HorizontalAlignment = Stretch, ItemsSource = $LedgerRows,
-                                  ItemTemplate = @AdoptionLedgerRowTemplate ]
                     }
                 }
             }
         }
     }
 
-    DataTemplate x:key="PolicyRuleRowTemplate" [ DataType = PolicyRuleRowViewModel ] {
-        Grid [ Style = @PortalTableColumns ] {
-            ColumnDefinitions {
-                ColumnDefinition [ Width = GridLength.Star ]
-                ColumnDefinition [ Width = GridLength.Star ]
-                ColumnDefinition [ Width = GridLength.Star ]
-                ColumnDefinition [ Width = GridLength.Star ]
-                ColumnDefinition [ Width = GridLength.Star ]
-                ColumnDefinition [ Width = GridLength.Star ]
-            }
-            TextBlock [ Grid.Column = 0, Text = $AppliesToLabel, Style = @UiLabel, Foreground = @Fg0, VerticalAlignment = Center ]
-            TextBlock [ Grid.Column = 1, Text = $ScopeLabel, Foreground = @Fg2, VerticalAlignment = Center ]
-            TextBlock [ Grid.Column = 2, Text = $ChannelsLabel, Foreground = @Fg1, VerticalAlignment = Center ]
-            TextBlock [ Grid.Column = 3, Text = $MinVersionLabel, Foreground = @Fg1, VerticalAlignment = Center ]
-            TextBlock [ Grid.Column = 4, Text = $HoldLabel, Foreground = @Fg1, TextWrapping = Wrap, VerticalAlignment = Center ]
-            Button [ Grid.Column = 5, Variant = Ghost, Command = $EditCommand, HorizontalAlignment = Left ] {
-                TextBlock [ Text = "Edit" ]
-            }
+    // Cell templates for the DataGrid template columns below. Plain @Fg1 text
+    // cells are DataGridTextColumns bound by field; the rest carry a style, a
+    // non-default foreground, wrapping or a command button, so they render through
+    // a template. Each cell's DataContext is its row view-model.
+
+    // Policy rules.
+    DataTemplate x:key="PolicyAppliesToCell" [ DataType = PolicyRuleRowViewModel ] {
+        TextBlock [ Text = $AppliesToLabel, Style = @UiLabel, Foreground = @Fg0, VerticalAlignment = Center ]
+    }
+
+    DataTemplate x:key="PolicyScopeCell" [ DataType = PolicyRuleRowViewModel ] {
+        TextBlock [ Text = $ScopeLabel, Foreground = @Fg2, VerticalAlignment = Center ]
+    }
+
+    DataTemplate x:key="PolicyHoldCell" [ DataType = PolicyRuleRowViewModel ] {
+        TextBlock [ Text = $HoldLabel, Foreground = @Fg1, TextWrapping = Wrap, VerticalAlignment = Center ]
+    }
+
+    DataTemplate x:key="PolicyEditCell" [ DataType = PolicyRuleRowViewModel ] {
+        Button [ Variant = Ghost, Command = $EditCommand, HorizontalAlignment = Left ] {
+            TextBlock [ Text = "Edit" ]
         }
     }
 
-    DataTemplate x:key="GatedVersionRowTemplate" [ DataType = GatedVersionRowViewModel ] {
-        Grid [ Style = @PortalTableColumns ] {
-            ColumnDefinitions {
-                ColumnDefinition [ Width = GridLength.Star ]
-                ColumnDefinition [ Width = GridLength.Star ]
-                ColumnDefinition [ Width = GridLength.Star ]
-                ColumnDefinition [ Width = GridLength.Star ]
-                ColumnDefinition [ Width = GridLength.Star ]
-            }
-            TextBlock [ Grid.Column = 0, Text = $OwnerLabel, Foreground = @Fg0, VerticalAlignment = Center ]
-            TextBlock [ Grid.Column = 1, Text = $Version, Style = @Code, Foreground = @Fg1, VerticalAlignment = Center ]
-            TextBlock [ Grid.Column = 2, Text = $GatedLabel, Style = @Code, Foreground = @Fg2, VerticalAlignment = Center ]
-            TextBlock [ Grid.Column = 3, Text = $BlockedLabel, Foreground = @Fg1, VerticalAlignment = Center ]
-            Button [ Grid.Column = 4, Variant = Ghost, Command = $UngateCommand, HorizontalAlignment = Left ] {
-                TextBlock [ Text = "Ungate" ]
-            }
+    // Gated versions.
+    DataTemplate x:key="GatedOwnerCell" [ DataType = GatedVersionRowViewModel ] {
+        TextBlock [ Text = $OwnerLabel, Foreground = @Fg0, VerticalAlignment = Center ]
+    }
+
+    DataTemplate x:key="GatedVersionCell" [ DataType = GatedVersionRowViewModel ] {
+        TextBlock [ Text = $Version, Style = @Code, Foreground = @Fg1, VerticalAlignment = Center ]
+    }
+
+    DataTemplate x:key="GatedGatedCell" [ DataType = GatedVersionRowViewModel ] {
+        TextBlock [ Text = $GatedLabel, Style = @Code, Foreground = @Fg2, VerticalAlignment = Center ]
+    }
+
+    DataTemplate x:key="GatedUngateCell" [ DataType = GatedVersionRowViewModel ] {
+        Button [ Variant = Ghost, Command = $UngateCommand, HorizontalAlignment = Left ] {
+            TextBlock [ Text = "Ungate" ]
         }
     }
 
-    DataTemplate x:key="SelectedTargetRowTemplate" [ DataType = SelectedTargetRowViewModel ] {
-        Grid [ Style = @PortalTableColumns ] {
-            ColumnDefinitions {
-                ColumnDefinition [ Width = GridLength.Star ]
-                ColumnDefinition [ Width = GridLength.Star ]
-                ColumnDefinition [ Width = GridLength.Star ]
-                ColumnDefinition [ Width = GridLength.Star ]
-            }
-            TextBlock [ Grid.Column = 0, Text = $HiveLabel, Foreground = @Fg0 ]
-            TextBlock [ Grid.Column = 1, Text = $OwnerLabel, Foreground = @Fg1 ]
-            TextBlock [ Grid.Column = 2, Text = $TargetVersion, Style = @Code, Foreground = @Fg1 ]
-            TextBlock [ Grid.Column = 3, Text = $SelectedLabel, Style = @Code, Foreground = @Fg2 ]
+    // Selected targets.
+    DataTemplate x:key="TargetHiveCell" [ DataType = SelectedTargetRowViewModel ] {
+        TextBlock [ Text = $HiveLabel, Foreground = @Fg0 ]
+    }
+
+    DataTemplate x:key="TargetVersionCell" [ DataType = SelectedTargetRowViewModel ] {
+        TextBlock [ Text = $TargetVersion, Style = @Code, Foreground = @Fg1 ]
+    }
+
+    DataTemplate x:key="TargetSelectedCell" [ DataType = SelectedTargetRowViewModel ] {
+        TextBlock [ Text = $SelectedLabel, Style = @Code, Foreground = @Fg2 ]
+    }
+
+    // Rollout status.
+    DataTemplate x:key="RolloutHiveCell" [ DataType = RolloutRowViewModel ] {
+        TextBlock [ Text = $HiveLabel, Foreground = @Fg0 ]
+    }
+
+    DataTemplate x:key="RolloutEnvironmentCell" [ DataType = RolloutRowViewModel ] {
+        TextBlock [ Text = $Environment, Style = @Code, Foreground = @Fg1 ]
+    }
+
+    DataTemplate x:key="RolloutTargetCell" [ DataType = RolloutRowViewModel ] {
+        TextBlock [ Text = $TargetLabel, Style = @Code, Foreground = @Fg1 ]
+    }
+
+    DataTemplate x:key="RolloutRunningCell" [ DataType = RolloutRowViewModel ] {
+        TextBlock [ Text = $RunningLabel, Style = @Code, Foreground = @Fg2, TextWrapping = Wrap ]
+    }
+
+    // Adoption ledger.
+    DataTemplate x:key="LedgerWhenCell" [ DataType = AdoptionLedgerRowViewModel ] {
+        TextBlock [ Text = $WhenLabel, Style = @Code, Foreground = @Fg2, VerticalAlignment = Center ]
+    }
+
+    DataTemplate x:key="LedgerHiveCell" [ DataType = AdoptionLedgerRowViewModel ] {
+        Button [ Variant = Ghost, Command = $OpenHiveCommand, HorizontalAlignment = Left ] {
+            TextBlock [ Text = $HiveLabel ]
         }
     }
 
-    DataTemplate x:key="RolloutRowTemplate" [ DataType = RolloutRowViewModel ] {
-        Grid [ Style = @PortalTableColumns ] {
-            ColumnDefinitions {
-                ColumnDefinition [ Width = GridLength.Star ]
-                ColumnDefinition [ Width = GridLength.Star ]
-                ColumnDefinition [ Width = GridLength.Star ]
-                ColumnDefinition [ Width = GridLength.Star ]
-                ColumnDefinition [ Width = GridLength.Star ]
-                ColumnDefinition [ Width = GridLength.Star ]
-            }
-            TextBlock [ Grid.Column = 0, Text = $HiveLabel, Foreground = @Fg0 ]
-            TextBlock [ Grid.Column = 1, Text = $OwnerLabel, Foreground = @Fg1 ]
-            TextBlock [ Grid.Column = 2, Text = $Environment, Style = @Code, Foreground = @Fg1 ]
-            TextBlock [ Grid.Column = 3, Text = $TargetLabel, Style = @Code, Foreground = @Fg1 ]
-            TextBlock [ Grid.Column = 4, Text = $RunningLabel, Style = @Code, Foreground = @Fg2, TextWrapping = Wrap ]
-            TextBlock [ Grid.Column = 5, Text = $StatusLabel, Foreground = @Fg1 ]
-        }
+    DataTemplate x:key="LedgerActionCell" [ DataType = AdoptionLedgerRowViewModel ] {
+        TextBlock [ Text = $ActionLabel, Foreground = @Fg0, VerticalAlignment = Center ]
     }
 
-    DataTemplate x:key="AdoptionLedgerRowTemplate" [ DataType = AdoptionLedgerRowViewModel ] {
-        Grid [ Style = @PortalTableColumns ] {
-            ColumnDefinitions {
-                ColumnDefinition [ Width = GridLength.Star ]
-                ColumnDefinition [ Width = GridLength.Star ]
-                ColumnDefinition [ Width = GridLength.Star ]
-                ColumnDefinition [ Width = GridLength.Star ]
-            }
-            TextBlock [ Grid.Column = 0, Text = $WhenLabel, Style = @Code, Foreground = @Fg2, VerticalAlignment = Center ]
-            Button [ Grid.Column = 1, Variant = Ghost, Command = $OpenHiveCommand, HorizontalAlignment = Left ] {
-                TextBlock [ Text = $HiveLabel ]
-            }
-            TextBlock [ Grid.Column = 2, Text = $ActionLabel, Foreground = @Fg0, VerticalAlignment = Center ]
-            TextBlock [ Grid.Column = 3, Text = $Version, Style = @Code, Foreground = @Fg1, VerticalAlignment = Center ]
-        }
+    DataTemplate x:key="LedgerVersionCell" [ DataType = AdoptionLedgerRowViewModel ] {
+        TextBlock [ Text = $Version, Style = @Code, Foreground = @Fg1, VerticalAlignment = Center ]
     }
 
     // Edit a rule.

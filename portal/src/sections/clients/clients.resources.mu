@@ -6,10 +6,8 @@
 // ledger's entitlement statements (plan, state, limits, version; never a
 // price), so there is nothing to create, edit or delete here.
 //
-// Table rows use keyed templates set as the ListBox's ItemTemplate: a ListBox
-// resolves implicit-by-type templates only for MuralBase items, and the row
-// view-models are Observables. Tables use the PortalTable ListBox template
-// (shell resources) so rows span the table width.
+// Tables are DataGrids (resizable columns). Plain text columns bind by field;
+// richer cells use keyed cell templates typed to the row view-model.
 
 import ClientsPageViewModel from "./clients-page-view-model.js"
 import ClientRowViewModel from "./clients-page-view-model.js"
@@ -40,67 +38,54 @@ resources ClientsResources {
             TextBlock [ DockPanel.Dock = Top, Text = $ErrorText, Foreground = @StateDangerInk,
                         TextWrapping = Wrap, Visibility = $IsError << ToVisibility ]
 
-            // Populated: the clients table. The page scrolls header and rows
-            // together, so both get the same width.
+            // Populated: the clients table. A DataGrid drives header + rows from
+            // one column model, so columns align and each header boundary carries
+            // a drag gripper to resize the pair. The page's ScrollViewer scrolls
+            // header and rows together.
             ScrollViewer [ HorizontalScrollEnabled = false, Visibility = $IsPopulated << ToVisibility ] {
-                StackPanel [ Orientation = Vertical ] {
-                    Grid [ Style = @PortalTableColumns ] {
-                        RowDefinitions {
-                            RowDefinition [ Height = GridLength.Auto ]
-                        }
-                        ColumnDefinitions {
-                            ColumnDefinition [ Width = GridLength.Star ]
-                            ColumnDefinition [ Width = GridLength.Star ]
-                            ColumnDefinition [ Width = GridLength.Star ]
-                            ColumnDefinition [ Width = GridLength.Star ]
-                            ColumnDefinition [ Width = GridLength.Star ]
-                            ColumnDefinition [ Width = GridLength.Star ]
-                            ColumnDefinition [ Width = GridLength.Star ]
-                            ColumnDefinition [ Width = GridLength.Star ]
-                            ColumnDefinition [ Width = GridLength.Star ]
-                        }
-                        TextBlock [ Grid.Column = 0, Text = "Client", Style = @PortalTableLinkHeader ]
-                        TextBlock [ Grid.Column = 1, Text = "Plan", Style = @PortalTableHeader ]
-                        TextBlock [ Grid.Column = 2, Text = "State", Style = @PortalTableHeader ]
-                        TextBlock [ Grid.Column = 3, Text = "Limits", Style = @PortalTableHeader ]
-                        TextBlock [ Grid.Column = 4, Text = "Statement", Style = @PortalTableHeader ]
-                        TextBlock [ Grid.Column = 5, Text = "Tenants", Style = @PortalTableHeader ]
-                        TextBlock [ Grid.Column = 6, Text = "Hives", Style = @PortalTableHeader ]
-                        TextBlock [ Grid.Column = 7, Text = "Connection", Style = @PortalTableHeader ]
-                        TextBlock [ Grid.Column = 8, Text = "Client since", Style = @PortalTableHeader ]
+                DataGrid [ HorizontalAlignment = Stretch, ItemsSource = $Rows ] {
+                    Columns {
+                        DataGridTemplateColumn [ Header = "Client",       MinWidth = 120, CellTemplate = @ClientNameCell ]
+                        DataGridTextColumn     [ Header = "Plan",         MinWidth = 80,  BindingPath = "PlanLabel" ]
+                        DataGridTextColumn     [ Header = "State",        MinWidth = 80,  BindingPath = "StateLabel" ]
+                        DataGridTemplateColumn [ Header = "Limits",       MinWidth = 120, CellTemplate = @ClientLimitsCell ]
+                        DataGridTemplateColumn [ Header = "Statement",    MinWidth = 100, CellTemplate = @ClientStatementCell ]
+                        DataGridTextColumn     [ Header = "Tenants",      MinWidth = 80,  BindingPath = "TenantCountText" ]
+                        DataGridTextColumn     [ Header = "Hives",        MinWidth = 80,  BindingPath = "HiveCountText" ]
+                        DataGridTextColumn     [ Header = "Connection",   MinWidth = 100, BindingPath = "ConnectionSummary" ]
+                        DataGridTemplateColumn [ Header = "Client since", MinWidth = 100, CellTemplate = @ClientSinceCell ]
                     }
-                    ListBox [ Style = @PortalTableList, HorizontalAlignment = Stretch, ItemsSource = $Rows, ItemTemplate = @ClientRowTemplate ]
                 }
             }
         }
     }
 
-    // A clients-table row; the name opens the client's detail.
-    DataTemplate x:key="ClientRowTemplate" [ DataType = ClientRowViewModel ] {
-        Grid [ Style = @PortalTableColumns ] {
-            ColumnDefinitions {
-                ColumnDefinition [ Width = GridLength.Star ]
-                ColumnDefinition [ Width = GridLength.Star ]
-                ColumnDefinition [ Width = GridLength.Star ]
-                ColumnDefinition [ Width = GridLength.Star ]
-                ColumnDefinition [ Width = GridLength.Star ]
-                ColumnDefinition [ Width = GridLength.Star ]
-                ColumnDefinition [ Width = GridLength.Star ]
-                ColumnDefinition [ Width = GridLength.Star ]
-                ColumnDefinition [ Width = GridLength.Star ]
-            }
-            Button [ Grid.Column = 0, Variant = Ghost, Command = $OpenCommand, HorizontalAlignment = Left ] {
-                TextBlock [ Text = $DisplayName, Style = @UiLabel ]
-            }
-            TextBlock [ Grid.Column = 1, Text = $PlanLabel, Foreground = @Fg1, VerticalAlignment = Center ]
-            TextBlock [ Grid.Column = 2, Text = $StateLabel, Foreground = @Fg1, VerticalAlignment = Center ]
-            TextBlock [ Grid.Column = 3, Text = $LimitsLabel, Foreground = @Fg1, TextWrapping = Wrap, VerticalAlignment = Center ]
-            TextBlock [ Grid.Column = 4, Text = $VersionLabel, Foreground = @Fg2, VerticalAlignment = Center ]
-            TextBlock [ Grid.Column = 5, Text = $TenantCountText, Foreground = @Fg1, VerticalAlignment = Center ]
-            TextBlock [ Grid.Column = 6, Text = $HiveCountText, Foreground = @Fg1, VerticalAlignment = Center ]
-            TextBlock [ Grid.Column = 7, Text = $ConnectionSummary, Foreground = @Fg1, VerticalAlignment = Center ]
-            TextBlock [ Grid.Column = 8, Text = $ClientSinceLabel, Foreground = @Fg2, VerticalAlignment = Center ]
+    // Cell templates for the clients DataGrid's template columns. The plain
+    // @Fg1 text columns (Plan, State, Tenants, Hives, Connection) are
+    // DataGridTextColumns bound by field; these carry a command button, a
+    // wrapping cell or a muted foreground, so they render through a template.
+    // The cell's DataContext is the ClientRowViewModel.
+
+    // The name opens the client's detail (a Ghost link button).
+    DataTemplate x:key="ClientNameCell" [ DataType = ClientRowViewModel ] {
+        Button [ Variant = Ghost, Command = $OpenCommand, HorizontalAlignment = Left ] {
+            TextBlock [ Text = $DisplayName, Style = @UiLabel ]
         }
+    }
+
+    // Limits wrap onto further lines when the column is narrow.
+    DataTemplate x:key="ClientLimitsCell" [ DataType = ClientRowViewModel ] {
+        TextBlock [ Text = $LimitsLabel, Foreground = @Fg1, TextWrapping = Wrap, VerticalAlignment = Center ]
+    }
+
+    // The ledger statement version (muted).
+    DataTemplate x:key="ClientStatementCell" [ DataType = ClientRowViewModel ] {
+        TextBlock [ Text = $VersionLabel, Foreground = @Fg2, VerticalAlignment = Center ]
+    }
+
+    // Client since (muted).
+    DataTemplate x:key="ClientSinceCell" [ DataType = ClientRowViewModel ] {
+        TextBlock [ Text = $ClientSinceLabel, Foreground = @Fg2, VerticalAlignment = Center ]
     }
 
     DataTemplate [ DataType = ClientDetailPageViewModel ] {
@@ -171,44 +156,41 @@ resources ClientsResources {
                     TextBlock [ Text = "No tenants yet. Create one in Tenants.", Foreground = @Fg2,
                                 Visibility = $HasNoTenants << ToVisibility ]
                     StackPanel [ Orientation = Vertical, Visibility = $HasTenants << ToVisibility ] {
-                        Grid [ Style = @PortalTableColumns ] {
-                            ColumnDefinitions {
-                                ColumnDefinition [ Width = GridLength.Star ]
-                                ColumnDefinition [ Width = GridLength.Star ]
-                                ColumnDefinition [ Width = GridLength.Star ]
-                                ColumnDefinition [ Width = GridLength.Star ]
-                                ColumnDefinition [ Width = GridLength.Star ]
+                        DataGrid [ HorizontalAlignment = Stretch, ItemsSource = $Tenants ] {
+                            Columns {
+                                DataGridTemplateColumn [ Header = "Tenant",                  MinWidth = 120, CellTemplate = @ClientTenantNameCell ]
+                                DataGridTextColumn     [ Header = "Hive",                    MinWidth = 100, BindingPath = "HiveName" ]
+                                DataGridTextColumn     [ Header = "Connection",              MinWidth = 100, BindingPath = "ConnectionLabel" ]
+                                DataGridTemplateColumn [ Header = "Last check-in",           MinWidth = 100, CellTemplate = @ClientTenantLastSeenCell ]
+                                DataGridTemplateColumn [ Header = "Environments (observed)", MinWidth = 120, CellTemplate = @ClientTenantEnvCountCell ]
                             }
-                            TextBlock [ Grid.Column = 0, Text = "Tenant", Style = @PortalTableHeader ]
-                            TextBlock [ Grid.Column = 1, Text = "Hive", Style = @PortalTableHeader ]
-                            TextBlock [ Grid.Column = 2, Text = "Connection", Style = @PortalTableHeader ]
-                            TextBlock [ Grid.Column = 3, Text = "Last check-in", Style = @PortalTableHeader ]
-                            TextBlock [ Grid.Column = 4, Text = "Environments (observed)", Style = @PortalTableHeader ]
                         }
-                        ListBox [ Style = @PortalTableList, HorizontalAlignment = Stretch, ItemsSource = $Tenants, ItemTemplate = @ClientTenantRowTemplate ]
                     }
                 }
             }
         }
     }
 
-    DataTemplate x:key="ClientTenantRowTemplate" [ DataType = ClientTenantRowViewModel ] {
-        Grid [ Style = @PortalTableColumns ] {
-            ColumnDefinitions {
-                ColumnDefinition [ Width = GridLength.Star ]
-                ColumnDefinition [ Width = GridLength.Star ]
-                ColumnDefinition [ Width = GridLength.Star ]
-                ColumnDefinition [ Width = GridLength.Star ]
-                ColumnDefinition [ Width = GridLength.Star ]
-            }
-            StackPanel [ Grid.Column = 0, Orientation = Vertical ] {
-                TextBlock [ Text = $TenantName, Style = @UiLabel, Foreground = @Fg0 ]
-                TextBlock [ Text = $TenantId, Style = @UiCaption, Foreground = @Fg2 ]
-            }
-            TextBlock [ Grid.Column = 1, Text = $HiveName, Foreground = @Fg1 ]
-            TextBlock [ Grid.Column = 2, Text = $ConnectionLabel, Foreground = @Fg1 ]
-            TextBlock [ Grid.Column = 3, Text = $LastSeenLabel, Foreground = @Fg2 ]
-            TextBlock [ Grid.Column = 4, Text = $EnvCountText, Foreground = @Fg2 ]
+    // Cell templates for the client detail's tenants DataGrid. Hive and
+    // Connection are plain @Fg1 text columns; the rest are stacked or muted, so
+    // they render through a template. The cell's DataContext is the
+    // ClientTenantRowViewModel.
+
+    // Tenant name over its id.
+    DataTemplate x:key="ClientTenantNameCell" [ DataType = ClientTenantRowViewModel ] {
+        StackPanel [ Orientation = Vertical ] {
+            TextBlock [ Text = $TenantName, Style = @UiLabel, Foreground = @Fg0 ]
+            TextBlock [ Text = $TenantId, Style = @UiCaption, Foreground = @Fg2 ]
         }
+    }
+
+    // Last check-in (muted).
+    DataTemplate x:key="ClientTenantLastSeenCell" [ DataType = ClientTenantRowViewModel ] {
+        TextBlock [ Text = $LastSeenLabel, Foreground = @Fg2 ]
+    }
+
+    // Observed environment count (muted).
+    DataTemplate x:key="ClientTenantEnvCountCell" [ DataType = ClientTenantRowViewModel ] {
+        TextBlock [ Text = $EnvCountText, Foreground = @Fg2 ]
     }
 }

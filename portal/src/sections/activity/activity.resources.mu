@@ -4,9 +4,8 @@
 // presented full-width in the shell's content region, matched implicitly by
 // type. The audit log is read-only: no commands besides opening an entry.
 //
-// The table uses a keyed row template set as the ListBox's ItemTemplate (a
-// ListBox resolves implicit templates only for MuralBase items) and the shared
-// PortalTable ListBox template.
+// The table is a DataGrid with resizable columns; richer cells render through
+// keyed cell templates.
 
 import ActivityPageViewModel from "./activity-page-view-model.js"
 import ActivityRowViewModel from "./activity-page-view-model.js"
@@ -28,46 +27,35 @@ resources ActivityResources {
             TextBlock [ DockPanel.Dock = Top, Text = $ErrorText, Foreground = @StateDangerInk,
                         TextWrapping = Wrap, Visibility = $IsError << ToVisibility ]
 
-            // The page scrolls header and rows together, so both get the same
-            // width whether or not a scroll bar shows.
+            // The audit-log table. A DataGrid drives header + rows from one
+            // column model, so columns align and are resizable. The page's
+            // ScrollViewer scrolls header and rows together.
             ScrollViewer [ HorizontalScrollEnabled = false, Visibility = $IsPopulated << ToVisibility ] {
-                StackPanel [ Orientation = Vertical ] {
-                    Grid [ Style = @PortalTableColumns ] {
-                        RowDefinitions {
-                            RowDefinition [ Height = GridLength.Auto ]
-                        }
-                        ColumnDefinitions {
-                            ColumnDefinition [ Width = GridLength.Star ]
-                            ColumnDefinition [ Width = GridLength.Star ]
-                            ColumnDefinition [ Width = GridLength.Star ]
-                            ColumnDefinition [ Width = GridLength.Star ]
-                        }
-                        TextBlock [ Grid.Column = 0, Text = "When (UTC)", Style = @PortalTableHeader ]
-                        TextBlock [ Grid.Column = 1, Text = "Action", Style = @PortalTableLinkHeader ]
-                        TextBlock [ Grid.Column = 2, Text = "Operator", Style = @PortalTableHeader ]
-                        TextBlock [ Grid.Column = 3, Text = "Outcome", Style = @PortalTableHeader ]
+                DataGrid [ HorizontalAlignment = Stretch, ItemsSource = $Rows ] {
+                    Columns {
+                        DataGridTemplateColumn [ Header = "When (UTC)", MinWidth = 120, CellTemplate = @ActivityWhenCell ]
+                        DataGridTemplateColumn [ Header = "Action",     MinWidth = 120, CellTemplate = @ActivityActionCell ]
+                        DataGridTextColumn     [ Header = "Operator",   MinWidth = 100, BindingPath = "Actor" ]
+                        DataGridTextColumn     [ Header = "Outcome",    MinWidth = 80,  BindingPath = "OutcomeLabel" ]
                     }
-                    ListBox [ Style = @PortalTableList, HorizontalAlignment = Stretch, ItemsSource = $Rows, ItemTemplate = @ActivityRowTemplate ]
                 }
             }
         }
     }
 
-    // An audit-log row; the action opens the entry's detail.
-    DataTemplate x:key="ActivityRowTemplate" [ DataType = ActivityRowViewModel ] {
-        Grid [ Style = @PortalTableColumns ] {
-            ColumnDefinitions {
-                ColumnDefinition [ Width = GridLength.Star ]
-                ColumnDefinition [ Width = GridLength.Star ]
-                ColumnDefinition [ Width = GridLength.Star ]
-                ColumnDefinition [ Width = GridLength.Star ]
-            }
-            TextBlock [ Grid.Column = 0, Text = $WhenLabel, Style = @Code, Foreground = @Fg2, VerticalAlignment = Center ]
-            Button [ Grid.Column = 1, Variant = Ghost, Command = $OpenCommand, HorizontalAlignment = Left ] {
-                TextBlock [ Text = $ActionLabel, Style = @UiLabel ]
-            }
-            TextBlock [ Grid.Column = 2, Text = $Actor, Foreground = @Fg1, VerticalAlignment = Center ]
-            TextBlock [ Grid.Column = 3, Text = $OutcomeLabel, Foreground = @Fg1, VerticalAlignment = Center ]
+    // Cell templates for the audit-log DataGrid's template columns. The plain
+    // @Fg1 text columns (Operator, Outcome) are DataGridTextColumns bound by
+    // field. The cell's DataContext is the ActivityRowViewModel.
+
+    // When, monospace and muted.
+    DataTemplate x:key="ActivityWhenCell" [ DataType = ActivityRowViewModel ] {
+        TextBlock [ Text = $WhenLabel, Style = @Code, Foreground = @Fg2, VerticalAlignment = Center ]
+    }
+
+    // The action opens the entry's detail.
+    DataTemplate x:key="ActivityActionCell" [ DataType = ActivityRowViewModel ] {
+        Button [ Variant = Ghost, Command = $OpenCommand, HorizontalAlignment = Left ] {
+            TextBlock [ Text = $ActionLabel, Style = @UiLabel ]
         }
     }
 
