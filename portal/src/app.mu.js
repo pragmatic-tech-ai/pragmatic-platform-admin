@@ -1,5 +1,6 @@
 import { ActivityModule } from "./sections/activity/activity.module.mu.js";
 import { ApprovalsModule } from "./sections/approvals/approvals.module.mu.js";
+import { AutomationModule } from "./sections/automation/automation.module.mu.js";
 import { ClientsModule } from "./sections/clients/clients.module.mu.js";
 import { FleetModule } from "./sections/fleet/fleet.module.mu.js";
 import { HivesModule } from "./sections/hives/hives.module.mu.js";
@@ -41,6 +42,7 @@ export const app = (() => {
     _app0.AddModule(ReleasePolicyModule);
     _app0.AddModule(ActivityModule);
     _app0.AddModule(ApprovalsModule);
+    _app0.AddModule(AutomationModule);
     _app0.AddModule(SettingsModule);
     const _rd1 = _app0.Resources;
     for (const [_k, _v] of AppShellResources.Clone().Entries()) _rd1.Set(_k, _v);
