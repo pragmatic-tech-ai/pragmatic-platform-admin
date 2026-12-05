@@ -21,13 +21,14 @@ import { ServiceAccountKeysHandler } from '../hive-identity/service-account-keys
 import type { ServiceAccountIssuers } from '../hive-identity/service-account-issuers.js'
 import type { HiveNameBook } from '../hive-names/hive-names.js'
 import { DnsChallengeClearHandler, DnsChallengeHandler, type DnsChallenges } from '../dns/dns-challenge-handler.js'
+import { IngressAddressHandler, type IIngressReportingHives } from './ingress-address-handler.js'
 import { RegistryGrantHandler } from '../registry/registry-grant-handler.js'
 
 /** What the signed agent exchange is composed from. */
 export interface HiveChannelParts
 {
     Session: ISqlSession
-    Hives: IEnrolledHives & IRotatingHives & IPreviousKeyHives
+    Hives: IEnrolledHives & IRotatingHives & IPreviousKeyHives & IIngressReportingHives
     /** The per-hive intent outbox (C3.4): pulls, decisions and report progress. */
     Intents: IntentOutbox
     /** The hives' intent numbers (SqlIntentSequences): a pull keeps the hive's cursor there. */
@@ -50,7 +51,7 @@ export interface HiveChannelParts
     Issuers?: ServiceAccountIssuers
     /** Who holds which hive names (C5.2): enrolment refuses a name another holder has. */
     Names?: HiveNameBook
-    /** The hive zone's DNS publisher (C5.2): told when a hive was enrolled. */
+    /** The hive zone's DNS publisher (C5.2): told when a hive was enrolled, or reported a changed ingress address. */
     Dns?: { Changed(): void }
     /** The ACME DNS-01 answers (C5.2); absent, the challenge kinds are not taken. */
     Challenges?: DnsChallenges
@@ -94,6 +95,7 @@ export class HiveChannel
             new IntentDecisionHandler(parts.Hives, parts.Intents),
             new HiveKeyRotationHandler(parts.Hives),
             ...(parts.Issuers === undefined ? [] : [new ServiceAccountKeysHandler(parts.Hives, parts.Issuers)]),
+            ...(parts.Dns === undefined ? [] : [new IngressAddressHandler(parts.Hives, parts.Dns)]),
             ...(parts.Challenges === undefined ? [] : [new DnsChallengeHandler(parts.Challenges), new DnsChallengeClearHandler(parts.Challenges)]),
             ...(parts.RegistryGrants === true ? [new RegistryGrantHandler(parts.Hives, clock)] : []),
             ...(parts.Hosts?.Handlers(signer, signer.PublicKey, parts.ChannelUrl) ?? []),
