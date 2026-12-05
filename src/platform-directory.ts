@@ -23,6 +23,13 @@ export interface EnrolledHiveInput
     console?: HiveConsoleSpec
 }
 
+/** What SetHiveIngressAddress did: the hive's record now, and whether the address was actually written (false: nothing changed). */
+export interface HiveIngressUpdate
+{
+    Record: PlatformHiveRecord
+    Changed: boolean
+}
+
 export interface IEnvironmentLookup
 {
     List(): readonly EnvironmentRecord[]
@@ -439,10 +446,10 @@ export class PlatformDirectory implements ITenantRecordSource
     /**
      * The hive reported the address its ingress is reached at (a direct hive-subdomain hive): it becomes the stored
      * `consoleAddress.IngressAddress` the hive's DNS record follows. An unknown or left hive is `undefined`; a hive of any
-     * other console option, or an address the record already holds, is returned unchanged with nothing written. The
+     * other console option, or an address the record already holds, is returned unchanged (`Changed` false) with nothing written. The
      * record is re-read and written in one synchronous step, so no other change to the hive is lost.
      */
-    public async SetHiveIngressAddress(id: string, address: string): Promise<PlatformHiveRecord | undefined>
+    public async SetHiveIngressAddress(id: string, address: string): Promise<HiveIngressUpdate | undefined>
     {
         const hive = this.hives.Get(id) as PlatformHiveRecord | undefined
         if (hive === undefined || PlatformHiveRecords.HasLeft(hive))
@@ -452,11 +459,11 @@ export class PlatformDirectory implements ITenantRecordSource
         const console = hive.consoleAddress
         if (console?.Option !== ConsoleAddressOption.HiveSubdomain || console.IngressAddress === address)
         {
-            return hive
+            return { Record: hive, Changed: false }
         }
         const updated: PlatformHiveRecord = { ...hive, consoleAddress: { ...console, IngressAddress: address } }
         await this.hives.Put(updated)
-        return updated
+        return { Record: updated, Changed: true }
     }
 
     /** The hive used its new key: the previous one is forgotten (it can no longer ask for a lost acknowledgement). */

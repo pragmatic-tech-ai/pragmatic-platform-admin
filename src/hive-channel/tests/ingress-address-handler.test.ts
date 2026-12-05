@@ -45,6 +45,18 @@ describe('IngressAddressHandler', () =>
         assert.equal(dns.Calls, 1)
     })
 
+    it('does not nudge DNS for a repeat of the address it already holds', async () =>
+    {
+        const dns = IngressCases.Dns()
+        const { World, Agent } = await IngressCases.Enrolled(ConsoleAddress.HiveSubdomain('acme-direct', IngressCases.Before), dns)
+        await IngressCases.Report(Agent, IngressCases.Before)
+        assert.equal(dns.Calls, 0)
+        await IngressCases.Report(Agent, IngressCases.After)
+        await IngressCases.Report(Agent, IngressCases.After)
+        assert.equal((World.Directory.GetHive(Agent.Self.Id) as PlatformHiveRecord).consoleAddress?.IngressAddress, IngressCases.After)
+        assert.equal(dns.Calls, 1)
+    })
+
     it('ignores a report from a non-hive-subdomain hive', async () =>
     {
         const dns = IngressCases.Dns()

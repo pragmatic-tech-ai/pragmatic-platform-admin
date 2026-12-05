@@ -523,11 +523,13 @@ test('SetHiveIngressAddress updates the stored ingress address of a hive-subdoma
         await f.Seed()
         await f.EnrolHive('hdirect', ConsoleAddressOption.HiveSubdomain, '198.51.100.9')
         const updated = await f.directory.SetHiveIngressAddress('hdirect', '203.0.113.7')
-        assert.equal(updated?.consoleAddress?.IngressAddress, '203.0.113.7')
+        assert.equal(updated?.Changed, true)
+        assert.equal(updated?.Record.consoleAddress?.IngressAddress, '203.0.113.7')
         assert.equal((f.directory.GetHive('hdirect') as PlatformHiveRecord | undefined)?.consoleAddress?.IngressAddress, '203.0.113.7')
         assert.equal((f.directory.GetHive('hdirect') as PlatformHiveRecord | undefined)?.consoleAddress?.Host, 'hdirect.hives.pragmatic-tech.ai')
         const again = await f.directory.SetHiveIngressAddress('hdirect', '203.0.113.7')
-        assert.equal(again?.consoleAddress?.IngressAddress, '203.0.113.7')
+        assert.equal(again?.Changed, false)
+        assert.equal(again?.Record.consoleAddress?.IngressAddress, '203.0.113.7')
     }
     finally
     {
@@ -546,7 +548,8 @@ test('SetHiveIngressAddress leaves a relayed or own-domain hive unchanged', asyn
         for (const id of ['hrelayed', 'hown'])
         {
             const result = await f.directory.SetHiveIngressAddress(id, '203.0.113.7')
-            assert.equal(result?.consoleAddress?.IngressAddress, null)
+            assert.equal(result?.Changed, false)
+            assert.equal(result?.Record.consoleAddress?.IngressAddress, null)
             assert.equal((f.directory.GetHive(id) as PlatformHiveRecord | undefined)?.consoleAddress?.IngressAddress, null)
         }
     }
