@@ -1,7 +1,7 @@
 import { ApiError, AppSessionClient, type FetchFunction } from '@pragmatic-tech-ai/pragmatic-app-shell'
 import { BrowserEventSockets, type IEventSocket, type IEventSocketFactory } from './shell/event-sockets.js'
 import { PlatformShell } from './shell/platform-shell.js'
-import type { HostDto, HostCodeDto, StaffOperatorDto, ClientDto, CreatedTenantDto, EnvironmentDto, HiveDto, FleetHiveDto, ManifestDto, OperatorSummaryDto, GatingDto, SelectionDto, HiveRolloutDto, TenantDto, GraphDto, GraphLoadedDto, PromotionResultDto, ProvisionInputDto, ProvisionResultDto, PolicyDto, ActivityDto, ObservationDto, LedgerDto, HiveBootstrapDto, RolloutRegistrationDto, AgentInstallStatusDto, HiveDeleteOutcomeDto, OwnerPasswordResetDto, HiveConsoleSpecDto, ConsoleInstallStatusDto, ConsoleRemovalDto, InHiveOwnerPasswordDto, ReleaseRefreshDto, TenantEmailDomainsDto, ProvisionRollbackDto, IntentDto } from './portal-types.js'
+import type { HostDto, HostCodeDto, StaffOperatorDto, ClientDto, CreatedTenantDto, EnvironmentDto, HiveDto, FleetHiveDto, ManifestDto, OperatorSummaryDto, GatingDto, SelectionDto, HiveRolloutDto, TenantDto, GraphDto, GraphLoadedDto, PromotionResultDto, ProvisionInputDto, ProvisionResultDto, PolicyDto, ActivityDto, ObservationDto, LedgerDto, HiveBootstrapDto, RolloutRegistrationDto, AgentInstallStatusDto, HiveDeleteOutcomeDto, OwnerPasswordResetDto, HiveConsoleSpecDto, ConsoleInstallStatusDto, ConsoleRemovalDto, InHiveOwnerPasswordDto, ReleaseRefreshDto, TenantEmailDomainsDto, ProvisionRollbackDto, IntentDto, AutomationActionDto, AutomationPolicyDto, ApprovalDto } from './portal-types.js'
 
 // The shell's error type: thrown for every non-2xx control-plane answer, its message the server's error text, its
 // Code the server's machine-readable code and its Body the whole error reply (a provision's rollback).
@@ -28,6 +28,38 @@ export class ControlPlaneErrors
         }
         const candidate = rollback as Partial<ProvisionRollbackDto>
         return Array.isArray(candidate.rolledBack) && Array.isArray(candidate.residue) ? candidate as ProvisionRollbackDto : undefined
+    }
+}
+
+// A rejected automation-policy save (400 invalid_policy): the server's problems, shown to the operator inline. Any other
+// failure of the save is rethrown unchanged.
+export class AutomationPolicyRejected extends Error
+{
+    private static readonly ErrorName = 'AutomationPolicyRejected'
+    private static readonly ProblemsField = 'problems'
+    private static readonly BadRequestStatus = 400
+    public readonly Problems: readonly string[]
+
+    public constructor(message: string, problems: readonly string[])
+    {
+        super(message)
+        this.name = AutomationPolicyRejected.ErrorName
+        this.Problems = problems
+    }
+
+    // This typed error when `error` is a 400 carrying a `problems` array; otherwise `error` itself, unchanged.
+    public static From(error: unknown): unknown
+    {
+        if (!(error instanceof ApiError) || error.Status !== AutomationPolicyRejected.BadRequestStatus)
+        {
+            return error
+        }
+        const raw = error.Body?.[AutomationPolicyRejected.ProblemsField]
+        if (!Array.isArray(raw))
+        {
+            return error
+        }
+        return new AutomationPolicyRejected(error.message, raw.map(problem => String(problem)))
     }
 }
 
@@ -106,6 +138,12 @@ export class ControlPlaneClient extends AppSessionClient
     private static readonly ReconnectDelayMs = 2000
     private static readonly QueryStart = '?'
     private static readonly QueryAssign = '='
+    private static readonly AutomationActionsRoute = '/api/automation/actions'
+    private static readonly AutomationPolicyRoute = '/api/automation/policy'
+    private static readonly ApprovalsRoute = '/api/automation/approvals'
+    private static readonly ApproveSuffix = '/approve'
+    private static readonly RefuseSuffix = '/refuse'
+    private static readonly StatusQuery = '?status='
 
     private readonly handlers: Array<() => void> = []
     private readonly sockets: IEventSocketFactory
@@ -689,5 +727,62 @@ export class ControlPlaneClient extends AppSessionClient
     private EnvRoute(name: string): string
     {
         return ControlPlaneClient.EnvironmentsRoute + ControlPlaneClient.PathSeparator + encodeURIComponent(name)
+    }
+
+    // --- Automation (Lane C2) ----------------------------------------------------------------------------------------
+
+    // The action catalogue with the caller's effective level per action.
+    public async AutomationActions(): Promise<AutomationActionDto[]>
+    {
+        return await this.Get<AutomationActionDto[]>(ControlPlaneClient.AutomationActionsRoute)
+    }
+
+    // The runtime automation policy (kill switch + settings).
+    public async AutomationPolicy(): Promise<AutomationPolicyDto>
+    {
+        return await this.Get<AutomationPolicyDto>(ControlPlaneClient.AutomationPolicyRoute)
+    }
+
+    // Saves the whole policy document. A 400 invalid_policy is thrown as AutomationPolicyRejected carrying its problems.
+    public async SaveAutomationPolicy(policy: AutomationPolicyDto): Promise<void>
+    {
+        try
+        {
+            await this.Put<unknown>(ControlPlaneClient.AutomationPolicyRoute, policy)
+        }
+        catch (e)
+        {
+            throw AutomationPolicyRejected.From(e)
+        }
+    }
+
+    // The approval queue; `status` filters on the derived status (pending | approved | refused | used | expired).
+    public async Approvals(status?: string): Promise<ApprovalDto[]>
+    {
+        const route = status === undefined ? ControlPlaneClient.ApprovalsRoute : ControlPlaneClient.ApprovalsRoute + ControlPlaneClient.StatusQuery + encodeURIComponent(status)
+        return await this.Get<ApprovalDto[]>(route)
+    }
+
+    // One approval by id.
+    public async Approval(id: string): Promise<ApprovalDto>
+    {
+        return await this.Get<ApprovalDto>(this.ApprovalRoute(id))
+    }
+
+    // Approves a pending approval (the human resolver's action).
+    public async ApproveApproval(id: string): Promise<void>
+    {
+        await this.Post<unknown>(this.ApprovalRoute(id) + ControlPlaneClient.ApproveSuffix)
+    }
+
+    // Refuses a pending approval with a reason (1-500 chars, validated in the dialog).
+    public async RefuseApproval(id: string, reason: string): Promise<void>
+    {
+        await this.Post<unknown>(this.ApprovalRoute(id) + ControlPlaneClient.RefuseSuffix, { [ControlPlaneClient.ReasonKey]: reason })
+    }
+
+    private ApprovalRoute(id: string): string
+    {
+        return ControlPlaneClient.ApprovalsRoute + ControlPlaneClient.PathSeparator + encodeURIComponent(id)
     }
 }

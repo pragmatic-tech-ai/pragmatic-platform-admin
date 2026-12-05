@@ -4,6 +4,7 @@ import { AppShellBoot, BrowserPage, BrowserShellMount, type AppSession, type IPa
 import { ControlPlaneClient } from '../api-client.js'
 import { PortalLiveUpdateBridge } from './portal-live-update-bridge.js'
 import { OperatorSignInHost } from '../sign-in/operator-sign-in-host.js'
+import { PortalNavigationService } from './portal-navigation-service.js'
 import { PortalSessionService } from './portal-session-service.js'
 
 // The console's two compiled applications for the shell's boot: sign-in.mu when there is no session (or the probe
@@ -71,8 +72,15 @@ export class PortalApplications implements IShellApplications<Application>
     // and resolves once the active section's page has reloaded with the session.
     public static async StartShell(services: IServiceProvider, client: ControlPlaneClient, session: AppSession, reloader: IPageReloader): Promise<void>
     {
-        services.getRequired(PortalSessionService.Key).Initialize(client, session, reloader)
-        const bridge = new PortalLiveUpdateBridge(services.getRequired(NavigationService.Key))
+        const sessionService = services.getRequired(PortalSessionService.Key)
+        sessionService.Initialize(client, session, reloader)
+        const navigation = services.getRequired(NavigationService.Key)
+        // Hide the operator-only rail sections (Approvals, Automation) from a read-only operator, now the role is known.
+        if (navigation instanceof PortalNavigationService)
+        {
+            navigation.ApplyRoleVisibility(sessionService.CanMutate)
+        }
+        const bridge = new PortalLiveUpdateBridge(navigation)
         client.OnChanged(() =>
         {
             bridge.OnEvent().catch((e: unknown) => console.error(PortalApplications.LiveUpdateFailed, e))

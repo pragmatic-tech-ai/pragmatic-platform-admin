@@ -1,0 +1,292 @@
+import { ObservableCollection, RelayCommand } from '@pragmatic-tech-ai/mural/runtime'
+import type { DialogService } from '@pragmatic-tech-ai/mural/framework/shell/services/dialog-service.js'
+import type { IDisposable } from '@pragmatic-tech-ai/todl-runtime'
+import { ApiError, OptionViewModel } from '@pragmatic-tech-ai/pragmatic-app-shell'
+import { Observable } from '@pragmatic-tech-ai/todl-runtime'
+import { PortalDates } from '../../portal-dates.js'
+import type { ApprovalDto } from '../../portal-types.js'
+import { PortalPageViewModel } from '../../shell/portal-page-view-model.js'
+import type { PortalSessionService } from '../../shell/portal-session-service.js'
+import { ApproveApprovalDialogViewModel } from './approve-approval-dialog-view-model.js'
+import { RefuseApprovalDialogViewModel } from './refuse-approval-dialog-view-model.js'
+import type { ApprovalsSectionService } from './approvals-section-service.js'
+
+// One approval in the queue: its action, the request it covers, when it was submitted and when it expires. Approve and
+// Refuse are offered only while it is pending; the action opens its detail.
+export class ApprovalRowViewModel extends Observable
+{
+    private static readonly PendingStatus = 'pending'
+
+    private readonly openCommand: RelayCommand
+    private readonly approveCommand: RelayCommand
+    private readonly refuseCommand: RelayCommand
+
+    public constructor(public readonly Approval: ApprovalDto, open: RelayCommand, approve: RelayCommand, refuse: RelayCommand)
+    {
+        super()
+        this.openCommand = new RelayCommand(() => open.Execute(this))
+        this.approveCommand = new RelayCommand(() => approve.Execute(this), () => this.IsPending && approve.CanExecute(this))
+        this.refuseCommand = new RelayCommand(() => refuse.Execute(this), () => this.IsPending && refuse.CanExecute(this))
+    }
+
+    public get ActionLabel(): string
+    {
+        return this.Approval.action
+    }
+
+    public get MethodPathLabel(): string
+    {
+        return this.Approval.method + ' ' + this.Approval.path
+    }
+
+    public get SubmittedLabel(): string
+    {
+        return PortalDates.DateTimeLabel(this.Approval.submittedAt)
+    }
+
+    public get ExpiresLabel(): string
+    {
+        return PortalDates.DateTimeLabel(this.Approval.expiresAt)
+    }
+
+    public get StatusLabel(): string
+    {
+        return this.Approval.status
+    }
+
+    public get IsPending(): boolean
+    {
+        return this.Approval.status === ApprovalRowViewModel.PendingStatus
+    }
+
+    public get OpenCommand(): RelayCommand
+    {
+        return this.openCommand
+    }
+
+    public get ApproveCommand(): RelayCommand
+    {
+        return this.approveCommand
+    }
+
+    public get RefuseCommand(): RelayCommand
+    {
+        return this.refuseCommand
+    }
+}
+
+// Approvals: the Supervised approval queue, pending first. A status filter narrows it; the list refreshes on the poll
+// scheduler. Approve (one click, confirmed) and Refuse (with a reason) resolve an approval and refresh; a 409 means it was
+// already resolved or expired, shown to the operator with the list refreshed.
+export class ApprovalsPageViewModel extends PortalPageViewModel
+{
+    private static readonly PendingStatus = 'pending'
+    private static readonly AllValue = ''
+    private static readonly AllLabel = 'All'
+    private static readonly ApproveTitle = 'Approve request'
+    private static readonly RefuseTitle = 'Refuse request'
+    private static readonly AlreadyResolvedMessage = 'This approval was already resolved or expired.'
+    private static readonly DialogsUnavailableMessage = 'Dialogs are not available yet. Try again once the page has finished loading.'
+    private static readonly SelectedStatusProperty = 'SelectedStatus'
+    private static readonly SelectedStatusOptionProperty = 'SelectedStatusOption'
+    private static readonly PollIntervalMs = 5000
+    private static readonly FilterStatuses: readonly string[] = ['pending', 'approved', 'refused', 'used', 'expired']
+
+    private readonly rows = new ObservableCollection<ApprovalRowViewModel>()
+    private readonly statusOptions = new ObservableCollection<OptionViewModel<string>>()
+    private readonly openCommand: RelayCommand
+    private readonly approveCommand: RelayCommand
+    private readonly refuseCommand: RelayCommand
+    private selectedStatus = ApprovalsPageViewModel.AllValue
+    private pending: IDisposable | undefined
+
+    public constructor(session: PortalSessionService, private readonly section: ApprovalsSectionService)
+    {
+        super(session)
+        const P = ApprovalsPageViewModel
+        this.statusOptions.Add(new OptionViewModel(P.AllValue, P.AllLabel))
+        for (const status of P.FilterStatuses)
+        {
+            this.statusOptions.Add(new OptionViewModel(status, status))
+        }
+        this.openCommand = new RelayCommand(row => this.Open(row))
+        this.approveCommand = this.MutatingCommand(row => this.Approve(row))
+        this.refuseCommand = this.MutatingCommand(row => this.Refuse(row))
+    }
+
+    public get Rows(): ObservableCollection<ApprovalRowViewModel>
+    {
+        return this.rows
+    }
+
+    public get StatusOptions(): ObservableCollection<OptionViewModel<string>>
+    {
+        return this.statusOptions
+    }
+
+    // The status filter; '' is All. Setting it reloads the list for that status.
+    public get SelectedStatus(): string
+    {
+        return this.selectedStatus
+    }
+
+    public set SelectedStatus(value: string)
+    {
+        if (this.selectedStatus === value)
+        {
+            return
+        }
+        const old = this.selectedStatus
+        const oldOption = this.SelectedStatusOption
+        this.selectedStatus = value
+        this.RaisePropertyChanged(ApprovalsPageViewModel.SelectedStatusProperty, old, value)
+        this.RaisePropertyChanged(ApprovalsPageViewModel.SelectedStatusOptionProperty, oldOption, this.SelectedStatusOption)
+        void this.Refresh()
+    }
+
+    // The selected filter as a catalogue option, for the rail's combo box (its value is the status, '' is All).
+    public get SelectedStatusOption(): OptionViewModel<string> | undefined
+    {
+        return this.statusOptions.ToArray().find(option => option.Value === this.selectedStatus)
+    }
+
+    public set SelectedStatusOption(value: OptionViewModel<string> | undefined)
+    {
+        this.SelectedStatus = value?.Value ?? ApprovalsPageViewModel.AllValue
+    }
+
+    public get OpenCommand(): RelayCommand
+    {
+        return this.openCommand
+    }
+
+    public get ApproveCommand(): RelayCommand
+    {
+        return this.approveCommand
+    }
+
+    public get RefuseCommand(): RelayCommand
+    {
+        return this.refuseCommand
+    }
+
+    protected override async LoadCore(): Promise<boolean>
+    {
+        const generation = this.LoadGeneration
+        const status = this.selectedStatus === ApprovalsPageViewModel.AllValue ? undefined : this.selectedStatus
+        const approvals = await this.Session.Client.Approvals(status)
+        if (generation !== this.LoadGeneration)
+        {
+            return false
+        }
+        this.rows.Clear()
+        for (const approval of ApprovalsPageViewModel.PendingFirst(approvals))
+        {
+            this.rows.Add(new ApprovalRowViewModel(approval, this.openCommand, this.approveCommand, this.refuseCommand))
+        }
+        return this.rows.Count > 0
+    }
+
+    protected override OnShown(): void
+    {
+        this.SchedulePoll()
+    }
+
+    protected override OnHidden(): void
+    {
+        this.pending?.dispose()
+        this.pending = undefined
+    }
+
+    private static PendingFirst(approvals: readonly ApprovalDto[]): readonly ApprovalDto[]
+    {
+        const pending = approvals.filter(a => a.status === ApprovalsPageViewModel.PendingStatus)
+        const rest = approvals.filter(a => a.status !== ApprovalsPageViewModel.PendingStatus)
+        return [...pending, ...rest]
+    }
+
+    private Open(row: unknown): void
+    {
+        if (row instanceof ApprovalRowViewModel)
+        {
+            this.section.OpenApproval(row.Approval)
+        }
+    }
+
+    private async Approve(row: unknown): Promise<void>
+    {
+        if (!(row instanceof ApprovalRowViewModel))
+        {
+            return
+        }
+        const dialog = new ApproveApprovalDialogViewModel(this.Session, this.RequireDialogs())
+        if (await dialog.Open(ApprovalsPageViewModel.ApproveTitle) !== true)
+        {
+            return
+        }
+        await this.Resolve(() => this.Session.Client.ApproveApproval(row.Approval.id))
+    }
+
+    private async Refuse(row: unknown): Promise<void>
+    {
+        if (!(row instanceof ApprovalRowViewModel))
+        {
+            return
+        }
+        const dialog = new RefuseApprovalDialogViewModel(this.Session, this.RequireDialogs())
+        const reason = await dialog.Open(ApprovalsPageViewModel.RefuseTitle)
+        if (reason === undefined)
+        {
+            return
+        }
+        await this.Resolve(() => this.Session.Client.RefuseApproval(row.Approval.id, reason))
+    }
+
+    // Runs a resolve through the control plane and refreshes the list. A 409 (already resolved or expired) refreshes the
+    // list and surfaces the friendly message through the command guard; any other failure is reported as-is.
+    private async Resolve(action: () => Promise<void>): Promise<void>
+    {
+        try
+        {
+            await action()
+        }
+        catch (e)
+        {
+            if (e instanceof ApiError && e.Status === ApiError.ConflictStatus)
+            {
+                await this.Refresh()
+                throw new Error(ApprovalsPageViewModel.AlreadyResolvedMessage)
+            }
+            throw e
+        }
+        await this.Refresh()
+    }
+
+    private RequireDialogs(): DialogService
+    {
+        const dialogs = this.section.Dialogs
+        if (dialogs === undefined)
+        {
+            throw new Error(ApprovalsPageViewModel.DialogsUnavailableMessage)
+        }
+        return dialogs
+    }
+
+    private SchedulePoll(): void
+    {
+        this.pending = this.section.PollScheduler.Schedule(ApprovalsPageViewModel.PollIntervalMs, () => { void this.PollTick() })
+    }
+
+    private async PollTick(): Promise<void>
+    {
+        if (!this.IsShowing)
+        {
+            return
+        }
+        await this.Refresh()
+        if (this.IsShowing)
+        {
+            this.SchedulePoll()
+        }
+    }
+}

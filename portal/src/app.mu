@@ -28,6 +28,7 @@ import HostsModule from "./sections/hosts/hosts.module.mu.js"
 import ReleasesModule from "./sections/releases/releases.module.mu.js"
 import ReleasePolicyModule from "./sections/release-policy/release-policy.module.mu.js"
 import ActivityModule from "./sections/activity/activity.module.mu.js"
+import ApprovalsModule from "./sections/approvals/approvals.module.mu.js"
 import SettingsModule from "./sections/settings/settings.module.mu.js"
 import AppShellResources from "@pragmatic-tech-ai/pragmatic-app-shell"
 import ShellResources from "./shell/shell.resources.mu.js"
@@ -61,6 +62,7 @@ Application [ Theme = Pragmatic, Scheme = PragmaticDark ] {
         ReleasesModule
         ReleasePolicyModule
         ActivityModule
+        ApprovalsModule
         SettingsModule
     }
 

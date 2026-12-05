@@ -12,7 +12,7 @@ import { PlatformShell } from '../platform-shell.js'
 import { OperatorContext } from '../../operator-context.js'
 import { AgentInstallState, AgentInstallStep, ConsoleInstallState, ConsoleInstallStep, DomainApprovalState, EmailDomainSource, type AgentInstallStatusDto, type ConsoleInstallStatusDto, type TenantEmailDomainsDto, type ClientEntitlementDto } from '../../portal-types.js'
 import type { IntentDto, ConsoleRemovalDto, HiveConsoleSpecDto, HiveDeleteOutcomeDto, InHiveOwnerPasswordDto, OwnerPasswordResetDto } from '../../portal-types.js'
-import type { ActivityDto, HostCodeDto, HostDto, ClientDto, CreatedTenantDto, FleetHiveDto, GatingDto, HiveBootstrapDto, HiveDto, HiveRolloutDto, LedgerDto, ManifestDto, ObservationDto, OperatorSummaryDto, StaffOperatorDto, PolicyDto, ProvisionInputDto, ProvisionResultDto, ReleaseRefreshDto, SelectionDto, TenantDto } from '../../portal-types.js'
+import type { ActivityDto, HostCodeDto, HostDto, ClientDto, CreatedTenantDto, FleetHiveDto, GatingDto, HiveBootstrapDto, HiveDto, HiveRolloutDto, LedgerDto, ManifestDto, ObservationDto, OperatorSummaryDto, StaffOperatorDto, PolicyDto, ProvisionInputDto, ProvisionResultDto, ReleaseRefreshDto, SelectionDto, TenantDto, ApprovalDto, AutomationActionDto, AutomationPolicyDto } from '../../portal-types.js'
 import { DownloadService } from '../download-service.js'
 import { PollScheduling, type IPollScheduler } from '../poll-scheduler.js'
 import { PortalSessionService } from '../portal-session-service.js'
@@ -1042,6 +1042,74 @@ export class FakeControlPlane
             id, sequence: 1, level: 'enrolled', action, issuedAt: '2026-11-24T10:00:00.000Z', expiresAt: '2026-12-01T10:00:00.000Z', expired, progress, failure: null,
             decision: null, supersededBy: null, reissues: null, publishedBy: 'operator:op@example.test',
         }
+    }
+
+    // --- Automation (Lane C2) ----------------------------------------------------------------------------------------
+    public ApprovalsList: ApprovalDto[] = []
+    public readonly Approved: string[] = []
+    public readonly Refused: Array<[string, string]> = []
+    public ApproveFailure: Error | undefined
+    public RefuseFailure: Error | undefined
+    public ActionsList: AutomationActionDto[] = []
+    public PolicyDoc: AutomationPolicyDto = { schema: 1, enabled: true, settings: [], ticketLifetimeMs: 86400000, pendingLifetimeMs: 604800000 }
+    public SavedPolicy: AutomationPolicyDto | undefined
+    public SavePolicyFailure: Error | undefined
+
+    public ApprovalsCalls = 0
+    public readonly ApprovalsStatuses: Array<string | undefined> = []
+
+    public async Approvals(status?: string): Promise<ApprovalDto[]>
+    {
+        this.ApprovalsCalls++
+        this.ApprovalsStatuses.push(status)
+        return status === undefined ? this.ApprovalsList : this.ApprovalsList.filter(a => a.status === status)
+    }
+
+    public async Approval(id: string): Promise<ApprovalDto>
+    {
+        const found = this.ApprovalsList.find(a => a.id === id)
+        if (found === undefined)
+        {
+            throw new ApiError(ApiError.NotFoundStatus, 'not found')
+        }
+        return found
+    }
+
+    public async ApproveApproval(id: string): Promise<void>
+    {
+        if (this.ApproveFailure !== undefined)
+        {
+            throw this.ApproveFailure
+        }
+        this.Approved.push(id)
+    }
+
+    public async RefuseApproval(id: string, reason: string): Promise<void>
+    {
+        if (this.RefuseFailure !== undefined)
+        {
+            throw this.RefuseFailure
+        }
+        this.Refused.push([id, reason])
+    }
+
+    public async AutomationActions(): Promise<AutomationActionDto[]>
+    {
+        return this.ActionsList
+    }
+
+    public async AutomationPolicy(): Promise<AutomationPolicyDto>
+    {
+        return this.PolicyDoc
+    }
+
+    public async SaveAutomationPolicy(policy: AutomationPolicyDto): Promise<void>
+    {
+        if (this.SavePolicyFailure !== undefined)
+        {
+            throw this.SavePolicyFailure
+        }
+        this.SavedPolicy = policy
     }
 
     public AsClient(): ControlPlaneClient
