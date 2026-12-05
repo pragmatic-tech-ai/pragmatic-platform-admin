@@ -57,7 +57,7 @@ describe('EngineInstallCommand', () =>
     {
         const command = EngineInstallCommand.Relayed(HiveLevel.Enrolled, C.Release, C.Tenant, C.Label)
         assert.equal(command, C.RelayedExpected)
-        assert.doesNotMatch(command, /tls\.secretName|YOUR-|acme\.directory/)
+        assert.doesNotMatch(command, /tls\.secretName|YOUR-|acme\.?directory/i)
         assert.equal(EngineInstallCommand.Relayed(HiveLevel.Delegated, C.Release, C.Tenant, C.Label), C.RelayedExpected)
     })
 
