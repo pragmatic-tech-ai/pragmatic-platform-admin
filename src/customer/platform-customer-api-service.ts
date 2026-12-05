@@ -1,8 +1,8 @@
 import { EntitledOperation } from '@pragmatic-tech-ai/pragmatic-entitlements-contract'
 import type { CentralLoginSubject, EntitlementStatement } from '@pragmatic-tech-ai/pragmatic-entitlements-contract'
-import { ConsoleAddressChoice, CustomerApiError, CustomerApiGate, CustomerErrorCode, EnrolmentStart, EnvironmentRequest, HiveLevel, SuggestedRelayedLabel, TenantView } from '@pragmatic-tech-ai/pragmatic-customer-api-contract'
+import { ConsoleAddressChoice, CustomerIds, RelayedLabels, CustomerApiError, CustomerApiGate, CustomerErrorCode, EnrolmentStart, EnvironmentRequest, HiveLevel, SuggestedRelayedLabel, TenantView } from '@pragmatic-tech-ai/pragmatic-customer-api-contract'
 import type { CreateTenantRequest, DomainVerification, DomainVerificationRequest, HiveView, ICustomerApiService, LeaveHiveRequest, ListHivesRequest, ListTenantsRequest, RequestEnvironmentRequest, StartEnrolmentRequest, SuggestRelayedLabelRequest } from '@pragmatic-tech-ai/pragmatic-customer-api-contract'
-import { ConsoleAddress, CreateEnvironment, ProtocolNames, type EnvironmentPurpose, type IntentAction } from '@pragmatic-tech-ai/pragmatic-hive-protocol'
+import { ConsoleAddress, CreateEnvironment, type EnvironmentPurpose, type IntentAction } from '@pragmatic-tech-ai/pragmatic-hive-protocol'
 import { IntentRefusal, IntentRefusedError } from '../intents/intent-publisher.js'
 import type { IntentRecord } from '../intents/intent-record.js'
 import { DomainNotClaimedError, DomainVerificationUnavailableError, DomainVerifyThrottledError, EmailDomainsNotEditableError, InvalidEmailDomainError, InvalidRecordIdError, type TenantRecord } from '../tenant-plane/index.js'
@@ -83,6 +83,8 @@ export interface CustomerApiServiceParts
     Intents: IEnvironmentIntents
     /** Who holds which hive names: a relayed label is suggested and accepted only while free. */
     Names: HiveNameBook
+    /** The suggester's random source (bytes); default `randomBytes`. */
+    Random?: (size: number) => Buffer
     /** Without it nothing is recorded for operators (tests). */
     Activity?: IOperatorActivity
     Now?: () => Date
@@ -99,8 +101,7 @@ export class PlatformCustomerApiService implements ICustomerApiService
 {
     /** Tenant ids a customer may not take: names of the platform's own services and hosts, and words that would read as
      *  ours in a host name. Operators are not bound by it. */
-    public static readonly ReservedTenantIds: ReadonlySet<string> = new Set(['admin', 'agent', 'api', 'auth', 'cabinet', 'console', 'docs', 'help', 'hooks', 'idp',
-        'ledger', 'login', 'mail', 'mesh', 'platform', 'pragmatic', 'root', 'staff', 'status', 'support', 'system', 'test', 'www'])
+    public static readonly ReservedTenantIds: ReadonlySet<string> = CustomerIds.ReservedWords
     public static readonly LeaveAction = 'POST'
     public static readonly LeaveTarget = '/internal/customer/v1/leave-hive'
     private static readonly HostedLeftPrefix = 'customer left hosted hive '
@@ -210,9 +211,9 @@ export class PlatformCustomerApiService implements ICustomerApiService
                 return EnrolmentStart.Hosted((await this.parts.Placements.Request(request.ClientId, request.TenantId, customer.Key)).id)
             }
             const command = request.ConsoleAddress === ConsoleAddressChoice.RelayedHiveSubdomain
-                ? this.RelayedInstallCommandFor(request.TenantId, request.Level as HiveLevel.Enrolled | HiveLevel.Delegated, request.Label as string)
+                ? this.RelayedInstallCommandFor(request.TenantId, request.Level as HiveLevel.Enrolled | HiveLevel.Delegated, request.Label)
                 : this.InstallCommandFor(request.TenantId, request.Level)
-            const code = await this.parts.Codes.Issue({ ClientId: request.ClientId, TenantId: request.TenantId, Level: request.Level, AgentKind: EnrolmentAgentKind.Hive, IssuedBy: customer.Key })
+            const code = await this.parts.Codes.Issue({ ClientId: request.ClientId, TenantId: request.TenantId, Level: request.Level, AgentKind: EnrolmentAgentKind.Hive, IssuedBy: customer.Key, ...(request.Label === null ? {} : { Label: request.Label }) })
             return EnrolmentStart.Connected(request.Level as HiveLevel.Enrolled | HiveLevel.Delegated, command, code.Code, code.ExpiresAt)
         })
     }
@@ -229,7 +230,7 @@ export class PlatformCustomerApiService implements ICustomerApiService
         this.TenantOf(request.ClientId, request.TenantId)
         for (let attempt = 0; attempt < S.LabelTries; attempt++)
         {
-            const bytes = randomBytes(S.LabelCharacters)
+            const bytes = (this.parts.Random ?? randomBytes)(S.LabelCharacters)
             let suffix = ''
             for (let i = 0; i < S.LabelCharacters; i++)
             {
@@ -358,13 +359,15 @@ export class PlatformCustomerApiService implements ICustomerApiService
     /** A label is a single DNS label that leaves room for its sign-in name (`<label>-idp`). */
     private LabelUsable(label: string): boolean
     {
-        return ProtocolNames.Label.test(label) && ProtocolNames.Label.test(label + HiveNames.IdpSuffix)
+        return RelayedLabels.Accepts(label)
     }
 
-    /** Whether a hive or placement holds the label's console or sign-in name. */
+    /** Whether a hive or placement holds the label's console or sign-in name, or an outstanding relayed enrolment code was issued for it. */
     private LabelHeld(label: string): boolean
     {
-        return this.parts.Names.Collides(HiveNames.OfHost(ConsoleAddress.SubdomainOf(label)))
+        const names = HiveNames.OfHost(ConsoleAddress.SubdomainOf(label))
+        const promised = this.parts.Codes.OutstandingLabels(this.Now()).some(held => HiveNames.OfHost(ConsoleAddress.SubdomainOf(held)).some(name => names.includes(name)))
+        return promised || this.parts.Names.Collides(names)
     }
 
     /** A relayed pick belongs to an Enrolled or Delegated hive only. */
@@ -376,9 +379,9 @@ export class PlatformCustomerApiService implements ICustomerApiService
         }
     }
 
-    private RelayedInstallCommandFor(tenantId: string, level: HiveLevel.Enrolled | HiveLevel.Delegated, label: string): string
+    private RelayedInstallCommandFor(tenantId: string, level: HiveLevel.Enrolled | HiveLevel.Delegated, label: string | null): string
     {
-        if (!this.LabelUsable(label))
+        if (label === null || !this.LabelUsable(label))
         {
             throw new CustomerApiError(CustomerErrorCode.InvalidRequest)
         }

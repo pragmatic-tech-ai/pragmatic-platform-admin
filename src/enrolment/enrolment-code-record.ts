@@ -31,6 +31,8 @@ export type EnrolmentCodeRecord = {
     redeemedAt?: string
     /** The hosted placement the code was issued for (the scheduler's codes only). */
     placementId?: string
+    /** The relayed hive subdomain label the code was issued for (a relayed enrolment's code only): the enrolling hive's console host must be exactly `<label>.hives.pragmatic-tech.ai`, and until the code is spent or expires the label counts as taken. Absent on older codes and on other kinds. */
+    label?: string
     /** The key id of the agent that redeemed it, when it said. */
     redeemedByKeyId?: string
 }

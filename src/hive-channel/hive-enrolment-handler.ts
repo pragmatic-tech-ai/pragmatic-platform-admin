@@ -1,6 +1,6 @@
-import { HiveLevel as CustomerHiveLevel } from '@pragmatic-tech-ai/pragmatic-customer-api-contract'
+import { HiveLevel as CustomerHiveLevel, RelayedLabels } from '@pragmatic-tech-ai/pragmatic-customer-api-contract'
 import {
-    AgentExchangeRefusal, ConsoleAddressOption, HiveEnrolmentRequest, HiveEnrolmentResponse, MessageKind,
+    AgentExchangeRefusal, ConsoleAddress, ConsoleAddressOption, HiveEnrolmentRequest, HiveEnrolmentResponse, MessageKind,
     type HiveLevel, type IBodyDecoder, type SigningPublicKey, type VerifiedMessage,
 } from '@pragmatic-tech-ai/pragmatic-hive-protocol'
 import { EnrolmentCodeRefusal, EnrolmentCodeRefusedError, type EnrolmentCodeExpectation } from '../enrolment/enrolment-code-issuer.js'
@@ -104,7 +104,13 @@ export class HiveEnrolmentHandler implements IAgentMessageHandler<HiveEnrolmentR
         const id = existing?.id ?? this.parts.Ids.Next()
         // A placement's code enrols only the hive its placement is for (checked before the code is spent): the placement
         // still stands, links no other hive, and the console answers at the placement's relayed hive subdomain.
-        const placementId = (await this.parts.Codes.Peek(request.EnrolmentCode))?.placementId
+        const peeked = await this.parts.Codes.Peek(request.EnrolmentCode)
+        const placementId = peeked?.placementId
+        // A relayed code's label binds the hive that may use it, and a label that reads as ours is never served (both settled before the code is spent).
+        if (!HiveEnrolmentHandler.RelayedLabelAllowed(request, peeked))
+        {
+            throw new AgentExchangeRefusedError(AgentExchangeRefusal.Mismatch)
+        }
         if (placementId !== undefined && this.parts.Placements?.Accepts(placementId, id, request.ConsoleAddress) !== true)
         {
             throw new AgentExchangeRefusedError(AgentExchangeRefusal.Mismatch)
@@ -171,6 +177,20 @@ export class HiveEnrolmentHandler implements IAgentMessageHandler<HiveEnrolmentR
     }
 
     /** The names the request's console address takes on our domain (none on the customer's own). */
+    /**
+     * A code issued for a relayed label enrols only a relayed hive at exactly `<label>.hives.pragmatic-tech.ai`; and a relayed hive
+     * a placement does not own may not take a label whose first `-` word is reserved (the words a tenant id may not be).
+     */
+    private static RelayedLabelAllowed(request: HiveEnrolmentRequest, code: EnrolmentCodeRecord | undefined): boolean
+    {
+        const address = request.ConsoleAddress
+        if (code?.label !== undefined && (address.Option !== ConsoleAddressOption.RelayedHiveSubdomain || address.HostName !== ConsoleAddress.SubdomainOf(code.label)))
+        {
+            return false
+        }
+        return address.Option !== ConsoleAddressOption.RelayedHiveSubdomain || code?.placementId !== undefined || !RelayedLabels.IsReserved(HiveNames.LabelOf(address.HostName))
+    }
+
     private static NamesOf(request: HiveEnrolmentRequest): readonly string[]
     {
         return request.ConsoleAddress.Option === ConsoleAddressOption.OwnDomain ? [] : HiveNames.OfHost(request.ConsoleAddress.HostName)

@@ -12,6 +12,7 @@ import { EngineInstallCommand } from '../../enrolment/engine-install-command.js'
 import { HiveNames } from '../../hive-names/hive-names.js'
 import { PlacementState } from '../../placement/placement-record.js'
 import { PlacementFailure } from '@pragmatic-tech-ai/pragmatic-hive-protocol'
+import { PlatformCustomerApiService } from '../platform-customer-api-service.js'
 import { CustomerFixture, FakeDeployments } from './customer-fixture.js'
 
 class HiveCases
@@ -25,6 +26,7 @@ class HiveCases
     public static readonly AdvertDomain = 'acme.test'
     public static readonly TwoHives = { 'tenants': 1, 'hives': 2, 'verified-domains': 1 }
     public static readonly StillPlaced = ': cluster still placed'
+    public static readonly Label = 'acme-main-7x2'
     public static readonly BadRelease = 'latest; rm -rf /'
 
     public static async Ready(f: CustomerFixture, limits?: Record<string, number>): Promise<void>
@@ -43,7 +45,20 @@ class HiveCases
         return new StartEnrolmentRequest(EntitlementSamples.ClientId, HiveCases.TenantId, level, ConsoleAddressChoice.RelayedHiveSubdomain, label)
     }
 
-    public static readonly Label = 'acme-main-7x2'
+    /** A relayed request built without the contract's constructor checks: what a caller that skipped them could hand the service. */
+    public static Forged(label: string | null, level: HiveLevel = HiveLevel.Enrolled): StartEnrolmentRequest
+    {
+        return Object.assign(Object.create(StartEnrolmentRequest.prototype) as StartEnrolmentRequest, {
+            ClientId: EntitlementSamples.ClientId, TenantId: HiveCases.TenantId, Level: level, ConsoleAddress: ConsoleAddressChoice.RelayedHiveSubdomain, Label: label,
+        })
+    }
+
+    /** `bytes` as the suggester's successive random draws (each byte's low 5 bits pick a base32 character: 0 is 'a', 1 is 'b'). */
+    public static Draws(...bytes: number[]): (size: number) => Buffer
+    {
+        let at = 0
+        return (size: number) => Buffer.alloc(size, bytes[Math.min(at++, bytes.length - 1)] ?? 0)
+    }
 
     public static async Code(work: Promise<unknown>): Promise<{ code: CustomerErrorCode, reason: NotEntitledReason | undefined }>
     {
@@ -124,7 +139,7 @@ describe('PlatformCustomerApiService: enrolment, hives, leave', () =>
             assert.equal(start.InstallCommand, EngineInstallCommand.Relayed(HiveLevel.Enrolled, FakeDeployments.Release, C.TenantId, C.Label))
             assert.match(start.InstallCommand ?? '', /console\.address=relayed-hive-subdomain/)
             assert.match(start.EnrolmentCode ?? '', EnrolmentCodeIssuer.CodePattern)
-            const delegated = await f.Service().StartEnrolment(S.Admin(), C.Relayed(C.Label, HiveLevel.Delegated))
+            const delegated = await f.Service().StartEnrolment(S.Admin(), C.Relayed('acme-main-other', HiveLevel.Delegated))
             assert.equal(delegated.Level, HiveLevel.Delegated)
         })
 
@@ -140,11 +155,57 @@ describe('PlatformCustomerApiService: enrolment, hives, leave', () =>
             assert.equal(f.Codes.OutstandingFor(S.ClientId, f.Clock.Now()), outstanding, 'no code was issued')
         })
 
-        it(`${backend}: a relayed label that leaves no room for its sign-in name is invalid-request`, async () =>
+        it(`${backend}: a relayed label with no room for its sign-in name, or a reserved first word, or none, is invalid-request`, async () =>
         {
             const f = await CustomerFixture.Open(await makeSession())
             await C.Ready(f)
-            assert.equal((await C.Code(f.Service().StartEnrolment(S.Admin(), C.Relayed('a'.repeat(60))))).code, CustomerErrorCode.InvalidRequest)
+            for (const label of ['a'.repeat(60), 'login', 'admin-x', 'support', null])
+            {
+                assert.equal((await C.Code(f.Service().StartEnrolment(S.Admin(), C.Forged(label)))).code, CustomerErrorCode.InvalidRequest, String(label))
+            }
+            assert.equal(f.Codes.OutstandingFor(S.ClientId, f.Clock.Now()), 0, 'no code was issued')
+            await f.Service().StartEnrolment(S.Admin(), C.Relayed('a'.repeat(59)))
+        })
+
+        it(`${backend}: a label held only by an outstanding relayed code is taken; an expired code frees it`, async () =>
+        {
+            const f = await CustomerFixture.Open(await makeSession())
+            await C.Ready(f, { 'tenants': 1, 'hives': 3, 'verified-domains': 1 })
+            await f.Service().StartEnrolment(S.Admin(), C.Relayed(C.Label))
+            assert.equal((await C.Code(f.Service().StartEnrolment(S.Admin(), C.Relayed(C.Label)))).code, CustomerErrorCode.LabelTaken)
+            assert.equal((await C.Code(f.Service().StartEnrolment(S.Admin(), C.Relayed(C.Label + '-idp')))).code, CustomerErrorCode.LabelTaken, 'its sign-in name too')
+            f.Clock.Advance(EnrolmentCodeIssuer.LifetimeMs + 1000)
+            const again = await f.Service().StartEnrolment(S.Admin(), C.Relayed(C.Label))
+            assert.match(again.InstallCommand ?? '', /console\.host=acme-main-7x2\.hives/)
+        })
+
+        it(`${backend}: a suggestion skips a label an outstanding code holds`, async () =>
+        {
+            const f = await CustomerFixture.Open(await makeSession())
+            await C.Ready(f, { 'tenants': 1, 'hives': 3, 'verified-domains': 1 })
+            await f.Service().StartEnrolment(S.Admin(), C.Relayed('acme-main-aaaa'))
+            const suggested = await new PlatformCustomerApiService({ ...f.Parts, Random: C.Draws(0, 1) }).SuggestRelayedLabel(S.Admin(), new SuggestRelayedLabelRequest(S.ClientId, C.TenantId))
+            assert.equal(suggested.Label, 'acme-main-bbbb')
+        })
+
+        it(`${backend}: a suggestion that draws a held label draws again; every draw held is unavailable`, async () =>
+        {
+            const f = await CustomerFixture.Open(await makeSession())
+            await C.Ready(f)
+            await f.RelayedHive('held-hive', C.TenantId, 'acme-main-aaaa')
+            const request = new SuggestRelayedLabelRequest(S.ClientId, C.TenantId)
+            const second = await new PlatformCustomerApiService({ ...f.Parts, Random: C.Draws(0, 1) }).SuggestRelayedLabel(S.Admin(), request)
+            assert.equal(second.Label, 'acme-main-bbbb')
+            const stuck = new PlatformCustomerApiService({ ...f.Parts, Random: C.Draws(0) })
+            assert.equal((await C.Code(stuck.SuggestRelayedLabel(S.Admin(), request))).code, CustomerErrorCode.Unavailable)
+        })
+
+        it(`${backend}: a suggestion is never a reserved label`, async () =>
+        {
+            const f = await CustomerFixture.Open(await makeSession())
+            await C.Ready(f, { 'tenants': 2, 'hives': 2, 'verified-domains': 1 })
+            await f.Service().CreateTenant(S.Admin(), new CreateTenantRequest(S.ClientId, 'support-co', 'Support Co'))
+            assert.equal((await C.Code(f.Service().SuggestRelayedLabel(S.Admin(), new SuggestRelayedLabelRequest(S.ClientId, 'support-co')))).code, CustomerErrorCode.Unavailable)
         })
 
         it(`${backend}: a relayed pick is for an Enrolled or Delegated hive`, async () =>

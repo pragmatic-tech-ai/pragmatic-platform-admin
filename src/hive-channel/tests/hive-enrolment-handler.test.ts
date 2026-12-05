@@ -72,6 +72,30 @@ describe('HiveEnrolmentHandler', () =>
         assert.equal((world.Directory.GetHive(response.HiveId) as PlatformHiveRecord).console, undefined)
     })
 
+    it('a code that carries a label enrols only a relayed hive at exactly that host, refused before the code is spent', async () =>
+    {
+        const world = await HiveChannelWorld.Create()
+        const code = await world.IssueCode(HiveChannelWorld.TenantA, CustomerHiveLevel.Enrolled, EnrolmentAgentKind.Hive, 'acme-prod')
+        const agent = new FakeHiveAgent(world.Channel, world.Clock)
+        for (const wrong of [ConsoleAddress.RelayedHiveSubdomain('acme-other'), ConsoleAddress.OwnDomain(EnrolmentCases.ConsoleHost), ConsoleAddress.RelayedHiveSubdomain('acme-prod-x')])
+        {
+            assert.equal(await EnrolmentCases.CodeOf(agent.Enrol(code, HiveChannelWorld.TenantA, HiveLevel.Enrolled, wrong)), AgentExchangeRefusal.Mismatch)
+        }
+        assert.equal(world.Codes.Redeemed, 0, 'the code was never redeemed')
+        assert.equal((await world.Codes.Peek(code))?.redeemedAt, undefined, 'and is not spent')
+        const response = await new FakeHiveAgent(world.Channel, world.Clock).Enrol(code, HiveChannelWorld.TenantA, HiveLevel.Enrolled, ConsoleAddress.RelayedHiveSubdomain('acme-prod'))
+        assert.ok(world.Directory.GetHive(response.HiveId) !== undefined)
+    })
+
+    it('a relayed hive whose label starts with a reserved word is refused, unless a placement owns the label', async () =>
+    {
+        const world = await HiveChannelWorld.Create()
+        assert.equal(await EnrolmentCases.CodeOf(new FakeHiveAgent(world.Channel, world.Clock).Enrol(await world.IssueCode(), HiveChannelWorld.TenantA, HiveLevel.Enrolled, ConsoleAddress.RelayedHiveSubdomain('login-hive'))), AgentExchangeRefusal.Mismatch)
+        assert.equal(world.Codes.Redeemed, 0)
+        const ok = await new FakeHiveAgent(world.Channel, world.Clock).Enrol(await world.IssueCode(), HiveChannelWorld.TenantA, HiveLevel.Enrolled, ConsoleAddress.RelayedHiveSubdomain('loginhive'))
+        assert.ok(ok.HiveId.length > 0)
+    })
+
     it('enrolling a non-relayed (own-domain) hive leaves hive.console undefined', async () =>
     {
         const world = await HiveChannelWorld.Create()

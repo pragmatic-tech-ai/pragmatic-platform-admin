@@ -141,9 +141,9 @@ export class HiveChannelWorld
         return world
     }
 
-    public async IssueCode(tenant: string = HiveChannelWorld.TenantA, level: CustomerHiveLevel = CustomerHiveLevel.Enrolled, kind: EnrolmentAgentKind = EnrolmentAgentKind.Hive): Promise<string>
+    public async IssueCode(tenant: string = HiveChannelWorld.TenantA, level: CustomerHiveLevel = CustomerHiveLevel.Enrolled, kind: EnrolmentAgentKind = EnrolmentAgentKind.Hive, label?: string): Promise<string>
     {
-        return (await this.Codes.Issuer.Issue({ ClientId: HiveChannelWorld.ClientId, TenantId: tenant, Level: level, AgentKind: kind, IssuedBy: HiveChannelWorld.IssuedBy })).Code
+        return (await this.Codes.Issuer.Issue({ ClientId: HiveChannelWorld.ClientId, TenantId: tenant, Level: level, AgentKind: kind, IssuedBy: HiveChannelWorld.IssuedBy, ...(label === undefined ? {} : { Label: label }) })).Code
     }
 
     /** A placement of `tenant` scheduled with `label` that the hive enrolled from (what the hosted enrolment does). */

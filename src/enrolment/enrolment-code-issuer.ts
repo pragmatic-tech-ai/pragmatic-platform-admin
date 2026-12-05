@@ -36,6 +36,8 @@ export interface EnrolmentCodeRequest
     IssuedBy: string
     /** The hosted placement the code is for (the scheduler's codes): the placement reserves the hive, the code does not. */
     PlacementId?: string
+    /** The relayed hive subdomain label the code is for (a relayed enrolment): the code enrols only the hive at that host. */
+    Label?: string
     /** How long the code lives; default LifetimeMs (30 minutes). A placement's code lives as long as its placement request. */
     LifetimeMs?: number
 }
@@ -131,6 +133,10 @@ export class EnrolmentCodeIssuer implements IHiveReservations
         {
             record.placementId = request.PlacementId
         }
+        if (request.Label !== undefined)
+        {
+            record.label = request.Label
+        }
         if (spent)
         {
             record.redeemedAt = now.toISOString()
@@ -204,6 +210,13 @@ export class EnrolmentCodeIssuer implements IHiveReservations
     {
         return this.codes.List().filter(record => record.clientId === clientId && record.agentKind === EnrolmentAgentKind.Hive && record.placementId === undefined
             && record.redeemedAt === undefined && Date.parse(record.expiresAt) > now.getTime()).length
+    }
+
+    /** The relayed labels of the unexpired, unredeemed hive codes: held until the code is spent or expires. */
+    public OutstandingLabels(now: Date): readonly string[]
+    {
+        return this.codes.List().filter(record => record.label !== undefined && record.agentKind === EnrolmentAgentKind.Hive
+            && record.redeemedAt === undefined && Date.parse(record.expiresAt) > now.getTime()).map(record => record.label as string)
     }
 
     private async Prune(now: Date): Promise<void>
