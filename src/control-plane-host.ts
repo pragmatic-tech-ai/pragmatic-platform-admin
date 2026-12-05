@@ -328,6 +328,11 @@ export class ControlPlaneHost
     private static readonly IdParam = 'id'
     private static readonly VersionParam = 'version'
     private static readonly MutationParam = 'mutation'
+    // Supervised route body fields that can carry credential material (a sealed registry-credential reference, registry.credentialRef):
+    // redacted in the approval preview so no secret reference is ever stored. Hive create carries it at `registry`; provision nests
+    // the hive (with its registry) under `hive`, and redaction is top-level, so the whole `hive` sub-object is masked.
+    private static readonly BodyFieldRegistry = 'registry'
+    private static readonly BodyFieldHive = 'hive'
     private static readonly EnvParam = 'env'
     private static readonly GraphParam = 'graph'
     // Messages.
@@ -540,9 +545,9 @@ export class ControlPlaneHost
         {
             table.Add({ Method: HttpMethod.Get, Pattern: pattern, Auth: RouteAuth.Session, AppRole: role, Handler: async ctx => { await handler(ctx) } })
         }
-        const write = (method: HttpMethod, pattern: string, actionId: string, ceiling: AutomationCeiling, handler: (ctx: RequestContext) => Promise<void> | void, bodyLimit?: number): void =>
+        const write = (method: HttpMethod, pattern: string, actionId: string, ceiling: AutomationCeiling, handler: (ctx: RequestContext) => Promise<void> | void, bodyLimit?: number, sensitive?: readonly string[]): void =>
         {
-            table.Add({ Method: method, Pattern: pattern, Auth: RouteAuth.Session, AppRole: full, ActionId: actionId, Ceiling: ceiling, Handler: async ctx => { await handler(ctx) }, ...(bodyLimit === undefined ? {} : { BodyLimit: bodyLimit }) })
+            table.Add({ Method: method, Pattern: pattern, Auth: RouteAuth.Session, AppRole: full, ActionId: actionId, Ceiling: ceiling, Handler: async ctx => { await handler(ctx) }, ...(bodyLimit === undefined ? {} : { BodyLimit: bodyLimit }), ...(sensitive === undefined ? {} : { Sensitive: sensitive }) })
         }
         // Public.
         table.Add({ Method: HttpMethod.Get, Pattern: C.PingPath, Auth: RouteAuth.Public, Handler: async ctx => ctx.WriteJson(C.StatusOk, { ok: true }) })
@@ -591,7 +596,8 @@ export class ControlPlaneHost
         read(C.SelectionsPath, ctx => ctx.WriteJson(C.StatusOk, [...this.options.Deployments.AllSelections()]))
         read(C.RolloutsPath, ctx => this.HandleRollouts(ctx))
         read(C.FleetPath, ctx => ctx.WriteJson(C.StatusOk, this.BuildFleet()))
-        write(HttpMethod.Post, C.ProvisionPath, C.ActionProvisionRun, AutomationCeiling.Supervised, ctx => this.HandleProvision(ctx))
+        // Sensitive: the `hive` sub-object carries registry.credentialRef (a sealed registry-credential reference); masked in the preview.
+        write(HttpMethod.Post, C.ProvisionPath, C.ActionProvisionRun, AutomationCeiling.Supervised, ctx => this.HandleProvision(ctx), undefined, [C.BodyFieldHive])
         // Platform records.
         // Clients are read-only: the clients ledger owns them (operators never type commercial facts into the console).
         for (const resource of Object.values(PlatformResource))
@@ -603,7 +609,9 @@ export class ControlPlaneHost
             {
                 const createId = resource === PlatformResource.Tenants ? C.ActionTenantCreate : C.ActionHiveCreate
                 const deleteId = resource === PlatformResource.Tenants ? C.ActionTenantDelete : C.ActionHiveDelete
-                write(HttpMethod.Post, collection, createId, AutomationCeiling.Supervised, ctx => this.HandleCreatePlatform(resource, ctx))
+                // Hive create carries registry.credentialRef at top-level `registry`; a tenant create carries no secret.
+                const createSensitive = resource === PlatformResource.Hives ? [C.BodyFieldRegistry] : undefined
+                write(HttpMethod.Post, collection, createId, AutomationCeiling.Supervised, ctx => this.HandleCreatePlatform(resource, ctx), undefined, createSensitive)
                 write(HttpMethod.Delete, collection + C.ItemSuffix, deleteId, AutomationCeiling.Supervised, ctx => this.HandleDeletePlatform(resource, ctx))
             }
         }
