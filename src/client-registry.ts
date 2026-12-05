@@ -1,4 +1,4 @@
-import { JsonRecordStore, type IRecordMap } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
+import { JsonRecordStore, type IRecordMap } from './tenant-plane/index.js'
 import { ClientRecords, type ClientRecord } from './platform-records.js'
 
 /** The client records; every read is rebuilt from the named fields (ClientRecords.Of), so a legacy row's extra fields

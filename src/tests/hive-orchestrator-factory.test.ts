@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { isAbsolute } from 'node:path'
-import { HiveOrchestratorFactory, ForeignHiveError, UnsupportedBackendError, KubectlHiveOrchestrator, HiveBackend, InfraMode, type HiveRecord, InClusterHiveOrchestrator, type InClusterOrchestration, EnvNamespaceGuard } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
+import { HiveOrchestratorFactory, ForeignHiveError, UnsupportedBackendError, KubectlHiveOrchestrator, HiveBackend, InfraMode, type HiveRecord, InClusterHiveOrchestrator, type InClusterOrchestration, EnvNamespaceGuard } from '../tenant-plane/index.js'
 import { KubectlCli, KubeApiClient } from '@pragmatic-tech-ai/pragmatic-kube'
 import { PlatformHiveOrchestratorFactory } from '../platform-hive-orchestrator-factory.js'
 import { PinnedImageVerifier, CryptoImageVerifier, ImageVerificationError } from '@pragmatic-tech-ai/pragmatic-release-toolkit'

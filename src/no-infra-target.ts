@@ -1,4 +1,4 @@
-import { HiveOrchestratorFactory, UnsupportedBackendError, type IHiveOrchestrator, type IdpRecord, type IdpWorkloadRequest, type IdpWorkloadResult, type IIdpWorkloadDriver, type HiveRecord, type EnvRuntimeContext, type EnvEndpoint, type IEnvironmentRuntime, type IContainerProbe, type EnvDefinition, type ILogProcess } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
+import { HiveOrchestratorFactory, UnsupportedBackendError, type IHiveOrchestrator, type IdpRecord, type IdpWorkloadRequest, type IdpWorkloadResult, type IIdpWorkloadDriver, type HiveRecord, type EnvRuntimeContext, type EnvEndpoint, type IEnvironmentRuntime, type IContainerProbe, type EnvDefinition, type ILogProcess } from './tenant-plane/index.js'
 
 /** The one sentence every refusal in `PRAGMATIC_ADMIN_INFRA_TARGET=none` mode says (D28 interim). */
 export class NoInfraTarget

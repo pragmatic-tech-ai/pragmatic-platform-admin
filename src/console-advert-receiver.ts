@@ -1,4 +1,4 @@
-import { ConsoleAdvertLimits, EmailDomainPolicy, type HiveRecord, type DomainVerificationAnswer, DomainVerificationUnavailableError } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
+import { ConsoleAdvertLimits, EmailDomainPolicy, type HiveRecord, type DomainVerificationAnswer, DomainVerificationUnavailableError } from './tenant-plane/index.js'
 import type { ConsoleAdvertRecord, ConsoleAdvertRegistry } from './console-advert-registry.js'
 import { HiveConsoleSpecs } from './hive-console-spec.js'
 

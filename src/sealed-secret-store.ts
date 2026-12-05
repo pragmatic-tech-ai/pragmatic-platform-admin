@@ -1,5 +1,5 @@
 import { EncryptedSecretStore } from '@pragmatic-tech-ai/pragmatic-identity-source-local'
-import { FileRecordMap, RecordMapFormatError, SerialRuns, type IRecordMap, type ISealedSecrets } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
+import { FileRecordMap, RecordMapFormatError, SerialRuns, type IRecordMap, type ISealedSecrets } from './tenant-plane/index.js'
 
 export class SealedSecretUnreadableError extends Error
 {

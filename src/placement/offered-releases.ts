@@ -1,4 +1,4 @@
-import type { ManifestRecord } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
+import type { ManifestRecord } from '../tenant-plane/index.js'
 import { ReleaseCharts } from '../release/release-charts.js'
 
 /** The engine a hosted placement installs: the platform release version and its engine chart's digest. */

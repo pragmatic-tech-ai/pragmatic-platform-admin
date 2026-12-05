@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { HiveObservationRegistry } from '../hive-observation-record.js'
-import type { HiveHealthDto } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
+import type { HiveHealthDto } from '../tenant-plane/index.js'
 
 class SeriesFixture
 {

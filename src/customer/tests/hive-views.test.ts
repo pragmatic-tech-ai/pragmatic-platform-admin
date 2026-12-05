@@ -1,7 +1,7 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { HiveHealth, HiveLevel } from '@pragmatic-tech-ai/pragmatic-customer-api-contract'
-import { HiveBackend, InfraMode, IngressTlsSource } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
+import { HiveBackend, InfraMode, IngressTlsSource } from '../../tenant-plane/index.js'
 import type { HiveObservationRecord } from '../../hive-observation-record.js'
 import type { PlatformHiveRecord } from '../../platform-records.js'
 import { HiveViews } from '../hive-views.js'

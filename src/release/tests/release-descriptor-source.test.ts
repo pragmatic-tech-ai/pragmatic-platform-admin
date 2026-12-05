@@ -2,7 +2,7 @@ import { ComponentDescriptorError } from '@pragmatic-tech-ai/pragmatic-component
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { ComponentAssetUnavailableError, ComponentDescriptorSet, OciResponseError, OciUnavailableError, ReleaseApp, ReleaseApps, ReleaseDescriptorMismatchError } from '@pragmatic-tech-ai/pragmatic-release-toolkit'
-import { ReleaseState } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
+import { ReleaseState } from '../../tenant-plane/index.js'
 import { ReleaseDescriptorSource, ReleaseDescriptorsUnavailableError } from '../release-descriptor-source.js'
 import { GitHubRateLimit } from '../github-rate-limit.js'
 import { FakeAssets, FakeComponentsArtifact, FakeManifestSource, FakeReleaseRecords, ReleaseDescriptorFixtures as F } from '../../tests/release-descriptor-fixtures.js'

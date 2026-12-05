@@ -1,7 +1,7 @@
 import type { ISqlSession } from '@pragmatic-tech-ai/todl'
 import { CentralLoginSubject } from '@pragmatic-tech-ai/pragmatic-entitlements-contract'
 import type { EntitlementStatement } from '@pragmatic-tech-ai/pragmatic-entitlements-contract'
-import { HiveBackend, InfraMode } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
+import { HiveBackend, InfraMode } from '../../tenant-plane/index.js'
 import { ConsoleAdvertRegistry } from '../../console-advert-registry.js'
 import { ConsoleDomainApprovals } from '../../console-domain-approvals.js'
 import { ClientProjection } from '../../entitlements/client-projection.js'

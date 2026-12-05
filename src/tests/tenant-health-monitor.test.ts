@@ -1,6 +1,6 @@
 import { strict as assert } from 'node:assert'
 import { afterEach, describe, it, mock } from 'node:test'
-import { TenantHealthMonitor, type IEnvStatusReconciler, TenantEventBus, TenantEventType, type TenantEvent, type HiveHealthDto, type HiveHealthProducer, HiveBackend, InfraMode, type HiveRecord } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
+import { TenantHealthMonitor, type IEnvStatusReconciler, TenantEventBus, TenantEventType, type TenantEvent, type HiveHealthDto, type HiveHealthProducer, HiveBackend, InfraMode, type HiveRecord } from '../tenant-plane/index.js'
 import type { PlatformDirectory } from '../platform-directory.js'
 
 /** A `PlatformDirectory` stand-in whose `ListHives` returns a script the test swaps between ticks. */

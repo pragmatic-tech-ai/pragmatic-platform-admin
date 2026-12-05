@@ -1,4 +1,4 @@
-import { IdpStatus, type IdpRecord, IdpDatabaseSecret, IdpDriverMessages, type IIdpWorkloadDriver, type IdpWorkloadRequest, type IdpWorkloadResult, type IdpWorkloadSpec, K8sManifestBuilder } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
+import { IdpStatus, type IdpRecord, IdpDatabaseSecret, IdpDriverMessages, type IIdpWorkloadDriver, type IdpWorkloadRequest, type IdpWorkloadResult, type IdpWorkloadSpec, K8sManifestBuilder } from './tenant-plane/index.js'
 import type { IKubectl } from '@pragmatic-tech-ai/pragmatic-kube'
 
 /** Bootstrap-seeded identity material for one tenant's IdP. The refs name Secret objects / keys; the bytes are only handed back in-process to IdpService consumers. */

@@ -1,5 +1,5 @@
 import type { ReleaseChart } from '@pragmatic-tech-ai/pragmatic-release-toolkit'
-import type { ManifestRecord, ManifestRelease } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
+import type { ManifestRecord, ManifestRelease } from '../tenant-plane/index.js'
 
 /** A verified release's provenance as this console records it: the shared shape plus, from schema 3 on, the engine chart. */
 export type ChartedManifestRelease = ManifestRelease & {

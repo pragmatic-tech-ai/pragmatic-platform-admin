@@ -9,7 +9,7 @@ import type { ConsoleAdvertRecord, IConsoleAdvertLookup } from '../console-adver
 import { LocalDesktopDiscoveryBackend, type IPlatformEnvironmentSource } from '../desktop-discovery-backend.js'
 import { type DiscoveryReply, type IDesktopDiscoveryBackend, DesktopDiscoveryEndpoint } from '@pragmatic-tech-ai/pragmatic-platform-link'
 import type { IDiscoveryDirectory } from '../desktop-tenant-matcher.js'
-import { IngressTlsSource, HiveBackend, InfraMode, type HiveRecord, type TenantRecord, TenantAccountIndex } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
+import { IngressTlsSource, HiveBackend, InfraMode, type HiveRecord, type TenantRecord, TenantAccountIndex } from '../tenant-plane/index.js'
 
 type Reply = { status: number; body: unknown; retryAfter: string | undefined }
 

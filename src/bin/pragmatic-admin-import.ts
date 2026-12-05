@@ -1,6 +1,6 @@
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { MasterKeyFile } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
+import { MasterKeyFile } from '../tenant-plane/index.js'
 import { ConsoleEnv } from '../console-env.js'
 import { PlatformAdminDatabase } from '../platform-admin-database.js'
 import { PlatformAdminImport, PlatformAdminImportRefusedError } from '../platform-admin-import.js'

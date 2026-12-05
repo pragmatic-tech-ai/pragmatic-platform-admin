@@ -1,6 +1,6 @@
 import type { ISqlSession } from '@pragmatic-tech-ai/todl'
 import { SqlRecordStore } from '@pragmatic-tech-ai/pragmatic-realm-adapters'
-import { JsonRecordStore, type IRecordMap } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
+import { JsonRecordStore, type IRecordMap } from '../tenant-plane/index.js'
 import type { HiveLevel } from '@pragmatic-tech-ai/pragmatic-customer-api-contract'
 
 /** What an enrolment code enrols: a hive (the engine's console connects it) or a host (a machine's agent). */

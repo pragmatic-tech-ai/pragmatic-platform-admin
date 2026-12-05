@@ -21,7 +21,7 @@ import {
     type RequestContext,
     type SocketContext,
 } from '@pragmatic-tech-ai/pragmatic-app-host'
-import { EnvironmentDtoMapper, type EnvironmentDto, type IIdpService, TenantEmailDomainsLimits, HiveBackend, InfraMode, type ClusterSpec, type HiveRecord, type RegistrySpec, type TenantRecord, type HiveRolloutStatus, type ManifestRecord, type IEnvironmentService, type IGraphService } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
+import { EnvironmentDtoMapper, type EnvironmentDto, type IIdpService, TenantEmailDomainsLimits, HiveBackend, InfraMode, type ClusterSpec, type HiveRecord, type RegistrySpec, type TenantRecord, type HiveRolloutStatus, type ManifestRecord, type IEnvironmentService, type IGraphService } from './tenant-plane/index.js'
 import type { HiveObservationRegistry } from './hive-observation-record.js'
 import type { OwnerPasswordReset, TenantProvisioningService } from './tenant-provisioning-service.js'
 import { OperatorRole, OperatorSelfLockoutError, type IOperatorIdentity, type OperatorPrincipal } from './operator-identity.js'
@@ -67,7 +67,7 @@ export type TenantDto =
 }
 export type HiveDto = HiveRecord
 
-export type { HiveHealthDto } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
+export type { HiveHealthDto } from './tenant-plane/index.js'
 
 /** A published manifest as shown to the operator: version id, image reference, notes; no secrets. */
 export type ManifestDto = ManifestRecord

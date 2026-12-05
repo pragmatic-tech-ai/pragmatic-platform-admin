@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { EnvironmentReadiness, type ComponentState, type HiveReport, type IntentFailure, type IntentProgress } from '@pragmatic-tech-ai/pragmatic-hive-protocol'
-import { JsonRecordStore, type IRecordMap, type HiveHealthDto } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
+import { JsonRecordStore, type IRecordMap, type HiveHealthDto } from './tenant-plane/index.js'
 
 export type HiveObservationRecord = {
     id: string

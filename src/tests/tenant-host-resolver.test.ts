@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { PlatformDirectory } from '../platform-directory.js'
-import { type TenantRecord, TenantHostResolver } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
+import { type TenantRecord, TenantHostResolver } from '../tenant-plane/index.js'
 
 class StubDirectory
 {

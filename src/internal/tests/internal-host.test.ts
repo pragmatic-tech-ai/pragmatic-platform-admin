@@ -17,7 +17,7 @@ import { ClientRegistry } from '../../client-registry.js'
 import { TenantRegistry } from '../../tenant-registry.js'
 import { HiveRegistry } from '../../hive-registry.js'
 import { PlatformDirectory } from '../../platform-directory.js'
-import { HiveBackend, InfraMode } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
+import { HiveBackend, InfraMode } from '../../tenant-plane/index.js'
 import { EntitlementSamples } from '../../entitlements/tests/entitlement-samples.js'
 
 type Reply = { status: number; body: unknown }

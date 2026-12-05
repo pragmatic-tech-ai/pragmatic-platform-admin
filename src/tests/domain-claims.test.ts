@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { ConsoleAdvertRecord, IConsoleAdvertLookup } from '../console-advert-registry.js'
 import { DomainClaims, type IDomainClaimDirectory } from '../domain-claims.js'
-import { IngressTlsSource, HiveBackend, InfraMode, type HiveRecord, type TenantRecord } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
+import { IngressTlsSource, HiveBackend, InfraMode, type HiveRecord, type TenantRecord } from '../tenant-plane/index.js'
 
 /** A directory held in memory: tenants and their hives, editable between Collect calls. */
 class FakeDirectory implements IDomainClaimDirectory

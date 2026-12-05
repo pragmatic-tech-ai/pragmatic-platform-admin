@@ -1,7 +1,7 @@
 import type { ClientRegistry } from './client-registry.js'
 import type { TenantRegistry } from './tenant-registry.js'
 import type { HiveRegistry } from './hive-registry.js'
-import { type EnvironmentRecord, HivePlacementError, RecordId, type TenantRecord, type HiveRecord, type ClusterSpec, type RegistrySpec, K8sManifestBuilder, EmailDomainPolicy, type HiveConsoleSpec, type ITenantRecordSource, HiveBackend, InfraMode } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
+import { type EnvironmentRecord, HivePlacementError, RecordId, type TenantRecord, type HiveRecord, type ClusterSpec, type RegistrySpec, K8sManifestBuilder, EmailDomainPolicy, type HiveConsoleSpec, type ITenantRecordSource, HiveBackend, InfraMode } from './tenant-plane/index.js'
 import { UnknownHiveError } from '@pragmatic-tech-ai/pragmatic-platform-link'
 import { HiveConsoleSpecs } from './hive-console-spec.js'
 import { HiveLevel } from '@pragmatic-tech-ai/pragmatic-customer-api-contract'

@@ -1,6 +1,6 @@
 import { strict as assert } from 'node:assert'
 import { describe, it } from 'node:test'
-import { MemoryRecordMap } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
+import { MemoryRecordMap } from '../../tenant-plane/index.js'
 import { SqlTestSessions } from '@pragmatic-tech-ai/pragmatic-realm-adapters/testing'
 import { PlatformAdminDatabase, PlatformAdminRegistry } from '../../platform-admin-database.js'
 import { OperatorDirectory, OperatorSignInMethod, StaffOperatorRole, type StaffOperatorRecord } from '../operator-directory.js'

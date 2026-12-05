@@ -1,6 +1,6 @@
 import { ComponentDescriptorCodec, ComponentDescriptorError, type ComponentDescriptor } from '@pragmatic-tech-ai/pragmatic-component'
 import { ComponentAssetUnavailableError, ComponentDescriptorSet, type IComponentAssetSource, OciProtocolError, OciRegistryClient, OciResponseError, OciUnavailableError, ReleaseApp, ReleaseApps, ReleaseDescriptorMismatchError, ReleaseDescriptorsAbsentError, type ReleaseManifestComponent, type ReleaseManifestDocument } from '@pragmatic-tech-ai/pragmatic-release-toolkit'
-import { ReleaseState, type ManifestRecord } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
+import { ReleaseState, type ManifestRecord } from '../tenant-plane/index.js'
 import { GitHubRateLimit } from './github-rate-limit.js'
 
 /** The component descriptors of one platform release, each bound by the digest the release's signature covers. */

@@ -2,7 +2,7 @@ import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { EnvelopeSigner, MessageKind, Participant, PlacementOperation, PlacementRequest, SigningKeyPair } from '@pragmatic-tech-ai/pragmatic-hive-protocol'
 import { FakeClock } from '@pragmatic-tech-ai/pragmatic-hive-protocol/testing'
-import { MemoryRecordMap } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
+import { MemoryRecordMap } from '../../tenant-plane/index.js'
 import { PlacementQueue, PlacementQueueStore, type IQueueSequences, type PlacementQueueRecord } from '../placement-queue.js'
 
 class QueueSequences implements IQueueSequences

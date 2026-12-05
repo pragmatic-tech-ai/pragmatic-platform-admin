@@ -1,5 +1,5 @@
 import type { AdminAckDto, CreateAccountParams, GraphCreateParamsDto, GraphDetailDto, GraphExportDto, GraphLoadParamsDto, GraphLoadedDto, GraphRefParamsDto, GraphSummaryDto, GrantMutationDto, IdentityConfigDto, IssueTokenParams, RevokeTokenParams, SecurityCatalogDto, SecurityChangesDto, SecurityModelDto, ServiceTokenSummaryDto, TeamMemberDto, TokenIssuedDto } from '@pragmatic-tech-ai/pragmatic-protocol'
-import type { AdminConnectInfo, AdminSnapshot, IAdminProxy } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
+import type { AdminConnectInfo, AdminSnapshot, IAdminProxy } from './tenant-plane/index.js'
 import { NoInfraTargetError } from './no-infra-target.js'
 
 /**

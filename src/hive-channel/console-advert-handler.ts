@@ -1,5 +1,5 @@
 import { AgentExchangeRefusal, ConsoleAdvert, ConsoleAdvertAccepted, ConsoleDomainVerified, ConsoleDomainVerify, DomainVerificationAnswer as ProtocolAnswer, MessageKind, ParticipantRole, type DomainVerificationAnswerJson, type IBodyDecoder, type VerifiedMessage } from '@pragmatic-tech-ai/pragmatic-hive-protocol'
-import { DomainNotClaimedError, DomainVerifyThrottledError, type DomainVerificationAnswer } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
+import { DomainNotClaimedError, DomainVerifyThrottledError, type DomainVerificationAnswer } from '../tenant-plane/index.js'
 import { ConsoleNotEnabledError, InvalidConsoleAdvertError, type ConsoleAdvertReceiver } from '../console-advert-receiver.js'
 import { PlatformHiveRecords } from '../platform-records.js'
 import type { IReportingHives } from './hive-report-handler.js'

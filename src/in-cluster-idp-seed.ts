@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DevCa } from '@pragmatic-tech-ai/pragmatic-identity-source-oidc'
 import type { IIdpSeedSource, IdpSeed } from './in-cluster-idp-driver.js'
-import { IdpDatabaseSecret, K8sManifestBuilder } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
+import { IdpDatabaseSecret, K8sManifestBuilder } from './tenant-plane/index.js'
 
 interface IdpSecretEntry
 {

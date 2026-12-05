@@ -1,5 +1,5 @@
 import { join } from 'node:path'
-import { ManifestRegistry, AdoptionLedgerRegistry, EnvironmentPlacement, type HiveOrchestratorFactory } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
+import { ManifestRegistry, AdoptionLedgerRegistry, EnvironmentPlacement, type HiveOrchestratorFactory } from '../tenant-plane/index.js'
 import { GatingRegistry } from '../gating-record.js'
 import { SelectionRegistry } from '../selection-record.js'
 import { HiveObservationRegistry } from '../hive-observation-record.js'

@@ -6,7 +6,7 @@ import { FileAuditSink, FileIdentityStores } from '@pragmatic-tech-ai/pragmatic-
 import type { IdentityStoreSet } from '@pragmatic-tech-ai/pragmatic-identity'
 import { SqlAuditStore } from '@pragmatic-tech-ai/pragmatic-realm-adapters'
 import { AuditEntry, type IAuditRepository } from '@pragmatic-tech-ai/pragmatic-app-host'
-import { FileRecordMap, type FileRecordMapOptions, type AuditRecord, AuditRegistry, EnvironmentRegistry, ManifestRegistry, AdoptionLedgerRegistry, TenantAdminClientRegistry, TenantAccountIndex } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
+import { FileRecordMap, type FileRecordMapOptions, type AuditRecord, AuditRegistry, EnvironmentRegistry, ManifestRegistry, AdoptionLedgerRegistry, TenantAdminClientRegistry, TenantAccountIndex } from './tenant-plane/index.js'
 import { SealedSecretStore } from './sealed-secret-store.js'
 import { PlatformAdminRegistry, type PlatformAdminDatabase } from './platform-admin-database.js'
 import { SqlSignatureStore } from './sql-signature-store.js'

@@ -1,6 +1,6 @@
 import { ComponentDeclarations, SettingType, type ComponentDescriptor } from '@pragmatic-tech-ai/pragmatic-component'
 import { ComponentDescriptorSet, OciRegistryClient, ReleaseApp, ReleaseApps, ReleaseDescriptorsAbsentError, type IComponentAssetSource, type ReleaseManifestComponent, type ReleaseManifestDocument } from '@pragmatic-tech-ai/pragmatic-release-toolkit'
-import { ReleaseState, type ManifestRecord } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
+import { ReleaseState, type ManifestRecord } from '../tenant-plane/index.js'
 import type { IReleaseComponentsArtifact, IReleaseManifestSource, IReleaseRecords } from '../release/release-descriptor-source.js'
 
 /** Small real component descriptors (one option, one setting) per app and version, and the records and sources around them. */

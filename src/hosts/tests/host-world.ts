@@ -5,7 +5,7 @@ import {
     type PlacementState as HostPlacementState,
 } from '@pragmatic-tech-ai/pragmatic-hive-protocol'
 import { FakeClock, FakeHostAgent } from '@pragmatic-tech-ai/pragmatic-hive-protocol/testing'
-import { MemoryRecordMap } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
+import { MemoryRecordMap } from '../../tenant-plane/index.js'
 import { ClientRegistry } from '../../client-registry.js'
 import { EnrolmentCodeIssuer } from '../../enrolment/enrolment-code-issuer.js'
 import { EnrolmentCodeRegistry, type EnrolmentCodeRecord } from '../../enrolment/enrolment-code-record.js'

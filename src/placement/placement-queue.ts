@@ -1,4 +1,4 @@
-import { JsonRecordStore, type IRecordMap } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
+import { JsonRecordStore, type IRecordMap } from '../tenant-plane/index.js'
 import { FreshnessPolicy, MessageKind, Participant, SignedEnvelope, type EnvelopeSigner, type PlacementRequest } from '@pragmatic-tech-ai/pragmatic-hive-protocol'
 
 /** One signed placement request waiting in a host's queue (its wire text, verified by the host item by item). */

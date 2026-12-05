@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { IdpAdminError, IdpAdminTransportError, type IdpAdminClient, type IIdpService, type TenantRecord, type TenantAccountIndex, TenantOwner, type IOwnerSessionRevoker } from '@pragmatic-tech-ai/pragmatic-tenant-plane';
+import { IdpAdminError, IdpAdminTransportError, type IdpAdminClient, type IIdpService, type TenantRecord, type TenantAccountIndex, TenantOwner, type IOwnerSessionRevoker } from './tenant-plane/index.js';
 import type { IdpConnection } from './idp-service.js';
 import { UnknownTenantError, type PlatformDirectory } from './platform-directory.js';
 

@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { K8sManifestBuilder, InvalidRecordIdError, KindClusterName, EnvServerSeedSource, IngressTlsSource, type EnvironmentWorkload, type IdpWorkloadSpec } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
+import { K8sManifestBuilder, InvalidRecordIdError, KindClusterName, EnvServerSeedSource, IngressTlsSource, type EnvironmentWorkload, type IdpWorkloadSpec } from '../tenant-plane/index.js'
 import { InClusterIdpSeedSource } from '../in-cluster-idp-seed.js'
 
 type K8sObject = {

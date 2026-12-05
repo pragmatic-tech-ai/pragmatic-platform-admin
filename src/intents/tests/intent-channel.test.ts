@@ -8,7 +8,7 @@ import {
 import { FakeClock, FakeHiveAgent } from '@pragmatic-tech-ai/pragmatic-hive-protocol/testing'
 import { AgentExchangeRefusedError } from '../../hive-channel/platform-agent-exchange.js'
 import { PullHandler, type IPullSource } from '../pull-handler.js'
-import { HiveBackend, InfraMode } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
+import { HiveBackend, InfraMode } from '../../tenant-plane/index.js'
 import { HiveChannelWorld, WorldRefusalError } from '../../hive-channel/tests/hive-channel-world.js'
 import { IntentPublisher, IntentRefusal, IntentRefusedError } from '../intent-publisher.js'
 import { DecisionRefusal } from '../intent-outbox.js'

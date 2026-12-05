@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { IngressTlsPolicy, IngressTlsSource, InvalidIngressTlsError, type IngressTls, K8sManifestBuilder } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
+import { IngressTlsPolicy, IngressTlsSource, InvalidIngressTlsError, type IngressTls, K8sManifestBuilder } from '../tenant-plane/index.js'
 import { InClusterIdpSeedSource } from '../in-cluster-idp-seed.js'
 
 class Samples

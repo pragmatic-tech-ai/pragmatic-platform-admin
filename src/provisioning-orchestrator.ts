@@ -1,4 +1,4 @@
-import { RecordId, K8sManifestBuilder, type ClusterSpec, type HiveRecord, type RegistrySpec, type TenantRecord } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
+import { RecordId, K8sManifestBuilder, type ClusterSpec, type HiveRecord, type RegistrySpec, type TenantRecord } from './tenant-plane/index.js'
 import { RecordExistsError, RecordKind, TenantClientMismatchError, UnknownClientError, UnknownTenantError, type PlatformDirectory } from './platform-directory.js'
 import type { TenantProvisioningService } from './tenant-provisioning-service.js'
 import type { ClientRecord } from './platform-records.js'

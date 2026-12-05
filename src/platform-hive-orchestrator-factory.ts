@@ -1,5 +1,5 @@
 import { join } from 'node:path'
-import { HiveOrchestratorFactory, type IHiveOrchestrator, type HiveRecord } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
+import { HiveOrchestratorFactory, type IHiveOrchestrator, type HiveRecord } from './tenant-plane/index.js'
 import { type IImageDigest, CryptoImageVerifier, type IImageVerifier, FileKeyStore, type ISignatureStore } from '@pragmatic-tech-ai/pragmatic-release-toolkit'
 import { RegistryRefImageDigest } from './image-digest.js'
 import { FileSignatureStore } from './signature-store.js'

@@ -1,7 +1,7 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { CustomerIds } from '@pragmatic-tech-ai/pragmatic-customer-api-contract'
-import { MemoryRecordMap } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
+import { MemoryRecordMap } from '../../tenant-plane/index.js'
 import { PlacementFailure } from '@pragmatic-tech-ai/pragmatic-hive-protocol'
 import { PlacementNotOpenError, PlacementRegistry } from '../placement-registry.js'
 import { PlacementState, PlacementStore, type PlacementRecord } from '../placement-record.js'

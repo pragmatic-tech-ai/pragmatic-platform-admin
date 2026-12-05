@@ -1,7 +1,7 @@
-import { IdpStatus, type IdpRecord, type IdpConnection, type IIdpWorkloadDriver, type IIdpService } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
+import { IdpStatus, type IdpRecord, type IdpConnection, type IIdpWorkloadDriver, type IIdpService } from './tenant-plane/index.js'
 import type { IdpRegistry } from './idp-registry.js'
 
-export type { IdpConnection } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
+export type { IdpConnection } from './tenant-plane/index.js'
 
 export class InvalidTenantIdError extends Error
 {

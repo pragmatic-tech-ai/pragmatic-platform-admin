@@ -1,7 +1,7 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { InClusterIdpDriver, type IIdpSeedSource, type IdpSeed } from '../in-cluster-idp-driver.js'
-import { K8sManifestBuilder, IdpDatabaseSecret, IdpStatus } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
+import { K8sManifestBuilder, IdpDatabaseSecret, IdpStatus } from '../tenant-plane/index.js'
 import type { IKubectl } from '@pragmatic-tech-ai/pragmatic-kube'
 
 class FakeKubectl implements IKubectl

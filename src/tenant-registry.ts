@@ -1,4 +1,4 @@
-import { JsonRecordStore, type IRecordMap, type TenantRecord } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
+import { JsonRecordStore, type IRecordMap, type TenantRecord } from './tenant-plane/index.js'
 
 export class TenantRegistry extends JsonRecordStore<TenantRecord>
 {

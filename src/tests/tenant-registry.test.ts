@@ -4,7 +4,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { TenantRegistry } from '../tenant-registry.js'
-import type { TenantRecord } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
+import type { TenantRecord } from '../tenant-plane/index.js'
 
 class TenantFixture
 {

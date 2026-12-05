@@ -1,7 +1,7 @@
 import type { ClientKind } from '@pragmatic-tech-ai/pragmatic-entitlements-contract'
 import { HiveLevel } from '@pragmatic-tech-ai/pragmatic-customer-api-contract'
 import type { ConsoleAddressOption } from '@pragmatic-tech-ai/pragmatic-hive-protocol'
-import type { HiveRecord, TenantRecord } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
+import type { HiveRecord, TenantRecord } from './tenant-plane/index.js'
 
 /**
  * The console's operational client record, derived from the clients ledger's entitlement statements (ClientProjection):

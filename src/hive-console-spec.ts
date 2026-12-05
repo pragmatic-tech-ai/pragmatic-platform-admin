@@ -1,6 +1,6 @@
 import { DevCertificateAuthority } from './dev-certificate-authority.js'
 import { InClusterIdpSeedSource } from './in-cluster-idp-seed.js'
-import { IngressTlsPolicy, IngressTlsSource, K8sManifestBuilder, type HiveRecord, type HiveConsoleSpec } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
+import { IngressTlsPolicy, IngressTlsSource, K8sManifestBuilder, type HiveRecord, type HiveConsoleSpec } from './tenant-plane/index.js'
 
 /** A console setting that cannot be used; the message is a plain sentence safe to show the operator (maps to 400). */
 export class InvalidHiveConsoleError extends Error

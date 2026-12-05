@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { HiveBackend, InfraMode } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
+import { HiveBackend, InfraMode } from '../../tenant-plane/index.js'
 import { AgentExchangeRefusal, ApiServerAddress, ClusterCredentialHandover, ConsoleAddress, EnvelopeSigner, HiveEnrolmentRequest, HiveEnrolmentResponse, HiveLevel, MessageKind, Participant, ParticipantRole, PlacementFailure, PlacementOperation, PlacementResult } from '@pragmatic-tech-ai/pragmatic-hive-protocol'
 import { FakeHiveAgent, type FakeHostAgent } from '@pragmatic-tech-ai/pragmatic-hive-protocol/testing'
 import { WorldRefusalError } from '../../hive-channel/tests/hive-channel-world.js'

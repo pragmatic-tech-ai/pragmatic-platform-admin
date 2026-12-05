@@ -5,7 +5,7 @@ import type { CreateTenantRequest, DomainVerification, DomainVerificationRequest
 import { CreateEnvironment, type EnvironmentPurpose, type IntentAction } from '@pragmatic-tech-ai/pragmatic-hive-protocol'
 import { IntentRefusal, IntentRefusedError } from '../intents/intent-publisher.js'
 import type { IntentRecord } from '../intents/intent-record.js'
-import { DomainNotClaimedError, DomainVerificationUnavailableError, DomainVerifyThrottledError, EmailDomainsNotEditableError, InvalidEmailDomainError, InvalidRecordIdError, type TenantRecord } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
+import { DomainNotClaimedError, DomainVerificationUnavailableError, DomainVerifyThrottledError, EmailDomainsNotEditableError, InvalidEmailDomainError, InvalidRecordIdError, type TenantRecord } from '../tenant-plane/index.js'
 import type { IClientStatements } from '../entitlements/client-statements.js'
 import { RecordExistsError, UnknownClientError, UnknownTenantError, type PlatformDirectory } from '../platform-directory.js'
 import { DomainTakenError, type PlatformEmailDomains } from '../platform-email-domains.js'

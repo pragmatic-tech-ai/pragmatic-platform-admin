@@ -1,4 +1,4 @@
-import { type HiveRecord, ReleaseState, type ManifestRecord, type ManifestRegistry, type HiveHealthDto, type HiveOrchestratorFactory, UnsupportedBackendError, type EnvironmentRecord, type EnvironmentWorkload, type AdoptionLedgerRegistry, type AdoptionLedgerRecord, type LedgerAction, type HiveRolloutStatus } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
+import { type HiveRecord, ReleaseState, type ManifestRecord, type ManifestRegistry, type HiveHealthDto, type HiveOrchestratorFactory, UnsupportedBackendError, type EnvironmentRecord, type EnvironmentWorkload, type AdoptionLedgerRegistry, type AdoptionLedgerRecord, type LedgerAction, type HiveRolloutStatus } from './tenant-plane/index.js'
 import type { GatingRecord, GatingRegistry } from './gating-record.js'
 import type { SelectionRecord, SelectionRegistry } from './selection-record.js'
 import type { HiveObservationRegistry } from './hive-observation-record.js'

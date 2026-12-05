@@ -7,7 +7,7 @@ import { HiveLevel as CustomerHiveLevel } from '@pragmatic-tech-ai/pragmatic-cus
 import { ComponentReport, ComponentState, HiveLevel, HiveReport } from '@pragmatic-tech-ai/pragmatic-hive-protocol'
 import { FakeHiveAgent } from '@pragmatic-tech-ai/pragmatic-hive-protocol/testing'
 import { Channel, ReleaseApp } from '@pragmatic-tech-ai/pragmatic-release-toolkit'
-import { ReleaseState, type ManifestRecord } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
+import { ReleaseState, type ManifestRecord } from '../../tenant-plane/index.js'
 import { HiveChannelWorld } from '../../hive-channel/tests/hive-channel-world.js'
 import { PlatformHiveOrchestratorFactory } from '../../platform-hive-orchestrator-factory.js'
 import type { PlatformDeploymentRegistry } from '../../platform-deployment-registry.js'

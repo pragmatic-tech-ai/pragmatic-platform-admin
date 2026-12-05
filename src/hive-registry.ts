@@ -1,4 +1,4 @@
-import { JsonRecordStore, type IRecordMap, type HiveRecord } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
+import { JsonRecordStore, type IRecordMap, type HiveRecord } from './tenant-plane/index.js'
 
 export class HiveRegistry extends JsonRecordStore<HiveRecord>
 {

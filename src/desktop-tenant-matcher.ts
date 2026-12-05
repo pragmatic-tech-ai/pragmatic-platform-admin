@@ -1,4 +1,4 @@
-import { ConsoleFingerprint, EmailDomainPolicy, type TenantRecord, type TenantAccountIndex, type ITenantDirectory } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
+import { ConsoleFingerprint, EmailDomainPolicy, type TenantRecord, type TenantAccountIndex, type ITenantDirectory } from './tenant-plane/index.js'
 import { ConsoleAdvertRegistry, type ConsoleAdvertRecord, type IConsoleAdvertLookup } from './console-advert-registry.js'
 import { ConsoleDomainApprovals, type DomainStanding } from './console-domain-approvals.js'
 import { DomainClaims } from './domain-claims.js'

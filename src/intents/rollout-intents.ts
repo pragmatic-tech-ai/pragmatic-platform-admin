@@ -1,6 +1,6 @@
 import { ComponentAtVersion } from '@pragmatic-tech-ai/pragmatic-hive-protocol'
 import { ReleaseApp } from '@pragmatic-tech-ai/pragmatic-release-toolkit'
-import type { ManifestRecord } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
+import type { ManifestRecord } from '../tenant-plane/index.js'
 import type { IReleaseIntents } from '../platform-deployment-registry.js'
 import type { PlatformHiveRecord } from '../platform-records.js'
 import type { IntentPublisher } from './intent-publisher.js'

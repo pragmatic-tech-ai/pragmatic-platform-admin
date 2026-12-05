@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { K8sManifestBuilder, type TenantAdminWorkloadSpec, IngressTlsSource, type IngressTls, TenantConsoleAdmission } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
+import { K8sManifestBuilder, type TenantAdminWorkloadSpec, IngressTlsSource, type IngressTls, TenantConsoleAdmission } from '../tenant-plane/index.js'
 import { InClusterIdpSeedSource } from '../in-cluster-idp-seed.js'
 
 class TenantAdminFixture

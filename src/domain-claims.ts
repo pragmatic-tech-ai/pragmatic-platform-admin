@@ -1,5 +1,5 @@
 import { ConsoleAdvertRegistry, type IConsoleAdvertLookup } from './console-advert-registry.js'
-import { EmailDomainPolicy, type HiveRecord, type TenantRecord } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
+import { EmailDomainPolicy, type HiveRecord, type TenantRecord } from './tenant-plane/index.js'
 import { HiveConsoleSpecs } from './hive-console-spec.js'
 import type { DomainStanding } from './console-domain-approvals.js'
 

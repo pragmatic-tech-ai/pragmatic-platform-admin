@@ -1,5 +1,5 @@
 import { Resolver } from 'node:dns/promises'
-import { DomainVerificationRecord, InvalidEmailDomainError } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
+import { DomainVerificationRecord, InvalidEmailDomainError } from './tenant-plane/index.js'
 
 /** How one TXT lookup ended: records found, the name has no TXT record, or the lookup could not be completed. */
 export enum TxtLookupStatus

@@ -1,7 +1,7 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { AgentExchangeRefusal, ConsoleAdvert, ConsoleAdvertAccepted, ConsoleDomainVerified, ConsoleDomainVerify, MessageKind, ParticipantRole, type VerifiedMessage } from '@pragmatic-tech-ai/pragmatic-hive-protocol'
-import { DomainNotClaimedError, DomainVerifyThrottledError, type DomainVerificationAnswer } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
+import { DomainNotClaimedError, DomainVerifyThrottledError, type DomainVerificationAnswer } from '../../tenant-plane/index.js'
 import { ConsoleNotEnabledError, InvalidConsoleAdvertError, type ConsoleAdvertOutcome, type ConsoleAdvertReceiver } from '../../console-advert-receiver.js'
 import type { PlatformHiveRecord } from '../../platform-records.js'
 import { ConsoleAdvertHandler, ConsoleDomainVerifyHandler } from '../console-advert-handler.js'

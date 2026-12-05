@@ -1,5 +1,5 @@
 import { ApiKubectl, KubeApiClient } from '@pragmatic-tech-ai/pragmatic-kube'
-import { EffectiveRegistry, HiveBackend, InfraMode, K8sManifestBuilder, KubectlHiveOrchestrator, UnsupportedBackendError, type HiveRecord, type IHiveOrchestrator } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
+import { EffectiveRegistry, HiveBackend, InfraMode, K8sManifestBuilder, KubectlHiveOrchestrator, UnsupportedBackendError, type HiveRecord, type IHiveOrchestrator } from './tenant-plane/index.js'
 import type { IImageDigest, ISignatureStore } from '@pragmatic-tech-ai/pragmatic-release-toolkit'
 import { ClusterCredentialHandover } from '@pragmatic-tech-ai/pragmatic-hive-protocol'
 import { HostedClusterKubeTransport, type IClusterCredentialSource, type IKubeHttpsRequester } from './hosted-cluster-kube-transport.js'

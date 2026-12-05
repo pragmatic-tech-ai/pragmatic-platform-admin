@@ -1,5 +1,5 @@
 import { ServiceAccountKeys, type ServiceAccountKeyJson } from '@pragmatic-tech-ai/pragmatic-hive-protocol'
-import { JsonRecordStore, type IRecordMap } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
+import { JsonRecordStore, type IRecordMap } from '../tenant-plane/index.js'
 
 /** The newest key set a Hosted hive signed for its own issuer path, kept under the hive's label. */
 export type ServiceAccountIssuerRecord = {

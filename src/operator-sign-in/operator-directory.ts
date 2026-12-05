@@ -1,4 +1,4 @@
-import type { IRecordMap } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
+import type { IRecordMap } from '../tenant-plane/index.js'
 
 /** How an operator signs in: the realm's OIDC sign-in (staff) or the console's own break-glass password. */
 export enum OperatorSignInMethod

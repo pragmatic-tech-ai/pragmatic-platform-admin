@@ -1,4 +1,4 @@
-import { SerialRuns, type IdpRecord, FileRecordMap, RecordDocuments, type IRecordMap } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
+import { SerialRuns, type IdpRecord, FileRecordMap, RecordDocuments, type IRecordMap } from './tenant-plane/index.js'
 
 export class IdpRegistry
 {

@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { HiveConsoleSpecs, InvalidHiveConsoleError } from '../hive-console-spec.js'
-import { HiveBackend, InfraMode, type HiveRecord, InvalidIngressTlsError, IngressTlsSource } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
+import { HiveBackend, InfraMode, type HiveRecord, InvalidIngressTlsError, IngressTlsSource } from '../tenant-plane/index.js'
 
 test('parses a minimal development spec', () =>
 {

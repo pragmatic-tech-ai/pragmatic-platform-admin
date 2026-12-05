@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { link, mkdir, unlink, writeFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { type IImageSigner, FileKeyStore } from '@pragmatic-tech-ai/pragmatic-release-toolkit'
-import type { HiveRecord, IHiveImageSigner } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
+import type { HiveRecord, IHiveImageSigner } from './tenant-plane/index.js'
 
 /** Only the public half of the platform key pair is on disk; it cannot be recovered and is never silently regenerated. */
 export class PlatformSigningKeyIncompleteError extends Error

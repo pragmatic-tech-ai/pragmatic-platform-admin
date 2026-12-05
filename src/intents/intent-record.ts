@@ -1,5 +1,5 @@
 import type { HiveLevel, IntentActionKind, IntentDecisionKind, IntentFailure, IntentProgress } from '@pragmatic-tech-ai/pragmatic-hive-protocol'
-import { JsonRecordStore, type IRecordMap } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
+import { JsonRecordStore, type IRecordMap } from '../tenant-plane/index.js'
 
 /** The customer's answer to an Enrolled intent, as the hive's signed IntentDecision carried it. */
 export type IntentDecisionRecord = {

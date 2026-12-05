@@ -1,4 +1,4 @@
-import { JsonRecordStore, type IRecordMap } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
+import { JsonRecordStore, type IRecordMap } from './tenant-plane/index.js'
 import type { Channel } from '@pragmatic-tech-ai/pragmatic-release-toolkit'
 
 export type ReleasePolicyRecord = {

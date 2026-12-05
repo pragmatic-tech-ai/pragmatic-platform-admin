@@ -1,4 +1,4 @@
-import { JsonRecordStore, type IRecordMap, type HiveRecord } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
+import { JsonRecordStore, type IRecordMap, type HiveRecord } from './tenant-plane/index.js'
 
 /** The one console advert a tenant's in-hive console last reported; the record id is the tenant id. */
 export type ConsoleAdvertRecord = {

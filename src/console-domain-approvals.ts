@@ -1,4 +1,4 @@
-import { DomainApprovalState, DomainVerificationRecord, EmailDomainPolicy, JsonRecordStore, type IRecordMap } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
+import { DomainApprovalState, DomainVerificationRecord, EmailDomainPolicy, JsonRecordStore, type IRecordMap } from './tenant-plane/index.js'
 
 /** One domain's DNS verification: the platform-issued token, whether its TXT record was seen at the last check, and when that was. */
 export type DomainVerificationEntry = { token: string; verified: boolean; lastCheckedAt?: string }

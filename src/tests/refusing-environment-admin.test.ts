@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import type { AdminConnectInfo } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
+import type { AdminConnectInfo } from '../tenant-plane/index.js'
 import { NoInfraTargetError } from '../no-infra-target.js'
 import { RefusingEnvironmentAdmin } from '../refusing-environment-admin.js'
 

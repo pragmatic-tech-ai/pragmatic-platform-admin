@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { ClientRegistry } from '../client-registry.js'
 import { TenantRegistry } from '../tenant-registry.js'
 import { HiveRegistry } from '../hive-registry.js'
-import { HiveBackend, InfraMode, EnvStatus, EnvType, Template, type EnvironmentRecord, HivePlacementError, EnvironmentPlacement, EnvironmentNotPlacedError, IngressTlsSource } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
+import { HiveBackend, InfraMode, EnvStatus, EnvType, Template, type EnvironmentRecord, HivePlacementError, EnvironmentPlacement, EnvironmentNotPlacedError, IngressTlsSource } from '../tenant-plane/index.js'
 import { PlatformDirectory } from '../platform-directory.js'
 
 class PlacementFixture

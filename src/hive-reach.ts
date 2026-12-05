@@ -1,4 +1,4 @@
-import type { HiveRecord } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
+import type { HiveRecord } from './tenant-plane/index.js'
 import { PlatformHiveRecords, type PlatformHiveRecord } from './platform-records.js'
 
 /** A push (kubectl, an install, the admin proxy, a tunnel) to a hive the platform manages only by pulled intents. */

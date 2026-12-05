@@ -6,7 +6,7 @@ import {
     HiveReport, Participant, ParticipantRole, SignedEnvelope, SigningKeyPair,
 } from '@pragmatic-tech-ai/pragmatic-hive-protocol'
 import { FakeAgentChannel, FakeHiveAgent, FakePlatform } from '@pragmatic-tech-ai/pragmatic-hive-protocol/testing'
-import { IngressTlsSource } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
+import { IngressTlsSource } from '../../tenant-plane/index.js'
 import { HiveConsoleSpecs } from '../../hive-console-spec.js'
 import { EnrolmentAgentKind } from '../../enrolment/enrolment-code-record.js'
 import type { PlatformHiveRecord } from '../../platform-records.js'

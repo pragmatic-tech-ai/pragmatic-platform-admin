@@ -4,7 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ConsoleAdvertReceiver, ConsoleNotEnabledError, InvalidConsoleAdvertError, type IConsoleAdvertDirectory, type IConsoleDomainVerifications, type IOwnerResetSource } from '../console-advert-receiver.js'
-import { type DomainVerificationAnswer, DomainApprovalState, DomainVerificationUnavailableError, IngressTlsSource, type HiveRecord } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
+import { type DomainVerificationAnswer, DomainApprovalState, DomainVerificationUnavailableError, IngressTlsSource, type HiveRecord } from '../tenant-plane/index.js'
 import { ConsoleAdvertRegistry } from '../console-advert-registry.js'
 
 const Fp = 'c'.repeat(64)

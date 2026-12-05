@@ -1,5 +1,5 @@
-import type { ManifestRecord } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
-import { ReleaseState } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
+import type { ManifestRecord } from '../tenant-plane/index.js'
+import { ReleaseState } from '../tenant-plane/index.js'
 import { PlatformHiveRecords, type PlatformHiveRecord } from '../platform-records.js'
 
 /** Why the image proxy may not serve a digest to a hive. */

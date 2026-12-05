@@ -1,5 +1,5 @@
 import { OciProtocolError, OciProtocolFault, OciResponseError, OciUnavailableError, type OciRegistryClient, ComponentImageLabel, ComponentLabelError, ReleaseDescriptorCodec, ReleaseDescriptorInvalidError, type ReleaseChart, type ReleaseDescriptor, type ReleaseImage, ReleaseManifest, ReleasePublisher, ReleaseRegistry, ReleaseSignature, ReleaseApp, ReleaseApps, ReleaseTag, ReleaseTagInvalidError, type ReleaseTrustKeys } from '@pragmatic-tech-ai/pragmatic-release-toolkit'
-import { ReleaseState, type ManifestRecord, type ManifestRelease } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
+import { ReleaseState, type ManifestRecord, type ManifestRelease } from '../tenant-plane/index.js'
 import type { PlatformDeploymentRegistry } from '../platform-deployment-registry.js'
 import { ManifestExistsError, ReleaseNotRejectedError, ReleaseRegistryUnavailableError, UnknownManifestError } from '@pragmatic-tech-ai/pragmatic-platform-link'
 import type { IReleaseCountersigner } from './release-countersigner.js'

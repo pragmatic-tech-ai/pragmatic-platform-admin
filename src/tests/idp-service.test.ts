@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { IdpService } from '../idp-service.js'
-import { type IIdpWorkloadDriver, type IdpWorkloadRequest, type IdpWorkloadResult, IdpStatus, type IdpRecord, type PortAllocator } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
+import { type IIdpWorkloadDriver, type IdpWorkloadRequest, type IdpWorkloadResult, IdpStatus, type IdpRecord, type PortAllocator } from '../tenant-plane/index.js'
 import { IdpRegistry } from '../idp-registry.js'
 
 class FakeDriver implements IIdpWorkloadDriver
