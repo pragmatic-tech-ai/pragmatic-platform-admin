@@ -5,8 +5,8 @@ import { type EnvironmentRecord, HivePlacementError, RecordId, type TenantRecord
 import { UnknownHiveError } from '@pragmatic-tech-ai/pragmatic-platform-link'
 import { HiveConsoleSpecs } from './hive-console-spec.js'
 import { HiveLevel } from '@pragmatic-tech-ai/pragmatic-customer-api-contract'
-import { SigningPublicKey } from '@pragmatic-tech-ai/pragmatic-hive-protocol'
-import type { ClientRecord, EnrolledConsoleAddress, PlatformHiveRecord, PlatformTenantRecord } from './platform-records.js'
+import { ConsoleAddressOption, SigningPublicKey } from '@pragmatic-tech-ai/pragmatic-hive-protocol'
+import { PlatformHiveRecords, type ClientRecord, type EnrolledConsoleAddress, type PlatformHiveRecord, type PlatformTenantRecord } from './platform-records.js'
 
 /** What an enrolling hive is recorded with (PlatformDirectory.EnrolHive). */
 export interface EnrolledHiveInput
@@ -432,6 +432,29 @@ export class PlatformDirectory implements ITenantRecordSource
         const updated: PlatformHiveRecord = {
             ...hive, publicKey, keyId: SigningPublicKey.Parse(publicKey).KeyId, keyRotatedAt: this.Stamp(), previousPublicKey: hive.publicKey, previousKeyId: hive.keyId,
         }
+        await this.hives.Put(updated)
+        return updated
+    }
+
+    /**
+     * The hive reported the address its ingress is reached at (a direct hive-subdomain hive): it becomes the stored
+     * `consoleAddress.IngressAddress` the hive's DNS record follows. An unknown or left hive is `undefined`; a hive of any
+     * other console option, or an address the record already holds, is returned unchanged with nothing written. The
+     * record is re-read and written in one synchronous step, so no other change to the hive is lost.
+     */
+    public async SetHiveIngressAddress(id: string, address: string): Promise<PlatformHiveRecord | undefined>
+    {
+        const hive = this.hives.Get(id) as PlatformHiveRecord | undefined
+        if (hive === undefined || PlatformHiveRecords.HasLeft(hive))
+        {
+            return undefined
+        }
+        const console = hive.consoleAddress
+        if (console?.Option !== ConsoleAddressOption.HiveSubdomain || console.IngressAddress === address)
+        {
+            return hive
+        }
+        const updated: PlatformHiveRecord = { ...hive, consoleAddress: { ...console, IngressAddress: address } }
         await this.hives.Put(updated)
         return updated
     }

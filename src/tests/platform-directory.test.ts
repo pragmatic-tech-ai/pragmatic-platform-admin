@@ -1,4 +1,5 @@
 import { HiveLevel } from '@pragmatic-tech-ai/pragmatic-customer-api-contract'
+import { ConsoleAddressOption, SigningKeyPair } from '@pragmatic-tech-ai/pragmatic-hive-protocol'
 import type { PlatformHiveRecord } from '../platform-records.js'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -77,6 +78,16 @@ class DirectoryFixture
         await this.directory.RecordClient({ id: 'c1', displayName: 'C1' })
         await this.directory.CreateTenant({ id: 't1', clientId: 'c1', displayName: 'T1' })
         await this.directory.CreateHive({ id: 'h1', tenantId: 't1', displayName: 'H1', cluster: DirectoryFixture.Cluster(), registry: DirectoryFixture.Registry() })
+    }
+
+    /** A hive that enrolled itself at `option`, its console address stored as enrolment records it. */
+    public async EnrolHive(id: string, option: ConsoleAddressOption, ingress: string | null): Promise<void>
+    {
+        const key = SigningKeyPair.Generate().PublicKey
+        await this.directory.EnrolHive({
+            id, tenantId: 't1', level: HiveLevel.Enrolled, publicKey: key.ToJson(), keyId: key.KeyId, engineVersion: '0.1.0',
+            consoleAddress: { Option: option, Host: id + '.hives.pragmatic-tech.ai', IngressAddress: ingress }, enrolledBy: 'admin',
+        })
     }
 
     public async Dispose(): Promise<void>
@@ -497,6 +508,64 @@ test('SetTenantEmailDomains for an unknown tenant is UnknownTenantError', async 
     try
     {
         await assert.rejects(f.directory.SetTenantEmailDomains('nope', ['a.test']), UnknownTenantError)
+    }
+    finally
+    {
+        await f.Dispose()
+    }
+})
+
+test('SetHiveIngressAddress updates the stored ingress address of a hive-subdomain hive', async () =>
+{
+    const f = await DirectoryFixture.Create()
+    try
+    {
+        await f.Seed()
+        await f.EnrolHive('hdirect', ConsoleAddressOption.HiveSubdomain, '198.51.100.9')
+        const updated = await f.directory.SetHiveIngressAddress('hdirect', '203.0.113.7')
+        assert.equal(updated?.consoleAddress?.IngressAddress, '203.0.113.7')
+        assert.equal(f.directory.GetHive('hdirect')?.consoleAddress?.IngressAddress, '203.0.113.7')
+        assert.equal(f.directory.GetHive('hdirect')?.consoleAddress?.Host, 'hdirect.hives.pragmatic-tech.ai')
+        const again = await f.directory.SetHiveIngressAddress('hdirect', '203.0.113.7')
+        assert.equal(again?.consoleAddress?.IngressAddress, '203.0.113.7')
+    }
+    finally
+    {
+        await f.Dispose()
+    }
+})
+
+test('SetHiveIngressAddress leaves a relayed or own-domain hive unchanged', async () =>
+{
+    const f = await DirectoryFixture.Create()
+    try
+    {
+        await f.Seed()
+        await f.EnrolHive('hrelayed', ConsoleAddressOption.RelayedHiveSubdomain, null)
+        await f.EnrolHive('hown', ConsoleAddressOption.OwnDomain, null)
+        for (const id of ['hrelayed', 'hown'])
+        {
+            const result = await f.directory.SetHiveIngressAddress(id, '203.0.113.7')
+            assert.equal(result?.consoleAddress?.IngressAddress, null)
+            assert.equal(f.directory.GetHive(id)?.consoleAddress?.IngressAddress, null)
+        }
+    }
+    finally
+    {
+        await f.Dispose()
+    }
+})
+
+test('SetHiveIngressAddress returns undefined for an unknown or left hive', async () =>
+{
+    const f = await DirectoryFixture.Create()
+    try
+    {
+        await f.Seed()
+        assert.equal(await f.directory.SetHiveIngressAddress('hvnope', '203.0.113.7'), undefined)
+        await f.EnrolHive('hgone', ConsoleAddressOption.HiveSubdomain, '198.51.100.9')
+        await f.directory.MarkHiveLeft('hgone')
+        assert.equal(await f.directory.SetHiveIngressAddress('hgone', '203.0.113.7'), undefined)
     }
     finally
     {
