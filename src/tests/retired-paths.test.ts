@@ -25,6 +25,10 @@ class RetiredPathsGuard
     private static readonly TsSuffix = '.ts'
     private static readonly SelfName = 'retired-paths.test.ts'
     private static readonly SrcDir = 'src'
+    // The vendored tenant-plane tree is external code: before the fold-in it lived in node_modules, which
+    // ExcludedDirs already skips. The guard keeps platform-admin's OWN code off retired container paths; it
+    // does not re-litigate a vendored dependency's internals (retiring those is separate program work).
+    private static readonly VendoredDir = 'tenant-plane'
     private static readonly PackageJson = 'package.json'
     private static readonly DockerfileName = 'Dockerfile'
     private static readonly Utf8 = 'utf8'
@@ -63,6 +67,10 @@ class RetiredPathsGuard
     public static IsProduction(rel: string): boolean
     {
         const segments = rel.split(sep)
+        if (segments[0] === RetiredPathsGuard.SrcDir && segments[1] === RetiredPathsGuard.VendoredDir)
+        {
+            return false
+        }
         if (segments.some(s => RetiredPathsGuard.TestSegments.includes(s)))
         {
             return false
