@@ -8,6 +8,8 @@ import {
     AutomationCeiling,
     AutomationEndpoint,
     type AutomationGate,
+    type ActionProbe,
+    type ActionVariant,
     CacheControl,
     CatalogueConsole,
     ClaimsAuthorizer,
@@ -287,6 +289,13 @@ export class ControlPlaneHost
     private static readonly ActionChangePassword = 'platform.session.change-password'
     private static readonly ActionOperatorsCreate = 'platform.operators.create'
     private static readonly ActionOperatorsMutate = 'platform.operators.mutate'
+    // The per-mutation variants of POST /api/operators/:mutation (Lane C2). Every one is None: this route manages only the
+    // console's break-glass recovery accounts (RefusesStaff refuses every non-break-glass session), so each mutation is
+    // Bucket 1 (credentials) or Bucket 2 (controls). The split only makes the catalogue/policy/audit vocabulary exact.
+    private static readonly ActionOperatorsPasswordReset = 'platform.operators.password-reset'
+    private static readonly ActionOperatorsSetRole = 'platform.operators.set-role'
+    private static readonly ActionOperatorsSetDisabled = 'platform.operators.set-disabled'
+    private static readonly ActionOperatorsRevokeSessions = 'platform.operators.revoke-sessions'
     private static readonly ActionOperatorsSetStaffDisabled = 'platform.operators.set-staff-disabled'
     private static readonly ActionReleasesRefresh = 'platform.releases.refresh'
     private static readonly ActionReleasesWithdraw = 'platform.releases.withdraw'
@@ -345,6 +354,13 @@ export class ControlPlaneHost
     private static readonly RoleFullWire = 'full'
     private static readonly RoleReadOnlyWire = 'readonly'
     private static readonly OperatorRoles: ReadonlyMap<string, OperatorRole> = new Map([[ControlPlaneHost.RoleFullWire, OperatorRole.Full], [ControlPlaneHost.RoleReadOnlyWire, OperatorRole.ReadOnly]])
+    /** Each operator mutation and the catalogue variant id it carries (all None). */
+    private static readonly OperatorMutationActions: ReadonlyMap<OperatorMutation, string> = new Map([
+        [OperatorMutation.PasswordReset, ControlPlaneHost.ActionOperatorsPasswordReset],
+        [OperatorMutation.Role, ControlPlaneHost.ActionOperatorsSetRole],
+        [OperatorMutation.Disabled, ControlPlaneHost.ActionOperatorsSetDisabled],
+        [OperatorMutation.RevokeSessions, ControlPlaneHost.ActionOperatorsRevokeSessions],
+    ])
     /** `DELETE /api/hives/ID?force=true`: delete anyway, skipping the agent's removal from an unreachable cluster. */
     private static readonly ForceParam = 'force'
     private static readonly ForceValue = 'true'
@@ -562,7 +578,8 @@ export class ControlPlaneHost
         read(C.StaffOperatorsPath, ctx => this.HandleListStaffOperators(ctx), full)
         write(HttpMethod.Post, C.StaffOperatorDisabledPath, C.ActionOperatorsSetStaffDisabled, AutomationCeiling.None, ctx => this.HandleStaffOperatorDisabled(ctx))
         write(HttpMethod.Post, C.OperatorsPath, C.ActionOperatorsCreate, AutomationCeiling.None, ctx => this.HandleCreateOperator(ctx))
-        write(HttpMethod.Post, C.OperatorMutationPath, C.ActionOperatorsMutate, AutomationCeiling.None, ctx => this.HandleOperatorMutation(ctx))
+        // One route, one action per :mutation value: the fallback (an unknown value) stays platform.operators.mutate None.
+        table.Add({ Method: HttpMethod.Post, Pattern: C.OperatorMutationPath, Auth: RouteAuth.Session, AppRole: full, ActionId: C.ActionOperatorsMutate, Ceiling: AutomationCeiling.None, Variants: C.OperatorMutationVariants(), Handler: async ctx => { await this.HandleOperatorMutation(ctx) } })
         // Activity, releases, fleet-wide reads.
         read(C.ActivityPath, ctx => this.HandleActivity(ctx))
         read(C.ManifestsPath, ctx => ctx.WriteJson(C.StatusOk, [...this.options.Deployments.AllManifests()]))
@@ -634,6 +651,17 @@ export class ControlPlaneHost
             new AutomationEndpoint(this.options.Automation, { Console: CatalogueConsole.Platform, Resolver: { AppRole: full } }).Register(table)
         }
         return table
+    }
+
+    /** The per-mutation variants of the operators-mutate route: one per OperatorMutation value, keyed on the `:mutation`
+     *  path param, each the None-ceilinged variant id. The route's own id/ceiling is the fallback for an unknown value. */
+    private static OperatorMutationVariants(): readonly ActionVariant[]
+    {
+        return [...ControlPlaneHost.OperatorMutationActions].map(([mutation, actionId]) => ({
+            ActionId: actionId,
+            Ceiling: AutomationCeiling.None,
+            Applies: (probe: ActionProbe) => probe.Params.get(ControlPlaneHost.MutationParam) === mutation,
+        }))
     }
 
     /** The release-policy routes under `prefix` (a tenant's or, resolved to its tenant, a hive's); `area` is the policy
