@@ -3,9 +3,10 @@
 > Navigational map. Line numbers drift; trust the symbol names. Update this file when a seam below moves.
 
 The platform admin console, split out of pragmatic-server (`admin/control-plane/` → `src/`, `admin/portal/` →
-`portal/`, `environments/` → `src/environments/`). Shared code comes from pragmatic-shared packages:
-`pragmatic-tenant-plane` (the co-hosted tenant plane, the environment records, services and runtimes, the hive layer,
-the record stores; transitional until C5.3), `pragmatic-kube` (Kubernetes client), `pragmatic-release-toolkit`
+`portal/`, `environments/` → `src/environments/`). The co-hosted tenant plane (the environment records, services and
+runtimes, the hive layer, the record stores) is vendored in `src/tenant-plane/`, folded in from the retired
+`pragmatic-tenant-plane` package. Shared code comes from pragmatic-shared packages: `pragmatic-kube` (Kubernetes
+client), `pragmatic-release-toolkit`
 (release descriptors, signing and verification, OCI registry, closure check, descriptor CLI), `pragmatic-platform-link`
 (internal API, agent channel and desktop discovery contracts and hosts), `pragmatic-app-host`, the identity and realm
 packages. The console implements the plane's contracts (`IEnvironmentService`, `IGraphService`, `IIdpService`,

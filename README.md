@@ -2,8 +2,8 @@
 
 The platform admin console (`server.ts`, image `ghcr.io/pragmatic-tech-ai/pragmatic-platform-admin`): the operator
 plane (operators, clients, tenants, hives, the tenants' IdPs, email domains, releases), the release catalogue it
-imports signed platform releases into, and the co-hosted tenant plane (`pragmatic-tenant-plane`, transitional until
-C5.3). Its operator UI is `portal/`.
+imports signed platform releases into, and the co-hosted tenant plane (vendored in `src/tenant-plane/`, folded in from
+the retired `pragmatic-tenant-plane` package). Its operator UI is `portal/`.
 
 Split out of pragmatic-server (seed commit `chore: seed from pragmatic-server@2a2e8138`). Ports: 7000 (the operator
 listener) and 7001 (the internal listener, loopback or mesh only). `tests/descriptor-golden.test.ts` pins the component
