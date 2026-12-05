@@ -332,9 +332,11 @@ export class ControlPlaneServer
         })
         const usage = new ClientUsage(directory, emailDomains, [codes, hostedPlacements])
         const clientLock = new ClientLock()
+        // Who holds which hive names (C5.2): the customer API suggests and checks relayed labels against it.
+        const hiveNames = new HiveNameBook(directory, hostedPlacements)
         const customerApi = new PlatformCustomerApiService({
             Statements: entitlements, Directory: directory, Domains: emailDomains, Usage: usage, Lock: clientLock, Codes: codes, Placements: hostedPlacements,
-            Releases: deployments, Registrations: deployments, Reports: observations, Adverts: adverts, Intents: intentPublisher,
+            Releases: deployments, Registrations: deployments, Reports: observations, Adverts: adverts, Intents: intentPublisher, Names: hiveNames,
             Activity: new AuditTrail(audit, { MaxTargetLength: ControlPlaneHost.MaxAuditTargetLength }),
         })
         // One tenant session layer for the Owner password reset (which ends the Owner's sessions), over the console's own session tables.
@@ -351,7 +353,6 @@ export class ControlPlaneServer
         // signing key (the trust root every enrolled hive adopts).
         // Hive subdomains (C5.2): who holds which names, their DNS records and the ACME DNS-01 answers (the last two need the
         // zone's token; without it a start warning says hive DNS is off).
-        const hiveNames = new HiveNameBook(directory, hostedPlacements)
         const hiveDnsSettings = HiveDnsSettings.Of(process.env)
         const dnsApi = hiveDnsSettings === undefined ? undefined : new CloudflareDnsClient(hiveDnsSettings.TokenFile, hiveDnsSettings.ZoneId)
         if (hiveDnsSettings === undefined)

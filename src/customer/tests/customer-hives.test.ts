@@ -2,13 +2,14 @@ import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { SqlTestSessions } from '@pragmatic-tech-ai/pragmatic-realm-adapters/testing'
 import { CentralLoginSubject, EntitlementState } from '@pragmatic-tech-ai/pragmatic-entitlements-contract'
-import { CreateTenantRequest, CustomerApiError, CustomerErrorCode, HiveHealth, HiveLevel, LeaveHiveRequest, ListHivesRequest, NotEntitledReason, RequestEnvironmentRequest, RequestedEnvironmentPurpose, StartEnrolmentRequest } from '@pragmatic-tech-ai/pragmatic-customer-api-contract'
-import { CreateEnvironment, Intent, SignedEnvelope } from '@pragmatic-tech-ai/pragmatic-hive-protocol'
+import { CreateTenantRequest, CustomerApiError, CustomerErrorCode, HiveHealth, HiveLevel, LeaveHiveRequest, ListHivesRequest, NotEntitledReason, RequestEnvironmentRequest, RequestedEnvironmentPurpose, StartEnrolmentRequest, ConsoleAddressChoice, SuggestRelayedLabelRequest } from '@pragmatic-tech-ai/pragmatic-customer-api-contract'
+import { ConsoleAddress, CreateEnvironment, Intent, SignedEnvelope } from '@pragmatic-tech-ai/pragmatic-hive-protocol'
 import { IntentPublisher } from '../../intents/intent-publisher.js'
 import { EntitlementSamples } from '../../entitlements/tests/entitlement-samples.js'
 import { EnrolmentCodeIssuer } from '../../enrolment/enrolment-code-issuer.js'
 import { EnrolmentAgentKind } from '../../enrolment/enrolment-code-record.js'
 import { EngineInstallCommand } from '../../enrolment/engine-install-command.js'
+import { HiveNames } from '../../hive-names/hive-names.js'
 import { PlacementState } from '../../placement/placement-record.js'
 import { PlacementFailure } from '@pragmatic-tech-ai/pragmatic-hive-protocol'
 import { CustomerFixture, FakeDeployments } from './customer-fixture.js'
@@ -36,6 +37,13 @@ class HiveCases
     {
         return new StartEnrolmentRequest(EntitlementSamples.ClientId, HiveCases.TenantId, level)
     }
+
+    public static Relayed(label: string, level: HiveLevel = HiveLevel.Enrolled): StartEnrolmentRequest
+    {
+        return new StartEnrolmentRequest(EntitlementSamples.ClientId, HiveCases.TenantId, level, ConsoleAddressChoice.RelayedHiveSubdomain, label)
+    }
+
+    public static readonly Label = 'acme-main-7x2'
 
     public static async Code(work: Promise<unknown>): Promise<{ code: CustomerErrorCode, reason: NotEntitledReason | undefined }>
     {
@@ -79,6 +87,72 @@ describe('PlatformCustomerApiService: enrolment, hives, leave', () =>
             assert.equal((start.ExpiresAt as Date).getTime() - f.Clock.Now().getTime(), EnrolmentCodeIssuer.LifetimeMs)
             const redeemed = await f.Codes.Redeem(start.EnrolmentCode as string, { TenantId: C.TenantId, Level: HiveLevel.Enrolled, AgentKind: EnrolmentAgentKind.Hive })
             assert.equal(redeemed.issuedBy, S.Admin().Key)
+        })
+
+        it(`${backend}: suggests a label that is not already held`, async () =>
+        {
+            const f = await CustomerFixture.Open(await makeSession())
+            await C.Ready(f)
+            await f.RelayedHive('held-hive', C.TenantId, C.TenantId)
+            const request = new SuggestRelayedLabelRequest(S.ClientId, C.TenantId)
+            const labels = new Set<string>()
+            for (let i = 0; i < 8; i++)
+            {
+                const suggested = (await f.Service().SuggestRelayedLabel(S.Admin(), request)).Label
+                assert.match(suggested, /^acme-main-[a-z2-7]{4}$/)
+                assert.equal(f.Parts.Names.Collides(HiveNames.OfHost(ConsoleAddress.SubdomainOf(suggested))), false)
+                labels.add(suggested)
+            }
+            assert.ok(labels.size > 1, 'the suggestions are not one fixed label')
+            assert.equal(f.Codes.OutstandingFor(S.ClientId, f.Clock.Now()), 0, 'a suggestion issues no code')
+            assert.equal(f.Placements.OpenFor(S.ClientId).length, 0, 'and reserves nothing')
+        })
+
+        it(`${backend}: the suggest route is for a client admin and a tenant of the client`, async () =>
+        {
+            const f = await CustomerFixture.Open(await makeSession())
+            await C.Ready(f)
+            assert.equal((await C.Code(f.Service().SuggestRelayedLabel(CustomerFixture.Stranger, new SuggestRelayedLabelRequest(S.ClientId, C.TenantId)))).code, CustomerErrorCode.NotAdminOfClient)
+            assert.equal((await C.Code(f.Service().SuggestRelayedLabel(S.Admin(), new SuggestRelayedLabelRequest(S.ClientId, 'nobody')))).code, CustomerErrorCode.UnknownTenant)
+        })
+
+        it(`${backend}: starts a relayed enrolment with the relayed install command`, async () =>
+        {
+            const f = await CustomerFixture.Open(await makeSession())
+            await C.Ready(f, C.TwoHives)
+            const start = await f.Service().StartEnrolment(S.Admin(), C.Relayed(C.Label))
+            assert.equal(start.InstallCommand, EngineInstallCommand.Relayed(HiveLevel.Enrolled, FakeDeployments.Release, C.TenantId, C.Label))
+            assert.match(start.InstallCommand ?? '', /console\.address=relayed-hive-subdomain/)
+            assert.match(start.EnrolmentCode ?? '', EnrolmentCodeIssuer.CodePattern)
+            const delegated = await f.Service().StartEnrolment(S.Admin(), C.Relayed(C.Label, HiveLevel.Delegated))
+            assert.equal(delegated.Level, HiveLevel.Delegated)
+        })
+
+        it(`${backend}: refuses StartEnrolment when the relayed label is taken`, async () =>
+        {
+            const f = await CustomerFixture.Open(await makeSession())
+            await C.Ready(f, C.TwoHives)
+            await f.RelayedHive('held-hive', C.TenantId, C.Label)
+            const outstanding = f.Codes.OutstandingFor(S.ClientId, f.Clock.Now())
+            assert.equal((await C.Code(f.Service().StartEnrolment(S.Admin(), C.Relayed(C.Label)))).code, CustomerErrorCode.LabelTaken)
+            // The sign-in name of a held hive is taken too: another label may not equal `<held>-idp`.
+            assert.equal((await C.Code(f.Service().StartEnrolment(S.Admin(), C.Relayed(C.Label + '-idp')))).code, CustomerErrorCode.LabelTaken)
+            assert.equal(f.Codes.OutstandingFor(S.ClientId, f.Clock.Now()), outstanding, 'no code was issued')
+        })
+
+        it(`${backend}: a relayed label that leaves no room for its sign-in name is invalid-request`, async () =>
+        {
+            const f = await CustomerFixture.Open(await makeSession())
+            await C.Ready(f)
+            assert.equal((await C.Code(f.Service().StartEnrolment(S.Admin(), C.Relayed('a'.repeat(60))))).code, CustomerErrorCode.InvalidRequest)
+        })
+
+        it(`${backend}: a relayed pick is for an Enrolled or Delegated hive`, async () =>
+        {
+            const f = await CustomerFixture.Open(await makeSession())
+            await C.Ready(f)
+            assert.equal((await C.Code(f.Service().StartEnrolment(S.Admin(), C.Relayed(C.Label, HiveLevel.Hosted)))).code, CustomerErrorCode.InvalidRequest)
+            assert.equal((await C.Code(f.Service().StartEnrolment(S.Admin(), C.Relayed(C.Label, HiveLevel.Standalone)))).code, CustomerErrorCode.InvalidRequest)
         })
 
         it(`${backend}: start-enrolment hosted answers a placement id and records a requested placement`, async () =>

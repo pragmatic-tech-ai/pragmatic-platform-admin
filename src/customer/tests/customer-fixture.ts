@@ -21,8 +21,9 @@ import { EnrolmentCodeRegistry } from '../../enrolment/enrolment-code-record.js'
 import { PlacementRegistry } from '../../placement/placement-registry.js'
 import { PlacementStore } from '../../placement/placement-record.js'
 import { HiveObservationRegistry } from '../../hive-observation-record.js'
-import { EnvelopeSigner, Participant, SigningKeyPair, SystemProtocolClock, ConsoleAddressOption } from '@pragmatic-tech-ai/pragmatic-hive-protocol'
+import { EnvelopeSigner, Participant, SigningKeyPair, SystemProtocolClock, ConsoleAddress, ConsoleAddressOption } from '@pragmatic-tech-ai/pragmatic-hive-protocol'
 import { HiveLevel } from '@pragmatic-tech-ai/pragmatic-customer-api-contract'
+import { HiveNameBook } from '../../hive-names/hive-names.js'
 import { IntentOutbox } from '../../intents/intent-outbox.js'
 import { IntentPublisher } from '../../intents/intent-publisher.js'
 import { IntentStore } from '../../intents/intent-record.js'
@@ -142,7 +143,7 @@ export class CustomerFixture
         const activity = new FakeActivity()
         const parts: CustomerApiServiceParts = {
             Statements: sink, Directory: directory, Domains: domains, Usage: usage, Lock: lock, Codes: codes, Placements: placements,
-            Releases: deployments, Registrations: deployments, Reports: observations, Adverts: adverts, Intents: publisher, Activity: activity, Now: now,
+            Releases: deployments, Registrations: deployments, Reports: observations, Adverts: adverts, Intents: publisher, Names: new HiveNameBook(directory, placements), Activity: activity, Now: now,
         }
         return new CustomerFixture(sink, directory, domains, adverts, txt, usage, lock, codes, placements, observations, deployments, clock, activity, intents, parts)
     }
@@ -161,6 +162,16 @@ export class CustomerFixture
     public async Hive(id: string, tenantId: string): Promise<void>
     {
         await this.Directory.CreateHive({ id, tenantId, displayName: CustomerFixture.HiveDisplayName, cluster: { backend: HiveBackend.Local, mode: InfraMode.Attach }, registry: { mode: InfraMode.Attach } })
+    }
+
+    /** A relayed-subdomain hive of `tenantId` that holds `label` (and its sign-in name). */
+    public async RelayedHive(id: string, tenantId: string, label: string): Promise<void>
+    {
+        const key = SigningKeyPair.Generate().PublicKey
+        await this.Directory.EnrolHive({
+            id, tenantId, level: HiveLevel.Enrolled, publicKey: key.ToJson(), keyId: key.KeyId, engineVersion: CustomerFixture.EngineVersion,
+            consoleAddress: { Option: ConsoleAddressOption.RelayedHiveSubdomain, Host: ConsoleAddress.SubdomainOf(label), IngressAddress: null }, enrolledBy: CustomerFixture.EnrolledBy,
+        })
     }
 
     /** A hive that enrolled itself by its key at `level` (C3.3), so it takes intents when Enrolled or Delegated. */
