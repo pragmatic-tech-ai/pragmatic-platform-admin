@@ -87,7 +87,7 @@ import { OperatorIdentity } from './operator-identity.js'
 import { IdpRegistry } from './idp-registry.js'
 import { IdpService } from './idp-service.js'
 import { TenantProvisioningService } from './tenant-provisioning-service.js'
-import { AuditTrail, OidcRelyingParty } from '@pragmatic-tech-ai/pragmatic-app-host'
+import { AuditTrail, AutomationGate, OidcRelyingParty } from '@pragmatic-tech-ai/pragmatic-app-host'
 import { ControlPlaneRoles, ControlPlaneStart, type IControlPlaneListenerStarts } from './control-plane-role.js'
 import { ReleaseCatalogConfig, type IReleaseServices } from './release/release-catalog-config.js'
 import { PlatformReleaseCountersigner, type IReleaseCountersigner } from './release/release-countersigner.js'
@@ -230,6 +230,10 @@ export class ControlPlaneServer
         // Off unless the operator sign-in realm is configured (the realm that issues the coordinator's service account).
         const serviceBearerSettings = OperatorServiceBearerSettings.Of(process.env, operatorOidc)
         const serviceBearer = serviceBearerSettings === undefined ? undefined : new OperatorServiceBearer(serviceBearerSettings)
+        // The automation gate (Lane C2) is always wired: it governs every service-principal request on a catalogued route
+        // (run / refuse-and-point / queue / redeem) and is inert for human sessions. When no service bearer is configured no
+        // service session can exist, so it simply never fires. Its policy + approval stores are this console's own database.
+        const automation = new AutomationGate(await database.AutomationPolicies(), await database.Approvals())
         const masterKey = MasterKeyFile.Load(opts.masterKeyFile)
         const signatures = await database.Signatures()
         // Secrets sealed under the master key: console keys, the dev CA, and the hosted clusters' credentials (C5.1), which the
@@ -380,7 +384,7 @@ export class ControlPlaneServer
             Discovery: discovery,
             Adverts: adverts, Approvals: approvals, EmailDomains: emailDomains, Releases: releases?.Refresher,
             OperatorSignIn: staffSignIn?.SignIn, StaffOperators: staffSignIn?.Directory,
-            ServiceBearer: serviceBearer,
+            ServiceBearer: serviceBearer, Automation: automation,
             Entitlements: new OperatorEntitlementGate(entitlements, usage, clientLock),
             Hosts: new HostRoutes(hostRegistry, hostedPlacements, codes),
             Intents: new OperatorIntentRoutes(intentPublisher, intents, deployments), Registry: new RegistryOperatorRoutes(directory),

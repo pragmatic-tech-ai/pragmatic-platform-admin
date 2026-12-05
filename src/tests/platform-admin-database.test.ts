@@ -67,6 +67,9 @@ describe('PlatformAdminDatabase', () =>
                 const repositories = await database.SessionRepositories()
                 assert.ok(repositories.Sessions && repositories.Tickets && repositories.Throttles)
                 assert.deepEqual(await (await database.Audit()).Recent(1), [])
+                // The Lane C1 automation stores (one row policy, the approval queue): their migrations run once too.
+                assert.ok(await database.AutomationPolicies())
+                assert.ok(await database.Approvals())
                 await database.Close()
             }
         })

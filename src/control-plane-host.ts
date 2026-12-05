@@ -6,7 +6,10 @@ import {
     AppHostConfig,
     AuditTrail,
     AutomationCeiling,
+    AutomationEndpoint,
+    type AutomationGate,
     CacheControl,
+    CatalogueConsole,
     ClaimsAuthorizer,
     HttpMethod,
     JsonApi,
@@ -191,6 +194,12 @@ export interface ControlPlaneHostOptions
      *  session (`agent:<id>`). Undefined: the console takes no service bearer and behaves exactly as before (only the
      *  cookie signs principals in); the automation-ceiling wall governs service principals only, so it is inert then. */
     ServiceBearer?: OperatorServiceBearer
+    /** The Lane C1 automation gate (built from the console's policy + approval stores). When set, the gate governs every
+     *  service-principal request on a catalogued route (run / refuse-and-point / queue / redeem) and the AutomationEndpoint
+     *  (the catalogue, the runtime policy + kill switch, the approval queue) mounts under /api/automation. In production the
+     *  server always wires it; it is optional here only so existing unit tests construct the host unchanged. It never touches
+     *  a human session. */
+    Automation?: AutomationGate
 }
 
 /**
@@ -455,6 +464,9 @@ export class ControlPlaneHost
             Problems: new ControlPlaneProblems(),
             DenialLimiter: this.options.DenialLimiter ?? this.sessions.Denials,
             Tickets: this.sessions.Tickets,
+            // The automation gate governs service-principal requests on catalogued routes; absent, the B2 ceiling wall
+            // stands alone (only Autonomous runs). AppHost asserts catalogue completeness in its constructor when it is set.
+            ...(this.options.Automation === undefined ? {} : { Automation: this.options.Automation }),
         })
         await appHost.Listen(port, host)
         this.appHost = appHost
@@ -614,6 +626,13 @@ export class ControlPlaneHost
         read(C.GraphPath, async ctx => ctx.WriteJson(C.StatusOk, await this.options.Graphs.Get(ctx.Param(C.EnvParam), ctx.Param(C.GraphParam))))
         write(HttpMethod.Delete, C.GraphPath, C.ActionGraphsDelete, AutomationCeiling.Supervised, ctx => this.HandleDeleteGraph(ctx))
         write(HttpMethod.Post, C.PromotePath, C.ActionGraphsPromote, AutomationCeiling.Supervised, ctx => this.HandlePromote(ctx))
+        // Automation surface (Lane C2): the action catalogue, the runtime policy + kill switch and the approval queue, over
+        // this console's gate. Its policy-set / approve / refuse mutations are catalogued None (Bucket 2), so the gate keeps
+        // every service principal out of them; the owner manages them from an operator.full human session.
+        if (this.options.Automation !== undefined)
+        {
+            new AutomationEndpoint(this.options.Automation, { Console: CatalogueConsole.Platform, Resolver: { AppRole: full } }).Register(table)
+        }
         return table
     }
 
