@@ -37,6 +37,8 @@ export class AutomationPageViewModel extends PortalPageViewModel
     private static readonly TicketMaxMs = 7 * 24 * 60 * 60 * 1000
     private static readonly PendingMinMs = 60 * 60 * 1000
     private static readonly PendingMaxMs = 30 * 24 * 60 * 60 * 1000
+    private static readonly DefaultTicketMs = 24 * 60 * 60 * 1000
+    private static readonly DefaultPendingMs = 7 * 24 * 60 * 60 * 1000
     private static readonly StarPrincipal = '*'
     private static readonly EnabledProperty = 'Enabled'
     private static readonly EnabledLabelProperty = 'EnabledLabel'
@@ -63,6 +65,9 @@ export class AutomationPageViewModel extends PortalPageViewModel
     private pending = new LifetimeInputViewModel(AutomationPageViewModel.PendingMinMs, AutomationPageViewModel.PendingMaxMs)
     private enabled = true
     private footerLabel = AutomationPageViewModel.NoText
+    // The policy as last loaded (its lifetimes and settings are valid): the kill switch persists against this, so it is
+    // never blocked by unsaved form edits.
+    private loaded: AutomationPolicyDto = { schema: AutomationPageViewModel.SchemaVersion, enabled: true, settings: [], ticketLifetimeMs: AutomationPageViewModel.DefaultTicketMs, pendingLifetimeMs: AutomationPageViewModel.DefaultPendingMs }
 
     public constructor(session: PortalSessionService, private readonly section: AutomationSectionService)
     {
@@ -176,6 +181,7 @@ export class AutomationPageViewModel extends PortalPageViewModel
             }
             group.Rows.Add(row)
         }
+        this.loaded = policy
         this.Apply(policy)
         this.SetEnabled(policy.enabled)
         this.ticket = LifetimeInputViewModel.FromMs(AutomationPageViewModel.TicketMinMs, AutomationPageViewModel.TicketMaxMs, policy.ticketLifetimeMs)
@@ -205,18 +211,45 @@ export class AutomationPageViewModel extends PortalPageViewModel
         }
     }
 
+    // The kill switch is an emergency control: it persists immediately against the last-loaded (valid) policy, so it is
+    // never blocked by an unsaved out-of-range lifetime or other form edits (the Save button persists those). Turning it
+    // off is confirmed first.
     private async ToggleEnabled(): Promise<void>
     {
-        if (!this.enabled)
+        const next = !this.enabled
+        if (!next)
         {
-            this.SetEnabled(true)
-            return
+            const dialog = new KillSwitchConfirmDialogViewModel(this.Session, this.RequireDialogs())
+            if (await dialog.Open(AutomationPageViewModel.ApproveTitle) !== true)
+            {
+                return
+            }
         }
-        const dialog = new KillSwitchConfirmDialogViewModel(this.Session, this.RequireDialogs())
-        if (await dialog.Open(AutomationPageViewModel.ApproveTitle) === true)
+        this.SetEnabled(next)
+        await this.PersistEnabled(next)
+    }
+
+    private async PersistEnabled(enabled: boolean): Promise<void>
+    {
+        this.ClearProblems()
+        try
         {
-            this.SetEnabled(false)
+            await this.Session.Client.SaveAutomationPolicy({ ...this.loaded, enabled })
         }
+        catch (e)
+        {
+            if (e instanceof AutomationPolicyRejected)
+            {
+                for (const problem of e.Problems)
+                {
+                    this.problems.Add(problem)
+                }
+                this.RaiseProblems()
+                return
+            }
+            throw e
+        }
+        await this.Refresh()
     }
 
     private async Save(): Promise<void>

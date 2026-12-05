@@ -92,6 +92,7 @@ export class AutomationActionRowViewModel extends Observable
     private static readonly IsExpandedProperty = 'IsExpanded'
     private static readonly NewPrincipal = ''
     private static readonly CeilingPrefix = 'Ceiling: '
+    private static readonly StarPrincipal = '*'
 
     private readonly settingOptions = new ObservableCollection<OptionViewModel<string>>()
     private readonly overrides = new ObservableCollection<PrincipalOverrideViewModel>()
@@ -220,7 +221,7 @@ export class AutomationActionRowViewModel extends Observable
         const settings: AutomationSettingDto[] = []
         if (this.StarLevel !== AutomationLevels.DefaultValue)
         {
-            settings.push({ action: this.Action, principal: '*', level: this.StarLevel })
+            settings.push({ action: this.Action, principal: AutomationActionRowViewModel.StarPrincipal, level: this.StarLevel })
         }
         for (const override of this.overrides.ToArray())
         {

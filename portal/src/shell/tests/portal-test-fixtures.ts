@@ -1110,6 +1110,8 @@ export class FakeControlPlane
             throw this.SavePolicyFailure
         }
         this.SavedPolicy = policy
+        // A reload after a save reflects it (as the server would persist it).
+        this.PolicyDoc = policy
     }
 
     public AsClient(): ControlPlaneClient

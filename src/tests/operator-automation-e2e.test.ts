@@ -59,6 +59,7 @@ class Fixture
     public static readonly ApproveSuffix = '/approve'
     public static readonly RefuseSuffix = '/refuse'
     public static readonly HivesPath = '/api/hives'
+    public static readonly ProvisionPath = '/api/provision'
     public static readonly ApprovalHeader = 'pragmatic-approval'
     public static readonly CredentialRefField = 'credentialRef'
     public static readonly RegistryField = 'registry'
@@ -261,5 +262,22 @@ describe('platform-admin automation model (service principal end-to-end)', () =>
         const preview = (JSON.parse(view.body) as { preview: string }).preview
         assert.doesNotMatch(preview, /super-secret-ref/, 'the credential reference is never in the preview')
         assert.match(preview, /\[sensitive\]/, 'the registry field is masked')
+    })
+
+    it("scenario 7b — provision's nested credential reference is redacted under the Sensitive 'hive' field", async () =>
+    {
+        const bearer = await F.Bearer()
+        const queued = await F.Send('POST', C.ProvisionPath, bearer, {
+            client: { existing: true, id: 'acme' },
+            tenant: { existing: true, id: 't1' },
+            hive: { id: 'h1', displayName: 'Hive One', cluster: { backend: 'kind', mode: 'in-cluster' }, registry: { mode: 'pull-through', endpoint: 'reg.example', [C.CredentialRefField]: 'super-secret-ref' } },
+        })
+        assert.equal(queued.status, 202)
+        const id = (JSON.parse(queued.body) as { approval: { id: string } }).approval.id
+        const view = await F.Send('GET', C.ApprovalsPath + id, bearer)
+        assert.equal(view.status, 200)
+        const preview = (JSON.parse(view.body) as { preview: string }).preview
+        assert.doesNotMatch(preview, /super-secret-ref/, 'the nested credential reference is never in the preview')
+        assert.match(preview, /\[sensitive\]/, 'the hive field is masked')
     })
 })

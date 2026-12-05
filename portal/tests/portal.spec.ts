@@ -1342,19 +1342,16 @@ test.describe('admin portal', () =>
         await page.goto(base)
         await expect(PortalSteps.Text(page, PortalText.FleetSubtitle)).toBeVisible()
         await PortalSteps.OpenSection(page, RailEntry.Automation)
-        // Off: confirm, wait for the switch to read off (the toggle command has settled), then save.
+        // Off: the kill switch is an emergency control, so confirming it persists immediately (no separate Save).
         await PortalSteps.RealClickLowest(page, PortalText.TurnOffLabel)
         await expect(page.getByText(PortalText.KillSwitchDialogStart).filter({ visible: true }).first()).toBeVisible()
         await PortalSteps.RealClickLowest(page, PortalText.TurnOffLabel)
-        await expect(PortalSteps.Visible(page, PortalText.TurnOnLabel)).toBeVisible()
-        await PortalSteps.RealClick(page, PortalText.SaveLabel)
         await expect.poll(() => (fake.Find('PUT', FakeControlPlane.AutomationPolicyPath)?.body as { enabled?: boolean } | undefined)?.enabled).toBe(false)
-        // On again: no confirmation; wait for the switch to read on, then save.
+        // On again: no confirmation; the reloaded switch reads off, clicking it persists enabled true.
         await expect(PortalSteps.Visible(page, PortalText.TurnOnLabel)).toBeVisible()
         await PortalSteps.RealClick(page, PortalText.TurnOnLabel)
-        await expect(PortalSteps.Visible(page, PortalText.TurnOffLabel)).toBeVisible()
-        await PortalSteps.RealClick(page, PortalText.SaveLabel)
         await expect.poll(() => (fake.Calls.filter(c => c.method === 'PUT' && c.path === FakeControlPlane.AutomationPolicyPath).pop()?.body as { enabled?: boolean } | undefined)?.enabled).toBe(true)
+        await expect(PortalSteps.Visible(page, PortalText.TurnOffLabel)).toBeVisible()
         await PortalSteps.ExpectNoBrokenText(page)
     })
 

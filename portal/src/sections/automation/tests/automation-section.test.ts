@@ -97,7 +97,7 @@ describe('Automation section', () =>
         assert.equal(page.SaveCommand.CanExecute(), false)
     })
 
-    it('turning the kill switch off asks for confirmation, then saves the document with enabled false', async () =>
+    it('turning the kill switch off asks for confirmation, then persists the policy with enabled false', async () =>
     {
         const fx = new Fixture()
         const page = await fx.Load()
@@ -107,10 +107,38 @@ describe('Automation section', () =>
         assert.ok(fx.Dialogs.Last instanceof KillSwitchConfirmDialogViewModel)
         ;(fx.Dialogs.Last as KillSwitchConfirmDialogViewModel).ConfirmCommand.Execute()
         await Tick.Settle()
-        assert.equal(page.Enabled, false)
-        page.SaveCommand.Execute()
-        await Tick.Settle()
         assert.equal(fx.Api.SavedPolicy?.enabled, false)
+        assert.equal(page.Enabled, false)
+    })
+
+    it('cancelling the kill-switch confirmation leaves automation enabled and saves nothing', async () =>
+    {
+        const fx = new Fixture()
+        const page = await fx.Load()
+        page.ToggleEnabledCommand.Execute()
+        await Tick.Settle()
+        ;(fx.Dialogs.Last as KillSwitchConfirmDialogViewModel).CancelCommand.Execute()
+        await Tick.Settle()
+        assert.equal(page.Enabled, true)
+        assert.equal(fx.Api.SavedPolicy, undefined)
+    })
+
+    it('the kill switch persists immediately, even when a lifetime field is out of range (emergency control)', async () =>
+    {
+        const fx = new Fixture()
+        const page = await fx.Load()
+        // An out-of-range ticket lifetime blocks the settings Save...
+        page.TicketLifetime.Unit = LifetimeInputViewModel.Days
+        page.TicketLifetime.Value = 8
+        assert.equal(page.SaveCommand.CanExecute(), false)
+        // ...but turning automation off must still go through.
+        page.ToggleEnabledCommand.Execute()
+        await Tick.Settle()
+        assert.ok(fx.Dialogs.Last instanceof KillSwitchConfirmDialogViewModel)
+        ;(fx.Dialogs.Last as KillSwitchConfirmDialogViewModel).ConfirmCommand.Execute()
+        await Tick.Settle()
+        assert.equal(fx.Api.SavedPolicy?.enabled, false, 'automation was disabled')
+        assert.equal(fx.Api.SavedPolicy?.ticketLifetimeMs, 86400000, 'the kill switch used the loaded valid lifetime, not the invalid form value')
     })
 
     it('shows every problem of a rejected save', async () =>
