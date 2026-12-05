@@ -2,7 +2,7 @@ import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { SqlTestSessions } from '@pragmatic-tech-ai/pragmatic-realm-adapters/testing'
 import { CentralLoginSubject, EntitlementState } from '@pragmatic-tech-ai/pragmatic-entitlements-contract'
-import { CreateTenantRequest, CustomerApiError, CustomerErrorCode, HiveHealth, HiveLevel, LeaveHiveRequest, ListHivesRequest, NotEntitledReason, RequestEnvironmentRequest, RequestedEnvironmentPurpose, StartEnrolmentRequest, ConsoleAddressChoice, SuggestRelayedLabelRequest } from '@pragmatic-tech-ai/pragmatic-customer-api-contract'
+import { CreateTenantRequest, RelayedLabels, CustomerApiError, CustomerErrorCode, HiveHealth, HiveLevel, LeaveHiveRequest, ListHivesRequest, NotEntitledReason, RequestEnvironmentRequest, RequestedEnvironmentPurpose, StartEnrolmentRequest, ConsoleAddressChoice, SuggestRelayedLabelRequest } from '@pragmatic-tech-ai/pragmatic-customer-api-contract'
 import { ConsoleAddress, CreateEnvironment, Intent, SignedEnvelope } from '@pragmatic-tech-ai/pragmatic-hive-protocol'
 import { IntentPublisher } from '../../intents/intent-publisher.js'
 import { EntitlementSamples } from '../../entitlements/tests/entitlement-samples.js'
@@ -200,12 +200,44 @@ describe('PlatformCustomerApiService: enrolment, hives, leave', () =>
             assert.equal((await C.Code(stuck.SuggestRelayedLabel(S.Admin(), request))).code, CustomerErrorCode.Unavailable)
         })
 
-        it(`${backend}: a suggestion is never a reserved label`, async () =>
+        it(`${backend}: a tenant whose id starts with a reserved word still gets a usable, non-reserved suggestion`, async () =>
         {
             const f = await CustomerFixture.Open(await makeSession())
-            await C.Ready(f, { 'tenants': 2, 'hives': 2, 'verified-domains': 1 })
-            await f.Service().CreateTenant(S.Admin(), new CreateTenantRequest(S.ClientId, 'support-co', 'Support Co'))
-            assert.equal((await C.Code(f.Service().SuggestRelayedLabel(S.Admin(), new SuggestRelayedLabelRequest(S.ClientId, 'support-co')))).code, CustomerErrorCode.Unavailable)
+            await C.Ready(f, { 'tenants': 3, 'hives': 2, 'verified-domains': 1 })
+            for (const tenant of ['support-co', 'test-lab'])
+            {
+                await f.Service().CreateTenant(S.Admin(), new CreateTenantRequest(S.ClientId, tenant, tenant))
+                const suggested = (await f.Service().SuggestRelayedLabel(S.Admin(), new SuggestRelayedLabelRequest(S.ClientId, tenant))).Label
+                assert.match(suggested, /^hive-[a-z2-7]{4}$/, tenant)
+                assert.equal(RelayedLabels.Accepts(suggested), true)
+                assert.equal(f.Parts.Names.Collides(HiveNames.OfHost(ConsoleAddress.SubdomainOf(suggested))), false)
+            }
+        })
+
+        it(`${backend}: two clients starting a relayed enrolment for one label at once: exactly one succeeds, the other is label-taken`, async () =>
+        {
+            const f = await CustomerFixture.Open(await makeSession())
+            await C.Ready(f)
+            await f.State(S.Statement(1, { ClientId: C.OtherClient }))
+            await f.Service().CreateTenant(S.Admin(), new CreateTenantRequest(C.OtherClient, C.OtherTenant, C.OtherTenant))
+            // Labels are global; the section that checks a label and issues its code is one at a time across clients (this console is one process).
+            // The short gap while a code is being spent and the hive recorded stays covered by the enrolment-time name check.
+            // Issuing a code is slowed down so both requests pass their label check before either code exists, were they not serialised.
+            const slow = Object.assign(Object.create(f.Codes) as typeof f.Codes, {
+                Issue: async (request: Parameters<typeof f.Codes.Issue>[0]) =>
+                {
+                    await new Promise(resolve => setTimeout(resolve, 25))
+                    return f.Codes.Issue(request)
+                },
+            })
+            const service = new PlatformCustomerApiService({ ...f.Parts, Codes: slow })
+            const results = await Promise.allSettled([
+                service.StartEnrolment(S.Admin(), C.Relayed('shared-label')),
+                service.StartEnrolment(S.Admin(), new StartEnrolmentRequest(C.OtherClient, C.OtherTenant, HiveLevel.Enrolled, ConsoleAddressChoice.RelayedHiveSubdomain, 'shared-label')),
+            ])
+            assert.deepEqual(results.map(r => r.status).sort(), ['fulfilled', 'rejected'])
+            const refused = results.find(r => r.status === 'rejected') as PromiseRejectedResult
+            assert.ok(refused.reason instanceof CustomerApiError && refused.reason.CustomerCode === CustomerErrorCode.LabelTaken, String(refused.reason))
         })
 
         it(`${backend}: a relayed pick is for an Enrolled or Delegated hive`, async () =>

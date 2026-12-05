@@ -9,7 +9,7 @@ import { DomainNotClaimedError, DomainVerificationUnavailableError, DomainVerify
 import type { IClientStatements } from '../entitlements/client-statements.js'
 import { RecordExistsError, UnknownClientError, UnknownTenantError, type PlatformDirectory } from '../platform-directory.js'
 import { DomainTakenError, type PlatformEmailDomains } from '../platform-email-domains.js'
-import { ClientLockTimeoutError, type ClientLock } from './client-lock.js'
+import { ClientLock, ClientLockTimeoutError } from './client-lock.js'
 import type { ClientUsage } from './client-usage.js'
 import { HiveViews } from './hive-views.js'
 import { EngineInstallCommand, InvalidInstallLabelError, InvalidInstallReleaseError, InvalidInstallTenantError } from '../enrolment/engine-install-command.js'
@@ -107,6 +107,9 @@ export class PlatformCustomerApiService implements ICustomerApiService
     private static readonly HostedLeftPrefix = 'customer left hosted hive '
     private static readonly HostedLeftSuffix = ': cluster still placed, remove it (C5.1 automates this)'
     private static readonly StatusOk = 200
+    private static readonly LabelLockKey = 'relayed-labels'
+    /** Used instead of the tenant id when the tenant id starts with a reserved word (so a suggestion is never reserved). Not itself reserved. */
+    private static readonly NeutralPrefix = 'hive'
     private static readonly LabelAlphabet = 'abcdefghijklmnopqrstuvwxyz234567'
     private static readonly LabelCharacters = 4
     private static readonly LabelSeparator = '-'
@@ -118,6 +121,8 @@ export class PlatformCustomerApiService implements ICustomerApiService
         [IntentRefusal.TooManyOpen, CustomerErrorCode.RateLimited],
         [IntentRefusal.ConflictingRequest, CustomerErrorCode.InvalidRequest],
     ])
+
+    private readonly labelLock = new ClientLock()
 
     public constructor(protected readonly parts: CustomerApiServiceParts)
     {
@@ -210,12 +215,21 @@ export class PlatformCustomerApiService implements ICustomerApiService
                 PlatformCustomerApiService.RequireOwnDomain(request)
                 return EnrolmentStart.Hosted((await this.parts.Placements.Request(request.ClientId, request.TenantId, customer.Key)).id)
             }
-            const command = request.ConsoleAddress === ConsoleAddressChoice.RelayedHiveSubdomain
-                ? this.RelayedInstallCommandFor(request.TenantId, request.Level as HiveLevel.Enrolled | HiveLevel.Delegated, request.Label)
-                : this.InstallCommandFor(request.TenantId, request.Level)
-            const code = await this.parts.Codes.Issue({ ClientId: request.ClientId, TenantId: request.TenantId, Level: request.Level, AgentKind: EnrolmentAgentKind.Hive, IssuedBy: customer.Key, ...(request.Label === null ? {} : { Label: request.Label }) })
-            return EnrolmentStart.Connected(request.Level as HiveLevel.Enrolled | HiveLevel.Delegated, command, code.Code, code.ExpiresAt)
+            if (request.ConsoleAddress === ConsoleAddressChoice.RelayedHiveSubdomain)
+            {
+                // Labels are global but this lock is per client: the label check and the code that holds it run one at a time across
+                // clients. The console is one process, so an in-process lock is the whole guard. The short gap while a code is spent and
+                // its hive recorded stays covered by the enrolment-time name check (HiveEnrolmentHandler, code unspent on a collision).
+                return await this.labelLock.Run(PlatformCustomerApiService.LabelLockKey, () => this.IssueConnected(customer, request, this.RelayedInstallCommandFor(request.TenantId, request.Level as HiveLevel.Enrolled | HiveLevel.Delegated, request.Label)))
+            }
+            return await this.IssueConnected(customer, request, this.InstallCommandFor(request.TenantId, request.Level))
         })
+    }
+
+    private async IssueConnected(customer: CentralLoginSubject, request: StartEnrolmentRequest, command: string): Promise<EnrolmentStart>
+    {
+        const code = await this.parts.Codes.Issue({ ClientId: request.ClientId, TenantId: request.TenantId, Level: request.Level, AgentKind: EnrolmentAgentKind.Hive, IssuedBy: customer.Key, ...(request.Label === null ? {} : { Label: request.Label }) })
+        return EnrolmentStart.Connected(request.Level as HiveLevel.Enrolled | HiveLevel.Delegated, command, code.Code, code.ExpiresAt)
     }
 
     /**
@@ -228,6 +242,7 @@ export class PlatformCustomerApiService implements ICustomerApiService
         const S = PlatformCustomerApiService
         await this.RequireAdmin(customer, request.ClientId)
         this.TenantOf(request.ClientId, request.TenantId)
+        const prefix = RelayedLabels.IsReserved(request.TenantId) ? S.NeutralPrefix : request.TenantId
         for (let attempt = 0; attempt < S.LabelTries; attempt++)
         {
             const bytes = (this.parts.Random ?? randomBytes)(S.LabelCharacters)
@@ -236,7 +251,7 @@ export class PlatformCustomerApiService implements ICustomerApiService
             {
                 suffix += S.LabelAlphabet[(bytes[i] as number) & S.AlphabetMask]
             }
-            const label = request.TenantId + S.LabelSeparator + suffix
+            const label = prefix + S.LabelSeparator + suffix
             if (this.LabelUsable(label) && !this.LabelHeld(label))
             {
                 return new SuggestedRelayedLabel(label)

@@ -49,6 +49,8 @@ export interface HiveEnrolmentHandlerParts
     Placements?: IPlacementEnrolments
     /** Who holds which hive names (C5.2): a hive whose console or sign-in name another hive or placement holds is refused `mismatch`. */
     Names?: HiveNameBook
+    /** The clock (a code's expiry is judged against it); default the system clock. */
+    Now?: () => Date
     /** Told when a hive was recorded, so its DNS records are published soon (C5.2). */
     Dns?: { Changed(): void }
 }
@@ -107,7 +109,9 @@ export class HiveEnrolmentHandler implements IAgentMessageHandler<HiveEnrolmentR
         const peeked = await this.parts.Codes.Peek(request.EnrolmentCode)
         const placementId = peeked?.placementId
         // A relayed code's label binds the hive that may use it, and a label that reads as ours is never served (both settled before the code is spent).
-        if (!HiveEnrolmentHandler.RelayedLabelAllowed(request, peeked))
+        // Only a code that is still valid is judged here: an expired, spent or unknown one is refused by Redeem as the invalid code it is.
+        const live = peeked !== undefined && peeked.redeemedAt === undefined && Date.parse(peeked.expiresAt) > (this.parts.Now ?? (() => new Date()))().getTime()
+        if (live && !HiveEnrolmentHandler.RelayedLabelAllowed(request, peeked))
         {
             throw new AgentExchangeRefusedError(AgentExchangeRefusal.Mismatch)
         }
@@ -176,7 +180,6 @@ export class HiveEnrolmentHandler implements IAgentMessageHandler<HiveEnrolmentR
         }
     }
 
-    /** The names the request's console address takes on our domain (none on the customer's own). */
     /**
      * A code issued for a relayed label enrols only a relayed hive at exactly `<label>.hives.pragmatic-tech.ai`; and a relayed hive
      * a placement does not own may not take a label whose first `-` word is reserved (the words a tenant id may not be).
@@ -191,6 +194,7 @@ export class HiveEnrolmentHandler implements IAgentMessageHandler<HiveEnrolmentR
         return address.Option !== ConsoleAddressOption.RelayedHiveSubdomain || code?.placementId !== undefined || !RelayedLabels.IsReserved(HiveNames.LabelOf(address.HostName))
     }
 
+    /** The names the request's console address takes on our domain (none on the customer's own). */
     private static NamesOf(request: HiveEnrolmentRequest): readonly string[]
     {
         return request.ConsoleAddress.Option === ConsoleAddressOption.OwnDomain ? [] : HiveNames.OfHost(request.ConsoleAddress.HostName)

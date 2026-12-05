@@ -189,7 +189,7 @@ export class HiveChannelWorld
         this.Names = new HiveNameBook(this.Directory, this.Placements)
         const grace = new PreviousKeyGrace(this.Directory, () => this.Clock.Now())
         const handlers: IAgentMessageHandler[] = [
-            new HiveEnrolmentHandler({ Codes: this.Codes, Hives: this.Directory, Reports: this.Observations, Ids: ids, TrustRoot: this.TrustRoot.PublicKey, ChannelUrl: W.ChannelUrl, Names: this.Names, Dns: { Changed: () => { this.DnsChanged += 1 } } }),
+            new HiveEnrolmentHandler({ Codes: this.Codes, Hives: this.Directory, Reports: this.Observations, Ids: ids, TrustRoot: this.TrustRoot.PublicKey, ChannelUrl: W.ChannelUrl, Names: this.Names, Now: () => this.Clock.Now(), Dns: { Changed: () => { this.DnsChanged += 1 } } }),
             new HiveReportHandler(this.Directory, this.Observations, this.Intents),
             new PullHandler([new HiveIntentPulls(this.Directory, this.Intents, this.Sequences)]),
             new IntentDecisionHandler(this.Directory, this.Intents),

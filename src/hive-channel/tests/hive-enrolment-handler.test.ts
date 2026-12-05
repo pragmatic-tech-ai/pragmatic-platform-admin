@@ -87,6 +87,39 @@ describe('HiveEnrolmentHandler', () =>
         assert.ok(world.Directory.GetHive(response.HiveId) !== undefined)
     })
 
+    it('an expired or spent labelled code is refused as the invalid code it is, not a mismatch, wherever the hive says it is', async () =>
+    {
+        const world = await HiveChannelWorld.Create()
+        const other = ConsoleAddress.RelayedHiveSubdomain('acme-other')
+        const expired = await world.IssueCode(HiveChannelWorld.TenantA, CustomerHiveLevel.Enrolled, EnrolmentAgentKind.Hive, 'acme-prod')
+        const spent = await world.IssueCode(HiveChannelWorld.TenantA, CustomerHiveLevel.Enrolled, EnrolmentAgentKind.Hive, 'acme-used')
+        await new FakeHiveAgent(world.Channel, world.Clock).Enrol(spent, HiveChannelWorld.TenantA, HiveLevel.Enrolled, ConsoleAddress.RelayedHiveSubdomain('acme-used'))
+        world.Clock.Advance(31 * 60_000)
+        const unknown = 'pe1-' + 'A'.repeat(26)
+        for (const code of [expired, spent, unknown])
+        {
+            assert.equal(await EnrolmentCases.CodeOf(new FakeHiveAgent(world.Channel, world.Clock).Enrol(code, HiveChannelWorld.TenantA, HiveLevel.Enrolled, other)), AgentExchangeRefusal.InvalidCode)
+        }
+        assert.equal(await EnrolmentCases.CodeOf(new FakeHiveAgent(world.Channel, world.Clock).Enrol(unknown, HiveChannelWorld.TenantA, HiveLevel.Enrolled, ConsoleAddress.RelayedHiveSubdomain('login-hive'))), AgentExchangeRefusal.InvalidCode)
+        // A live code at the wrong host is still a mismatch, before anything is spent.
+        const live = await world.IssueCode(HiveChannelWorld.TenantA, CustomerHiveLevel.Enrolled, EnrolmentAgentKind.Hive, 'acme-live')
+        assert.equal(await EnrolmentCases.CodeOf(new FakeHiveAgent(world.Channel, world.Clock).Enrol(live, HiveChannelWorld.TenantA, HiveLevel.Enrolled, other)), AgentExchangeRefusal.Mismatch)
+    })
+
+    it('a Hosted placement whose label starts with a reserved word still enrols', async () =>
+    {
+        const world = await HostWorld.Create()
+        const agent = await world.ReportingHost()
+        await world.Directory.CreateTenant({ id: 'support-co', clientId: HostWorld.ClientId, displayName: 'Support Co' })
+        const placement = await world.Request('support-co')
+        await world.Scheduler.Tick()
+        const label = world.Placement(placement.id).label as string
+        assert.match(label, /^support-co-/)
+        const code = (await agent.PullPlacements())[0]?.Body.EnrolmentCode as string
+        const response = await new FakeHiveAgent(world.Channel, world.Clock, world.TrustRoot.PublicKey).Enrol(code, 'support-co', HiveLevel.Hosted, ConsoleAddress.RelayedHiveSubdomain(label))
+        assert.ok(world.Directory.GetHive(response.HiveId) !== undefined)
+    })
+
     it('a relayed hive whose label starts with a reserved word is refused, unless a placement owns the label', async () =>
     {
         const world = await HiveChannelWorld.Create()
