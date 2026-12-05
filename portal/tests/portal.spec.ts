@@ -119,7 +119,22 @@ class FakeControlPlane
     private static readonly PublishedAt = '2026-10-10T00:00:00.000Z'
     private static readonly AdoptedAt = '2026-10-12T00:00:00.000Z'
     private static readonly FullAppRole = 'operator.full'
+    public static readonly ReadOnlyAppRole = 'operator.read-only'
     private static readonly PasswordMethod = 'pwd'
+    // Automation (Lane C2).
+    public static readonly AutomationActionsPath = '/api/automation/actions'
+    public static readonly AutomationPolicyPath = '/api/automation/policy'
+    public static readonly ApprovalsPath = '/api/automation/approvals'
+    private static readonly AutomationPrefix = '/api/automation/'
+    private static readonly ApproveSuffix = '/approve'
+    private static readonly RefuseSuffix = '/refuse'
+    public static readonly ApprovalId = 'ap-1'
+    public static readonly ApprovalAction = 'platform.releases.refresh'
+    public static readonly ApprovalPath = '/api/releases/refresh'
+    public static readonly RefuseReason = 'no capacity right now'
+    private static readonly PendingStatus = 'pending'
+    private static readonly ApprovedStatus = 'approved'
+    private static readonly RefusedStatus = 'refused'
     private static readonly PrincipalId = 'p-1'
     public static readonly WsTicketPath = '/api/ws-ticket'
     private static readonly NoSocketsError = 'no event sockets in the e2e fake'
@@ -168,6 +183,12 @@ class FakeControlPlane
     public InstallReads = 0
     // Whether the hive was deleted with force (delete anyway).
     public ForcedDelete = false
+    // The signed-in operator's app role (set to ReadOnlyAppRole for the read-only test).
+    public Role: string = FakeControlPlane.FullAppRole
+    // The approval queue (a POST approve/refuse mutates the matching one's status).
+    public Approvals: Array<Record<string, unknown>> = []
+    // The automation policy (a PUT replaces it).
+    public Policy: Record<string, unknown> = {}
     private readonly root = fileURLToPath(new URL('../dist/', import.meta.url))
     private server: Server | undefined
 
@@ -201,11 +222,58 @@ class FakeControlPlane
     {
         return path === FakeControlPlane.ProvisionPath || path === FakeControlPlane.NewHiveInstallPath || path === FakeControlPlane.HiveItemPath
             || path === FakeControlPlane.OwnerResetPath || path === FakeControlPlane.SessionPasswordPath
+            || path.startsWith(FakeControlPlane.AutomationPrefix)
     }
 
     private Operator(): Record<string, unknown>
     {
-        return { subject: FakeControlPlane.PrincipalId, claims: { email: [FakeControlPlane.OperatorEmail], app_roles: [FakeControlPlane.FullAppRole], amr: [FakeControlPlane.PasswordMethod] } }
+        return { subject: FakeControlPlane.PrincipalId, claims: { email: [FakeControlPlane.OperatorEmail], app_roles: [this.Role], amr: [FakeControlPlane.PasswordMethod] } }
+    }
+
+    // Resets the automation state to a default policy and one pending approval (called in beforeEach).
+    public ResetAutomation(): void
+    {
+        this.Role = FakeControlPlane.FullAppRole
+        this.Policy = { schema: 1, enabled: true, settings: [], ticketLifetimeMs: 86400000, pendingLifetimeMs: 604800000, updatedBy: FakeControlPlane.OperatorEmail, updatedAt: FakeControlPlane.CreatedAt }
+        this.Approvals = [{
+            id: FakeControlPlane.ApprovalId, status: FakeControlPlane.PendingStatus, action: FakeControlPlane.ApprovalAction,
+            method: FakeControlPlane.MethodPost, path: FakeControlPlane.ApprovalPath, preview: '{}',
+            submittedAt: FakeControlPlane.PublishedAt, expiresAt: FakeControlPlane.AdoptedAt,
+        }]
+    }
+
+    private AutomationActions(): unknown[]
+    {
+        return [
+            { action: FakeControlPlane.ApprovalAction, method: FakeControlPlane.MethodPost, pattern: FakeControlPlane.ApprovalPath, ceiling: 'supervised', level: 'supervised' },
+            { action: 'platform.operators.password-reset', method: FakeControlPlane.MethodPost, pattern: '/api/operators/password-reset', ceiling: 'none', level: 'none' },
+        ]
+    }
+
+    private static ApproveId(path: string): string
+    {
+        return path.slice(FakeControlPlane.ApprovalsPath.length + 1, path.length - FakeControlPlane.ApproveSuffix.length)
+    }
+
+    private static RefuseId(path: string): string
+    {
+        return path.slice(FakeControlPlane.ApprovalsPath.length + 1, path.length - FakeControlPlane.RefuseSuffix.length)
+    }
+
+    // Marks the matching approval resolved (approved or refused), as a redeem/resolve would persist it.
+    private Resolve(id: string, status: string, reason: string | undefined): void
+    {
+        const approval = this.Approvals.find(a => a.id === id)
+        if (approval !== undefined)
+        {
+            approval.status = status
+            approval.resolvedBy = FakeControlPlane.OperatorEmail
+            approval.resolvedAt = FakeControlPlane.CreatedAt
+            if (reason !== undefined)
+            {
+                approval.reason = reason
+            }
+        }
     }
 
     private Clients(): unknown[]
@@ -545,7 +613,49 @@ class FakeControlPlane
                 FakeControlPlane.Json(res, 503, { error: FakeControlPlane.NoSocketsError })
                 return
             }
+            const body = this.Calls[this.Calls.length - 1]?.body as Record<string, unknown> | undefined
+            if (path === FakeControlPlane.AutomationPolicyPath)
+            {
+                this.Policy = { ...(body ?? {}), updatedBy: FakeControlPlane.OperatorEmail, updatedAt: FakeControlPlane.CreatedAt }
+                FakeControlPlane.Json(res, 200, {})
+                return
+            }
+            if (path.startsWith(FakeControlPlane.ApprovalsPath) && path.endsWith(FakeControlPlane.ApproveSuffix))
+            {
+                this.Resolve(FakeControlPlane.ApproveId(path), FakeControlPlane.ApprovedStatus, undefined)
+                FakeControlPlane.Json(res, 200, {})
+                return
+            }
+            if (path.startsWith(FakeControlPlane.ApprovalsPath) && path.endsWith(FakeControlPlane.RefuseSuffix))
+            {
+                this.Resolve(FakeControlPlane.RefuseId(path), FakeControlPlane.RefusedStatus, typeof body?.reason === 'string' ? body.reason : undefined)
+                FakeControlPlane.Json(res, 200, {})
+                return
+            }
             FakeControlPlane.Json(res, 403, { error: FakeControlPlane.RefusedError })
+            return
+        }
+        if (path === FakeControlPlane.AutomationActionsPath)
+        {
+            FakeControlPlane.Json(res, 200, this.AutomationActions())
+            return
+        }
+        if (path === FakeControlPlane.AutomationPolicyPath)
+        {
+            FakeControlPlane.Json(res, 200, this.Policy)
+            return
+        }
+        if (path === FakeControlPlane.ApprovalsPath)
+        {
+            const status = new URLSearchParams((req.url ?? '').split(FakeControlPlane.QuerySeparator)[1] ?? '').get('status')
+            FakeControlPlane.Json(res, 200, status === null ? this.Approvals : this.Approvals.filter(a => a.status === status))
+            return
+        }
+        if (path.startsWith(FakeControlPlane.ApprovalsPath + FakeControlPlane.RootPath))
+        {
+            const id = path.slice(FakeControlPlane.ApprovalsPath.length + 1)
+            const approval = this.Approvals.find(a => a.id === id)
+            FakeControlPlane.Json(res, approval === undefined ? 404 : 200, approval ?? { error: FakeControlPlane.UnauthenticatedError })
             return
         }
         switch (path)
@@ -668,8 +778,23 @@ class PortalText
     public static readonly DeleteAnywayTitle = 'Delete the hive anyway?'
     // Each rail section's page title (its H3), in RailEntry order.
     public static readonly SectionTitles: readonly string[] = [
+        'Fleet', 'Clients', 'Tenants', 'Hives', 'Hosts', 'Registry & Releases', 'Release Policy', 'Activity', 'Approvals', 'Automation', 'Settings',
+    ]
+    // The rail an operator.read-only session sees: the operator-only Approvals and Automation are hidden.
+    public static readonly ReadOnlySectionTitles: readonly string[] = [
         'Fleet', 'Clients', 'Tenants', 'Hives', 'Hosts', 'Registry & Releases', 'Release Policy', 'Activity', 'Settings',
     ]
+    public static readonly ApprovalsSubtitle = 'Supervised actions an agent has queued. Review the request, then approve or refuse it; the agent then runs its approved request once.'
+    public static readonly AutomationTitle = 'Automation'
+    public static readonly ApproveLabel = 'Approve'
+    public static readonly RefuseLabel = 'Refuse'
+    public static readonly RefuseReasonPlaceholder = 'e.g. not during the release freeze'
+    public static readonly TurnOffLabel = 'Turn off'
+    public static readonly TurnOnLabel = 'Turn on'
+    public static readonly KillSwitchDialogStart = /^Turn automation off\?/
+    public static readonly SaveLabel = 'Save'
+    public static readonly ApprovedStatus = 'approved'
+    public static readonly RefusedStatus = 'refused'
     public static readonly HiveDetailCaptions: readonly string[] = [
         'Agent install', 'Download bundle', 'Reissue agent token',
         'Home channel', 'Credentials', 'Rollout', 'Per-hive policy', 'Version history', 'Recent check-ins',
@@ -702,6 +827,8 @@ enum RailEntry
     Releases,
     ReleasePolicy,
     Activity,
+    Approvals,
+    Automation,
     Settings,
 }
 
@@ -832,6 +959,7 @@ test.describe('admin portal', () =>
         fake.FontsServed.length = 0
         fake.InstallReads = 0
         fake.ForcedDelete = false
+        fake.ResetAutomation()
     })
     test.afterEach(() =>
     {
@@ -1180,5 +1308,66 @@ test.describe('admin portal', () =>
         await PortalSteps.Click(page, PortalText.LogoutLabel)
         await expect.poll(() => fake.Find(FakeControlPlane.MethodPost, FakeControlPlane.LogoutPath)).toBeDefined()
         await expect(PortalSteps.Text(page, PortalText.SignInText)).toBeVisible()
+    })
+
+    test('Approvals: an operator approves a pending approval and it leaves the pending list', async ({ page }) =>
+    {
+        await page.goto(base)
+        await expect(PortalSteps.Text(page, PortalText.FleetSubtitle)).toBeVisible()
+        await PortalSteps.OpenSection(page, RailEntry.Approvals)
+        await expect(PortalSteps.Visible(page, FakeControlPlane.ApprovalAction)).toBeVisible()
+        await PortalSteps.RealClickLowest(page, PortalText.ApproveLabel)
+        // The confirm dialog is open once its Cancel shows (its wrapped prompt renders one SVG text per line).
+        await expect(PortalSteps.Visible(page, PortalText.CancelLabel)).toBeVisible()
+        await PortalSteps.RealClickLowest(page, PortalText.ApproveLabel)
+        await expect.poll(() => fake.Find(FakeControlPlane.MethodPost, FakeControlPlane.ApprovalsPath + '/' + FakeControlPlane.ApprovalId + '/approve')).toBeDefined()
+        await expect(PortalSteps.Text(page, PortalText.ApproveLabel).filter({ visible: true })).toHaveCount(0)
+        await PortalSteps.ExpectNoBrokenText(page)
+    })
+
+    test('Approvals: an operator refuses with a reason', async ({ page }) =>
+    {
+        await page.goto(base)
+        await expect(PortalSteps.Text(page, PortalText.FleetSubtitle)).toBeVisible()
+        await PortalSteps.OpenSection(page, RailEntry.Approvals)
+        await PortalSteps.RealClickLowest(page, PortalText.RefuseLabel)
+        await PortalSteps.TypeIntoDialog(page, PortalText.RefuseReasonPlaceholder, FakeControlPlane.RefuseReason)
+        await PortalSteps.RealClickLowest(page, PortalText.RefuseLabel)
+        await expect.poll(() => fake.Find(FakeControlPlane.MethodPost, FakeControlPlane.ApprovalsPath + '/' + FakeControlPlane.ApprovalId + '/refuse')?.body).toEqual({ reason: FakeControlPlane.RefuseReason })
+        await PortalSteps.ExpectNoBrokenText(page)
+    })
+
+    test('Automation: turning the kill switch off then on saves the expected document each time', async ({ page }) =>
+    {
+        await page.goto(base)
+        await expect(PortalSteps.Text(page, PortalText.FleetSubtitle)).toBeVisible()
+        await PortalSteps.OpenSection(page, RailEntry.Automation)
+        // Off: confirm, wait for the switch to read off (the toggle command has settled), then save.
+        await PortalSteps.RealClickLowest(page, PortalText.TurnOffLabel)
+        await expect(page.getByText(PortalText.KillSwitchDialogStart).filter({ visible: true }).first()).toBeVisible()
+        await PortalSteps.RealClickLowest(page, PortalText.TurnOffLabel)
+        await expect(PortalSteps.Visible(page, PortalText.TurnOnLabel)).toBeVisible()
+        await PortalSteps.RealClick(page, PortalText.SaveLabel)
+        await expect.poll(() => (fake.Find('PUT', FakeControlPlane.AutomationPolicyPath)?.body as { enabled?: boolean } | undefined)?.enabled).toBe(false)
+        // On again: no confirmation; wait for the switch to read on, then save.
+        await expect(PortalSteps.Visible(page, PortalText.TurnOnLabel)).toBeVisible()
+        await PortalSteps.RealClick(page, PortalText.TurnOnLabel)
+        await expect(PortalSteps.Visible(page, PortalText.TurnOffLabel)).toBeVisible()
+        await PortalSteps.RealClick(page, PortalText.SaveLabel)
+        await expect.poll(() => (fake.Calls.filter(c => c.method === 'PUT' && c.path === FakeControlPlane.AutomationPolicyPath).pop()?.body as { enabled?: boolean } | undefined)?.enabled).toBe(true)
+        await PortalSteps.ExpectNoBrokenText(page)
+    })
+
+    test('a read-only operator sees neither the Approvals nor the Automation section', async ({ page }) =>
+    {
+        fake.Role = FakeControlPlane.ReadOnlyAppRole
+        await page.goto(base)
+        await expect(PortalSteps.Text(page, PortalText.FleetSubtitle)).toBeVisible()
+        // Neither operator-only section's page title can appear (the rail has no entry for it).
+        await expect(PortalSteps.Text(page, PortalText.SectionTitles[RailEntry.Approvals]!)).toHaveCount(0)
+        await expect(PortalSteps.Text(page, PortalText.AutomationTitle)).toHaveCount(0)
+        // The rail is the shorter read-only set: the entry at the Approvals slot is now Settings.
+        await page.mouse.click(24, 97 + 40 * (PortalText.ReadOnlySectionTitles.length - 1))
+        await expect(PortalSteps.Visible(page, 'Settings')).toBeVisible()
     })
 })
