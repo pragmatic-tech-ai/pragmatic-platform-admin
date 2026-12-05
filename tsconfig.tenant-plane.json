@@ -1,0 +1,7 @@
+{
+  "extends": "./tsconfig.json",
+  "include": ["src/tenant-plane"],
+  "compilerOptions": {
+    "noEmit": true
+  }
+}
