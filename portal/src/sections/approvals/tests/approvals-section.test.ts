@@ -122,6 +122,60 @@ describe('Approvals section', () =>
         assert.ok(fx.Api.ApprovalsCalls > before, 'the list refreshed after the conflict')
     })
 
+    it('while one row resolves, every row Approve and Refuse are disabled and the buttons are told so', async () =>
+    {
+        const fx = new Fixture()
+        fx.Api.ApprovalsList = [approval('a1', 'pending'), approval('a2', 'pending')]
+        const list = await fx.List()
+        const other = list.Rows.Get(1)!
+        let told = 0
+        other.ApproveCommand.AddCanExecuteChangedListener(() => { told++ })
+        other.RefuseCommand.AddCanExecuteChangedListener(() => { told++ })
+        assert.equal(other.ApproveCommand.CanExecute(), true)
+        list.Rows.Get(0)!.ApproveCommand.Execute()
+        await Tick.Settle()
+        assert.ok(fx.Dialogs.Last instanceof ApproveApprovalDialogViewModel)
+        assert.equal(other.ApproveCommand.CanExecute(), false)
+        assert.equal(other.RefuseCommand.CanExecute(), false)
+        assert.ok(told >= 2, 'both row buttons re-evaluate')
+        ;(fx.Dialogs.Last as ApproveApprovalDialogViewModel).CancelCommand.Execute()
+        await Tick.Settle()
+        assert.equal(other.ApproveCommand.CanExecute(), true)
+    })
+
+    it('a reload releases the replaced rows from the page commands', async () =>
+    {
+        const fx = new Fixture()
+        fx.Api.ApprovalsList = [approval('a1', 'pending')]
+        const list = await fx.List()
+        const old = list.Rows.Get(0)!
+        let told = 0
+        old.ApproveCommand.AddCanExecuteChangedListener(() => { told++ })
+        await list.Refresh()
+        assert.notEqual(list.Rows.Get(0), old)
+        list.Rows.Get(0)!.ApproveCommand.Execute()
+        await Tick.Settle()
+        assert.equal(told, 0, 'a replaced row no longer follows the page lock')
+        ;(fx.Dialogs.Last as ApproveApprovalDialogViewModel).CancelCommand.Execute()
+        await Tick.Settle()
+    })
+
+    it('the detail names the signed-in resolver by email, anyone else by their subject', async () =>
+    {
+        const fx = new Fixture()
+        fx.Api.ApprovalsList = [approval('a1', 'approved', { resolvedBy: PortalTestHost.Subject, resolvedAt: '2026-12-06T10:00:00.000Z' }), approval('a2', 'refused', { resolvedBy: 'operator-2', resolvedAt: '2026-12-06T10:00:00.000Z', reason: 'not now' })]
+        const list = await fx.List()
+        list.OpenCommand.Execute(list.Rows.Get(0))
+        await Tick.Settle()
+        assert.equal((fx.Content as ApprovalDetailPageViewModel).ResolvedByLabel, PortalTestHost.Email)
+        const other = new Fixture()
+        other.Api.ApprovalsList = fx.Api.ApprovalsList
+        const otherList = await other.List()
+        otherList.OpenCommand.Execute(otherList.Rows.Get(1))
+        await Tick.Settle()
+        assert.equal((other.Content as ApprovalDetailPageViewModel).ResolvedByLabel, 'operator-2')
+    })
+
     it('no pending approvals -> Empty', async () =>
     {
         const fx = new Fixture()
