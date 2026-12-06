@@ -93,6 +93,9 @@ export class AutomationActionRowViewModel extends Observable
     private static readonly NewPrincipal = ''
     private static readonly CeilingPrefix = 'Ceiling: '
     private static readonly StarPrincipal = '*'
+    private static readonly IdSeparator = '.'
+    private static readonly AreaSegment = 1
+    private static readonly Space = ' '
 
     private readonly settingOptions = new ObservableCollection<OptionViewModel<string>>()
     private readonly overrides = new ObservableCollection<PrincipalOverrideViewModel>()
@@ -120,13 +123,13 @@ export class AutomationActionRowViewModel extends Observable
 
     public get Area(): string
     {
-        const segments = this.action.action.split('.')
-        return segments.length >= 2 ? (segments[1] as string) : this.action.action
+        const segments = this.action.action.split(AutomationActionRowViewModel.IdSeparator)
+        return segments[AutomationActionRowViewModel.AreaSegment] ?? this.action.action
     }
 
     public get MethodPatternLabel(): string
     {
-        return this.action.method + ' ' + this.action.pattern
+        return this.action.method + AutomationActionRowViewModel.Space + this.action.pattern
     }
 
     public get CeilingLabel(): string

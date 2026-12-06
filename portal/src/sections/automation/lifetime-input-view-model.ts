@@ -9,19 +9,20 @@ export class LifetimeInputViewModel extends Observable
     public static readonly Minutes = 'minutes'
     public static readonly Hours = 'hours'
     public static readonly Days = 'days'
-    private static readonly ValueProperty = 'Value'
+    public static readonly ValueProperty = 'Value'
+    public static readonly UnitProperty = 'Unit'
     private static readonly ValueTextProperty = 'ValueText'
-    private static readonly UnitProperty = 'Unit'
     private static readonly SelectedUnitOptionProperty = 'SelectedUnitOption'
     private static readonly MinutesLabel = 'minutes'
     private static readonly HoursLabel = 'hours'
     private static readonly DaysLabel = 'days'
+    private static readonly NoText = ''
     private static readonly PerUnitMs: ReadonlyMap<string, number> = new Map([
         [LifetimeInputViewModel.Minutes, 60 * 1000],
         [LifetimeInputViewModel.Hours, 60 * 60 * 1000],
         [LifetimeInputViewModel.Days, 24 * 60 * 60 * 1000],
     ])
-    // Largest first, so FromMs prefers days, then hours, then minutes.
+    // Largest first, so SetMs prefers days, then hours, then minutes.
     private static readonly UnitsLargestFirst: readonly string[] = [LifetimeInputViewModel.Days, LifetimeInputViewModel.Hours, LifetimeInputViewModel.Minutes]
 
     private readonly units = new ObservableCollection<OptionViewModel<string>>()
@@ -38,18 +39,22 @@ export class LifetimeInputViewModel extends Observable
         this.units.Add(new OptionViewModel(LifetimeInputViewModel.Days, LifetimeInputViewModel.DaysLabel))
     }
 
-    // Builds an input from a millisecond lifetime, choosing the largest unit it divides evenly into.
+    // Builds an input holding a millisecond lifetime (SetMs).
     public static FromMs(minMs: number, maxMs: number, ms: number): LifetimeInputViewModel
     {
-        for (const unit of LifetimeInputViewModel.UnitsLargestFirst)
-        {
-            const perUnit = LifetimeInputViewModel.PerUnitMs.get(unit) as number
-            if (ms % perUnit === 0)
-            {
-                return new LifetimeInputViewModel(minMs, maxMs, ms / perUnit, unit)
-            }
-        }
-        return new LifetimeInputViewModel(minMs, maxMs, ms / (60 * 1000), LifetimeInputViewModel.Minutes)
+        const input = new LifetimeInputViewModel(minMs, maxMs)
+        input.SetMs(ms)
+        return input
+    }
+
+    // Shows a millisecond lifetime in this input, in the largest unit it divides evenly into (minutes otherwise), raising
+    // the changes so a bound view follows.
+    public SetMs(ms: number): void
+    {
+        const L = LifetimeInputViewModel
+        const unit = L.UnitsLargestFirst.find(candidate => ms % (L.PerUnitMs.get(candidate) as number) === 0) ?? L.Minutes
+        this.Unit = unit
+        this.Value = ms / (L.PerUnitMs.get(unit) as number)
     }
 
     public get Value(): number
@@ -73,12 +78,12 @@ export class LifetimeInputViewModel extends Observable
     // The value as the text box edits it: a blank or non-numeric entry parses to NaN, which IsValid rejects.
     public get ValueText(): string
     {
-        return Number.isNaN(this.value) ? '' : String(this.value)
+        return Number.isNaN(this.value) ? LifetimeInputViewModel.NoText : String(this.value)
     }
 
     public set ValueText(text: string)
     {
-        this.Value = text.trim() === '' ? Number.NaN : Number(text)
+        this.Value = text.trim() === LifetimeInputViewModel.NoText ? Number.NaN : Number(text)
     }
 
     public get Unit(): string
