@@ -12,21 +12,36 @@ import { RefuseApprovalDialogViewModel } from './refuse-approval-dialog-view-mod
 import type { ApprovalsSectionService } from './approvals-section-service.js'
 
 // One approval in the queue: its action, the request it covers, when it was submitted and when it expires. Approve and
-// Refuse are offered only while it is pending; the action opens its detail.
+// Refuse are offered only while it is pending and run the page's commands, so the page's lock (another resolve in
+// flight) greys this row's buttons too; the action opens its detail.
 export class ApprovalRowViewModel extends Observable
 {
     private static readonly PendingStatus = 'pending'
+    private static readonly Space = ' '
 
     private readonly openCommand: RelayCommand
     private readonly approveCommand: RelayCommand
     private readonly refuseCommand: RelayCommand
+    private readonly forwardApprove: () => void
+    private readonly forwardRefuse: () => void
 
-    public constructor(public readonly Approval: ApprovalDto, open: RelayCommand, approve: RelayCommand, refuse: RelayCommand)
+    public constructor(public readonly Approval: ApprovalDto, open: RelayCommand, private readonly approve: RelayCommand, private readonly refuse: RelayCommand)
     {
         super()
         this.openCommand = new RelayCommand(() => open.Execute(this))
         this.approveCommand = new RelayCommand(() => approve.Execute(this), () => this.IsPending && approve.CanExecute(this))
         this.refuseCommand = new RelayCommand(() => refuse.Execute(this), () => this.IsPending && refuse.CanExecute(this))
+        this.forwardApprove = () => this.approveCommand.RaiseCanExecuteChanged()
+        this.forwardRefuse = () => this.refuseCommand.RaiseCanExecuteChanged()
+        approve.AddCanExecuteChangedListener(this.forwardApprove)
+        refuse.AddCanExecuteChangedListener(this.forwardRefuse)
+    }
+
+    // Stops following the page commands (the page drops its rows on every reload).
+    public dispose(): void
+    {
+        this.approve.RemoveCanExecuteChangedListener(this.forwardApprove)
+        this.refuse.RemoveCanExecuteChangedListener(this.forwardRefuse)
     }
 
     public get ActionLabel(): string
@@ -36,7 +51,7 @@ export class ApprovalRowViewModel extends Observable
 
     public get MethodPathLabel(): string
     {
-        return this.Approval.method + ' ' + this.Approval.path
+        return this.Approval.method + ApprovalRowViewModel.Space + this.Approval.path
     }
 
     public get SubmittedLabel(): string
@@ -178,6 +193,10 @@ export class ApprovalsPageViewModel extends PortalPageViewModel
         if (generation !== this.LoadGeneration)
         {
             return false
+        }
+        for (const row of this.rows.ToArray())
+        {
+            row.dispose()
         }
         this.rows.Clear()
         for (const approval of ApprovalsPageViewModel.PendingFirst(approvals))

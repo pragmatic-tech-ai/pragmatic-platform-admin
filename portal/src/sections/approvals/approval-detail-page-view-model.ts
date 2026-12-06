@@ -52,7 +52,8 @@ export class ApprovalDetailPageViewModel extends PortalPageViewModel
 
     public get ResolvedByLabel(): string
     {
-        return this.approval.resolvedBy ?? ApprovalDetailPageViewModel.NoText
+        const by = this.approval.resolvedBy
+        return by === undefined ? ApprovalDetailPageViewModel.NoText : this.Session.NameOf(by)
     }
 
     public get ResolvedAtLabel(): string

@@ -411,6 +411,11 @@ export type AutomationActionDto = {
     level: string
 }
 
+// GET /api/automation/actions: the catalogue, wrapped.
+export type AutomationActionsDto = {
+    actions: AutomationActionDto[]
+}
+
 // One per-action, per-principal automation setting (always <= the action's ceiling). `principal` is `*` or a client id.
 export type AutomationSettingDto = {
     action: string
@@ -419,15 +424,22 @@ export type AutomationSettingDto = {
 }
 
 // The runtime automation policy document, as GET /api/automation/policy returns it and PUT accepts it (C1's schema 1).
-// An empty settings list means every action runs at its ceiling; `enabled: false` is the kill switch.
+// An empty settings list means every action runs at its ceiling; `enabled: false` is the kill switch. The audit fields
+// are always present: null until the policy is first changed. The console's parser is strict, so a PUT must carry them
+// too (null is fine: the console stamps who and when itself).
 export type AutomationPolicyDto = {
     schema: number
     enabled: boolean
     settings: AutomationSettingDto[]
     ticketLifetimeMs: number
     pendingLifetimeMs: number
-    updatedBy?: string
-    updatedAt?: string
+    updatedBy: string | null
+    updatedAt: string | null
+}
+
+// GET /api/automation/approvals[?status=]: the queue, wrapped.
+export type ApprovalsDto = {
+    approvals: ApprovalDto[]
 }
 
 // One approval of the Supervised queue, as GET /api/automation/approvals[/:id] returns it (preview already redacted

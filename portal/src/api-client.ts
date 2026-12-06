@@ -1,7 +1,7 @@
 import { ApiError, AppSessionClient, type FetchFunction } from '@pragmatic-tech-ai/pragmatic-app-shell'
 import { BrowserEventSockets, type IEventSocket, type IEventSocketFactory } from './shell/event-sockets.js'
 import { PlatformShell } from './shell/platform-shell.js'
-import type { HostDto, HostCodeDto, StaffOperatorDto, ClientDto, CreatedTenantDto, EnvironmentDto, HiveDto, FleetHiveDto, ManifestDto, OperatorSummaryDto, GatingDto, SelectionDto, HiveRolloutDto, TenantDto, GraphDto, GraphLoadedDto, PromotionResultDto, ProvisionInputDto, ProvisionResultDto, PolicyDto, ActivityDto, ObservationDto, LedgerDto, HiveBootstrapDto, RolloutRegistrationDto, AgentInstallStatusDto, HiveDeleteOutcomeDto, OwnerPasswordResetDto, HiveConsoleSpecDto, ConsoleInstallStatusDto, ConsoleRemovalDto, InHiveOwnerPasswordDto, ReleaseRefreshDto, TenantEmailDomainsDto, ProvisionRollbackDto, IntentDto, AutomationActionDto, AutomationPolicyDto, ApprovalDto } from './portal-types.js'
+import type { HostDto, HostCodeDto, StaffOperatorDto, ClientDto, CreatedTenantDto, EnvironmentDto, HiveDto, FleetHiveDto, ManifestDto, OperatorSummaryDto, GatingDto, SelectionDto, HiveRolloutDto, TenantDto, GraphDto, GraphLoadedDto, PromotionResultDto, ProvisionInputDto, ProvisionResultDto, PolicyDto, ActivityDto, ObservationDto, LedgerDto, HiveBootstrapDto, RolloutRegistrationDto, AgentInstallStatusDto, HiveDeleteOutcomeDto, OwnerPasswordResetDto, HiveConsoleSpecDto, ConsoleInstallStatusDto, ConsoleRemovalDto, InHiveOwnerPasswordDto, ReleaseRefreshDto, TenantEmailDomainsDto, ProvisionRollbackDto, IntentDto, AutomationActionDto, AutomationActionsDto, AutomationPolicyDto, ApprovalDto, ApprovalsDto } from './portal-types.js'
 
 // The shell's error type: thrown for every non-2xx control-plane answer, its message the server's error text, its
 // Code the server's machine-readable code and its Body the whole error reply (a provision's rollback).
@@ -734,7 +734,7 @@ export class ControlPlaneClient extends AppSessionClient
     // The action catalogue with the caller's effective level per action.
     public async AutomationActions(): Promise<AutomationActionDto[]>
     {
-        return await this.Get<AutomationActionDto[]>(ControlPlaneClient.AutomationActionsRoute)
+        return (await this.Get<AutomationActionsDto>(ControlPlaneClient.AutomationActionsRoute)).actions
     }
 
     // The runtime automation policy (kill switch + settings).
@@ -760,7 +760,7 @@ export class ControlPlaneClient extends AppSessionClient
     public async Approvals(status?: string): Promise<ApprovalDto[]>
     {
         const route = status === undefined ? ControlPlaneClient.ApprovalsRoute : ControlPlaneClient.ApprovalsRoute + ControlPlaneClient.StatusQuery + encodeURIComponent(status)
-        return await this.Get<ApprovalDto[]>(route)
+        return (await this.Get<ApprovalsDto>(route)).approvals
     }
 
     // One approval by id.

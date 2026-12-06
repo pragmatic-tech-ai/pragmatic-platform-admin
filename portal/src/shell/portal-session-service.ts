@@ -46,6 +46,14 @@ export class PortalSessionService extends AppSessionService
         return super.Client as ControlPlaneClient
     }
 
+    // How a page names a principal the console recorded (who changed the policy, who resolved an approval): the
+    // signed-in operator by their email, anyone else by the subject the console recorded (it keeps no directory of
+    // other operators' emails).
+    public NameOf(subject: string): string
+    {
+        return subject === this.Subject && this.Email.length > 0 ? this.Email : subject
+    }
+
     public get RoleLabel(): string
     {
         return this.operator?.RoleLabel ?? PortalSessionService.Blank

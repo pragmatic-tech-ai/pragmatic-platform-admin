@@ -7,7 +7,7 @@ import { DialogService, type DialogOptions } from '@pragmatic-tech-ai/mural/fram
 import { NavigationService } from '@pragmatic-tech-ai/mural/framework/shell/services/navigation-service.js'
 import { AppSession, type IPageReloader } from '@pragmatic-tech-ai/pragmatic-app-shell'
 import { Signal } from '@pragmatic-tech-ai/todl-runtime'
-import { ApiError, type ControlPlaneClient } from '../../api-client.js'
+import { ApiError, AutomationPolicyRejected, type ControlPlaneClient } from '../../api-client.js'
 import { PlatformShell } from '../platform-shell.js'
 import { OperatorContext } from '../../operator-context.js'
 import { AgentInstallState, AgentInstallStep, ConsoleInstallState, ConsoleInstallStep, DomainApprovalState, EmailDomainSource, type AgentInstallStatusDto, type ConsoleInstallStatusDto, type TenantEmailDomainsDto, type ClientEntitlementDto } from '../../portal-types.js'
@@ -1051,9 +1051,15 @@ export class FakeControlPlane
     public ApproveFailure: Error | undefined
     public RefuseFailure: Error | undefined
     public ActionsList: AutomationActionDto[] = []
-    public PolicyDoc: AutomationPolicyDto = { schema: 1, enabled: true, settings: [], ticketLifetimeMs: 86400000, pendingLifetimeMs: 604800000 }
+    // A never-changed policy, as the console reads it: the audit fields are present and null.
+    public PolicyDoc: AutomationPolicyDto = { schema: 1, enabled: true, settings: [], ticketLifetimeMs: 86400000, pendingLifetimeMs: 604800000, updatedBy: null, updatedAt: null }
     public SavedPolicy: AutomationPolicyDto | undefined
     public SavePolicyFailure: Error | undefined
+    // Fails the next policy read only (then reads succeed again).
+    public PolicyReadFailure: Error | undefined
+    public static readonly PolicySavedAt = '2026-12-06T10:00:00.000Z'
+    private static readonly InvalidPolicyDocument = 'Invalid automation policy document'
+    private static readonly PolicyRejectedMessage = 'invalid_policy'
 
     public ApprovalsCalls = 0
     public readonly ApprovalsStatuses: Array<string | undefined> = []
@@ -1100,18 +1106,35 @@ export class FakeControlPlane
 
     public async AutomationPolicy(): Promise<AutomationPolicyDto>
     {
-        return this.PolicyDoc
+        const failure = this.PolicyReadFailure
+        if (failure !== undefined)
+        {
+            this.PolicyReadFailure = undefined
+            throw failure
+        }
+        return { ...this.PolicyDoc }
     }
 
+    // As the console takes a PUT: its strict parse refuses a document without both audit fields (a string or null), then
+    // the saved policy is stamped with the signed-in subject and the time.
     public async SaveAutomationPolicy(policy: AutomationPolicyDto): Promise<void>
     {
         if (this.SavePolicyFailure !== undefined)
         {
             throw this.SavePolicyFailure
         }
+        if (!FakeControlPlane.HasAuditFields(policy))
+        {
+            throw new AutomationPolicyRejected(FakeControlPlane.PolicyRejectedMessage, [FakeControlPlane.InvalidPolicyDocument])
+        }
         this.SavedPolicy = policy
-        // A reload after a save reflects it (as the server would persist it).
-        this.PolicyDoc = policy
+        this.PolicyDoc = { ...policy, updatedBy: PortalTestHost.Subject, updatedAt: FakeControlPlane.PolicySavedAt }
+    }
+
+    private static HasAuditFields(policy: AutomationPolicyDto): boolean
+    {
+        const doc = policy as unknown as Record<string, unknown>
+        return [doc.updatedBy, doc.updatedAt].every(value => value === null || typeof value === 'string')
     }
 
     public AsClient(): ControlPlaneClient

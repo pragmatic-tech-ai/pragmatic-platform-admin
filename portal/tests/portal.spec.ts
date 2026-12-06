@@ -130,12 +130,20 @@ class FakeControlPlane
     private static readonly RefuseSuffix = '/refuse'
     public static readonly ApprovalId = 'ap-1'
     public static readonly ApprovalAction = 'platform.releases.refresh'
+    public static readonly PasswordResetAction = 'platform.operators.password-reset'
     public static readonly ApprovalPath = '/api/releases/refresh'
     public static readonly RefuseReason = 'no capacity right now'
     private static readonly PendingStatus = 'pending'
     private static readonly ApprovedStatus = 'approved'
     private static readonly RefusedStatus = 'refused'
     private static readonly PrincipalId = 'p-1'
+    private static readonly InvalidPolicyError = 'invalid_policy'
+    private static readonly InvalidDocumentProblem = 'Invalid automation policy document'
+    private static readonly AboveCeilingProblem = 'Setting exceeds the action ceiling: '
+    private static readonly NotPendingError = 'approval_not_pending'
+    private static readonly PolicySchema = 1
+    private static readonly SettingKeys: readonly string[] = ['action', 'principal', 'level']
+    private static readonly Levels: readonly string[] = ['none', 'supervised', 'autonomous']
     public static readonly WsTicketPath = '/api/ws-ticket'
     private static readonly NoSocketsError = 'no event sockets in the e2e fake'
     private static readonly CreatedAt = '2026-01-01T00:00:00.000Z'
@@ -187,8 +195,14 @@ class FakeControlPlane
     public Role: string = FakeControlPlane.FullAppRole
     // The approval queue (a POST approve/refuse mutates the matching one's status).
     public Approvals: Array<Record<string, unknown>> = []
-    // The automation policy (a PUT replaces it).
+    // The automation policy (an accepted PUT replaces it, stamped as the console stamps it).
     public Policy: Record<string, unknown> = {}
+    // Every policy PUT the console refused (400 invalid_policy), with the problems it named.
+    public readonly PolicyRejections: string[][] = []
+    // While set, every approve/refuse finds its approval already resolved elsewhere (a 409, as for another operator).
+    public ResolvedElsewhere = false
+    // Reads of the approval queue so far (the page polls it while on screen).
+    public ApprovalsReads = 0
     private readonly root = fileURLToPath(new URL('../dist/', import.meta.url))
     private server: Server | undefined
 
@@ -234,7 +248,11 @@ class FakeControlPlane
     public ResetAutomation(): void
     {
         this.Role = FakeControlPlane.FullAppRole
-        this.Policy = { schema: 1, enabled: true, settings: [], ticketLifetimeMs: 86400000, pendingLifetimeMs: 604800000, updatedBy: FakeControlPlane.OperatorEmail, updatedAt: FakeControlPlane.CreatedAt }
+        // A never-changed policy, as AutomationPolicy.Default().ToJson() reads: the audit fields are null.
+        this.Policy = { schema: 1, enabled: true, settings: [], ticketLifetimeMs: 86400000, pendingLifetimeMs: 604800000, updatedBy: null, updatedAt: null }
+        this.PolicyRejections.length = 0
+        this.ResolvedElsewhere = false
+        this.ApprovalsReads = 0
         this.Approvals = [{
             id: FakeControlPlane.ApprovalId, status: FakeControlPlane.PendingStatus, action: FakeControlPlane.ApprovalAction,
             method: FakeControlPlane.MethodPost, path: FakeControlPlane.ApprovalPath, preview: '{}',
@@ -242,12 +260,61 @@ class FakeControlPlane
         }]
     }
 
-    private AutomationActions(): unknown[]
+    // The catalogue, as AutomationEndpoint answers GET /api/automation/actions: wrapped in { actions }.
+    private static AutomationActions(): Array<Record<string, string>>
     {
         return [
             { action: FakeControlPlane.ApprovalAction, method: FakeControlPlane.MethodPost, pattern: FakeControlPlane.ApprovalPath, ceiling: 'supervised', level: 'supervised' },
-            { action: 'platform.operators.password-reset', method: FakeControlPlane.MethodPost, pattern: '/api/operators/password-reset', ceiling: 'none', level: 'none' },
+            { action: FakeControlPlane.PasswordResetAction, method: FakeControlPlane.MethodPost, pattern: '/api/operators/password-reset', ceiling: 'none', level: 'none' },
         ]
+    }
+
+    // The shape app-host's AutomationPolicy.FromJson insists on (it throws on anything else, a 400 invalid_policy):
+    // schema 1, a boolean `enabled`, settings of three strings, numeric lifetimes, and both audit fields present as a
+    // string or null.
+    private static IsPolicyDocument(body: unknown): boolean
+    {
+        const F = FakeControlPlane
+        if (typeof body !== 'object' || body === null || Array.isArray(body))
+        {
+            return false
+        }
+        const doc = body as Record<string, unknown>
+        const nullOrString = (value: unknown): boolean => value === null || typeof value === 'string'
+        return doc.schema === F.PolicySchema && typeof doc.enabled === 'boolean'
+            && Array.isArray(doc.settings) && doc.settings.every(s => typeof s === 'object' && s !== null
+                && F.SettingKeys.every(k => typeof (s as Record<string, unknown>)[k] === 'string'))
+            && typeof doc.ticketLifetimeMs === 'number' && typeof doc.pendingLifetimeMs === 'number'
+            && nullOrString(doc.updatedBy) && nullOrString(doc.updatedAt)
+    }
+
+    // The console's PUT: the strict parse, then the rules (here: no setting above its action's ceiling); an accepted
+    // document is stamped with the signed-in subject and the time, and the saved policy is the reply.
+    private PutPolicy(res: ServerResponse, body: unknown): void
+    {
+        const F = FakeControlPlane
+        if (!F.IsPolicyDocument(body))
+        {
+            this.RejectPolicy(res, [F.InvalidDocumentProblem])
+            return
+        }
+        const doc = body as { settings: Array<Record<string, string>> }
+        const problems = doc.settings
+            .filter(s => F.Levels.indexOf(s.level!) > F.Levels.indexOf(F.AutomationActions().find(a => a.action === s.action)?.ceiling ?? ''))
+            .map(s => F.AboveCeilingProblem + s.action)
+        if (problems.length > 0)
+        {
+            this.RejectPolicy(res, problems)
+            return
+        }
+        this.Policy = { ...(body as Record<string, unknown>), updatedBy: F.PrincipalId, updatedAt: F.CreatedAt }
+        F.Json(res, 200, this.Policy)
+    }
+
+    private RejectPolicy(res: ServerResponse, problems: string[]): void
+    {
+        this.PolicyRejections.push(problems)
+        FakeControlPlane.Json(res, 400, { error: FakeControlPlane.InvalidPolicyError, problems })
     }
 
     private static ApproveId(path: string): string
@@ -260,20 +327,25 @@ class FakeControlPlane
         return path.slice(FakeControlPlane.ApprovalsPath.length + 1, path.length - FakeControlPlane.RefuseSuffix.length)
     }
 
-    // Marks the matching approval resolved (approved or refused), as a redeem/resolve would persist it.
-    private Resolve(id: string, status: string, reason: string | undefined): void
+    // Resolves the matching pending approval (approved or refused) as the console does: the resolver is the signed-in
+    // subject, the reply is the resolved approval, and one that is no longer pending is a 409.
+    private Resolve(res: ServerResponse, id: string, status: string, reason: string | undefined): void
     {
+        const F = FakeControlPlane
         const approval = this.Approvals.find(a => a.id === id)
-        if (approval !== undefined)
+        if (approval === undefined || approval.status !== F.PendingStatus || this.ResolvedElsewhere)
         {
-            approval.status = status
-            approval.resolvedBy = FakeControlPlane.OperatorEmail
-            approval.resolvedAt = FakeControlPlane.CreatedAt
-            if (reason !== undefined)
-            {
-                approval.reason = reason
-            }
+            F.Json(res, 409, { error: F.NotPendingError })
+            return
         }
+        approval.status = status
+        approval.resolvedBy = F.PrincipalId
+        approval.resolvedAt = F.CreatedAt
+        if (reason !== undefined)
+        {
+            approval.reason = reason
+        }
+        F.Json(res, 200, approval)
     }
 
     private Clients(): unknown[]
@@ -616,20 +688,17 @@ class FakeControlPlane
             const body = this.Calls[this.Calls.length - 1]?.body as Record<string, unknown> | undefined
             if (path === FakeControlPlane.AutomationPolicyPath)
             {
-                this.Policy = { ...(body ?? {}), updatedBy: FakeControlPlane.OperatorEmail, updatedAt: FakeControlPlane.CreatedAt }
-                FakeControlPlane.Json(res, 200, {})
+                this.PutPolicy(res, body)
                 return
             }
             if (path.startsWith(FakeControlPlane.ApprovalsPath) && path.endsWith(FakeControlPlane.ApproveSuffix))
             {
-                this.Resolve(FakeControlPlane.ApproveId(path), FakeControlPlane.ApprovedStatus, undefined)
-                FakeControlPlane.Json(res, 200, {})
+                this.Resolve(res, FakeControlPlane.ApproveId(path), FakeControlPlane.ApprovedStatus, undefined)
                 return
             }
             if (path.startsWith(FakeControlPlane.ApprovalsPath) && path.endsWith(FakeControlPlane.RefuseSuffix))
             {
-                this.Resolve(FakeControlPlane.RefuseId(path), FakeControlPlane.RefusedStatus, typeof body?.reason === 'string' ? body.reason : undefined)
-                FakeControlPlane.Json(res, 200, {})
+                this.Resolve(res, FakeControlPlane.RefuseId(path), FakeControlPlane.RefusedStatus, typeof body?.reason === 'string' ? body.reason : undefined)
                 return
             }
             FakeControlPlane.Json(res, 403, { error: FakeControlPlane.RefusedError })
@@ -637,7 +706,7 @@ class FakeControlPlane
         }
         if (path === FakeControlPlane.AutomationActionsPath)
         {
-            FakeControlPlane.Json(res, 200, this.AutomationActions())
+            FakeControlPlane.Json(res, 200, { actions: FakeControlPlane.AutomationActions() })
             return
         }
         if (path === FakeControlPlane.AutomationPolicyPath)
@@ -647,8 +716,9 @@ class FakeControlPlane
         }
         if (path === FakeControlPlane.ApprovalsPath)
         {
+            this.ApprovalsReads++
             const status = new URLSearchParams((req.url ?? '').split(FakeControlPlane.QuerySeparator)[1] ?? '').get('status')
-            FakeControlPlane.Json(res, 200, status === null ? this.Approvals : this.Approvals.filter(a => a.status === status))
+            FakeControlPlane.Json(res, 200, { approvals: status === null ? this.Approvals : this.Approvals.filter(a => a.status === status) })
             return
         }
         if (path.startsWith(FakeControlPlane.ApprovalsPath + FakeControlPlane.RootPath))
@@ -793,6 +863,13 @@ class PortalText
     public static readonly TurnOnLabel = 'Turn on'
     public static readonly KillSwitchDialogStart = /^Turn automation off\?/
     public static readonly SaveLabel = 'Save'
+    public static readonly DefaultSetting = 'Default (= ceiling)'
+    public static readonly NoneLevel = 'None'
+    public static readonly StarPrincipal = '*'
+    public static readonly NoneValue = 'none'
+    public static readonly LastChangedBy = /^Last changed by /
+    public static readonly LastChangedBySelf = 'Last changed by op@example.com at 2026-01-01 00:00'
+    public static readonly AlreadyResolvedNotice = 'This approval was already resolved or expired.'
     public static readonly ApprovedStatus = 'approved'
     public static readonly RefusedStatus = 'refused'
     public static readonly HiveDetailCaptions: readonly string[] = [
@@ -1321,6 +1398,7 @@ test.describe('admin portal', () =>
         await expect(PortalSteps.Visible(page, PortalText.CancelLabel)).toBeVisible()
         await PortalSteps.RealClickLowest(page, PortalText.ApproveLabel)
         await expect.poll(() => fake.Find(FakeControlPlane.MethodPost, FakeControlPlane.ApprovalsPath + '/' + FakeControlPlane.ApprovalId + '/approve')).toBeDefined()
+        await expect.poll(() => fake.Approvals[0]?.status).toBe(PortalText.ApprovedStatus)
         await expect(PortalSteps.Text(page, PortalText.ApproveLabel).filter({ visible: true })).toHaveCount(0)
         await PortalSteps.ExpectNoBrokenText(page)
     })
@@ -1334,6 +1412,51 @@ test.describe('admin portal', () =>
         await PortalSteps.TypeIntoDialog(page, PortalText.RefuseReasonPlaceholder, FakeControlPlane.RefuseReason)
         await PortalSteps.RealClickLowest(page, PortalText.RefuseLabel)
         await expect.poll(() => fake.Find(FakeControlPlane.MethodPost, FakeControlPlane.ApprovalsPath + '/' + FakeControlPlane.ApprovalId + '/refuse')?.body).toEqual({ reason: FakeControlPlane.RefuseReason })
+        await expect.poll(() => fake.Approvals[0]?.status).toBe(PortalText.RefusedStatus)
+        await PortalSteps.ExpectNoBrokenText(page)
+    })
+
+    test('Approvals: a request resolved elsewhere says so, and a poll does not clear the notice', async ({ page }) =>
+    {
+        fake.ResolvedElsewhere = true
+        await page.goto(base)
+        await expect(PortalSteps.Text(page, PortalText.FleetSubtitle)).toBeVisible()
+        await PortalSteps.OpenSection(page, RailEntry.Approvals)
+        await expect(PortalSteps.Visible(page, FakeControlPlane.ApprovalAction)).toBeVisible()
+        await PortalSteps.RealClickLowest(page, PortalText.ApproveLabel)
+        await expect(PortalSteps.Visible(page, PortalText.CancelLabel)).toBeVisible()
+        await PortalSteps.RealClickLowest(page, PortalText.ApproveLabel)
+        await expect(PortalSteps.Visible(page, PortalText.AlreadyResolvedNotice)).toBeVisible()
+        const reads = fake.ApprovalsReads
+        await expect.poll(() => fake.ApprovalsReads, { timeout: 15000 }).toBeGreaterThan(reads)
+        await expect(PortalSteps.Visible(page, PortalText.AlreadyResolvedNotice)).toBeVisible()
+        await PortalSteps.ExpectNoBrokenText(page)
+    })
+
+    test('Automation: the catalogue lists every action, and a never-changed policy names nobody', async ({ page }) =>
+    {
+        await page.goto(base)
+        await expect(PortalSteps.Text(page, PortalText.FleetSubtitle)).toBeVisible()
+        await PortalSteps.OpenSection(page, RailEntry.Automation)
+        await expect(PortalSteps.Visible(page, FakeControlPlane.ApprovalAction)).toBeVisible()
+        await expect(PortalSteps.Visible(page, FakeControlPlane.PasswordResetAction)).toBeVisible()
+        await expect(page.getByText(PortalText.LastChangedBy)).toHaveCount(0)
+        await PortalSteps.ExpectNoBrokenText(page)
+    })
+
+    test('Automation: lowering a setting saves a document the console accepts, and the footer names who changed it', async ({ page }) =>
+    {
+        await page.goto(base)
+        await expect(PortalSteps.Text(page, PortalText.FleetSubtitle)).toBeVisible()
+        await PortalSteps.OpenSection(page, RailEntry.Automation)
+        await expect(PortalSteps.Visible(page, FakeControlPlane.ApprovalAction)).toBeVisible()
+        // The lowest Default selector is platform.releases.refresh's (its area sorts after operators).
+        await PortalSteps.RealClickLowest(page, PortalText.DefaultSetting)
+        await PortalSteps.RealClickLowest(page, PortalText.NoneLevel)
+        await PortalSteps.RealClick(page, PortalText.SaveLabel)
+        await expect.poll(() => fake.Policy.settings).toEqual([{ action: FakeControlPlane.ApprovalAction, principal: PortalText.StarPrincipal, level: PortalText.NoneValue }])
+        expect(fake.PolicyRejections).toEqual([])
+        await expect(PortalSteps.Visible(page, PortalText.LastChangedBySelf)).toBeVisible()
         await PortalSteps.ExpectNoBrokenText(page)
     })
 
@@ -1342,16 +1465,23 @@ test.describe('admin portal', () =>
         await page.goto(base)
         await expect(PortalSteps.Text(page, PortalText.FleetSubtitle)).toBeVisible()
         await PortalSteps.OpenSection(page, RailEntry.Automation)
+        const puts = (): Call[] => fake.Calls.filter(c => c.method === 'PUT' && c.path === FakeControlPlane.AutomationPolicyPath)
+        await expect(PortalSteps.Visible(page, PortalText.TurnOffLabel)).toBeVisible()
         // Off: the kill switch is an emergency control, so confirming it persists immediately (no separate Save).
         await PortalSteps.RealClickLowest(page, PortalText.TurnOffLabel)
         await expect(page.getByText(PortalText.KillSwitchDialogStart).filter({ visible: true }).first()).toBeVisible()
         await PortalSteps.RealClickLowest(page, PortalText.TurnOffLabel)
-        await expect.poll(() => (fake.Find('PUT', FakeControlPlane.AutomationPolicyPath)?.body as { enabled?: boolean } | undefined)?.enabled).toBe(false)
+        // The whole document, as the console's strict parser takes it (the audit fields travel too).
+        await expect.poll(() => puts()[0]?.body).toEqual({ schema: 1, enabled: false, settings: [], ticketLifetimeMs: 86400000, pendingLifetimeMs: 604800000, updatedBy: null, updatedAt: null })
+        await expect.poll(() => fake.Policy.enabled).toBe(false)
         // On again: no confirmation; the reloaded switch reads off, clicking it persists enabled true.
         await expect(PortalSteps.Visible(page, PortalText.TurnOnLabel)).toBeVisible()
         await PortalSteps.RealClick(page, PortalText.TurnOnLabel)
-        await expect.poll(() => (fake.Calls.filter(c => c.method === 'PUT' && c.path === FakeControlPlane.AutomationPolicyPath).pop()?.body as { enabled?: boolean } | undefined)?.enabled).toBe(true)
+        await expect.poll(() => (puts().pop()?.body as { enabled?: boolean } | undefined)?.enabled).toBe(true)
+        await expect.poll(() => fake.Policy.enabled).toBe(true)
         await expect(PortalSteps.Visible(page, PortalText.TurnOffLabel)).toBeVisible()
+        expect(puts().length).toBe(2)
+        expect(fake.PolicyRejections).toEqual([])
         await PortalSteps.ExpectNoBrokenText(page)
     })
 

@@ -27,9 +27,15 @@ export class AutomationAreaGroupViewModel extends Observable
     }
 }
 
-// Automation: the kill switch, the action catalogue (ceilings read-only; the `*` setting and per-principal overrides
-// editable, never above the ceiling) and the ticket / pending lifetimes. Save sends the whole policy document; a 400
-// lists its problems, a success reloads. Grouped by area for the table.
+// Automation: the kill switch, the action catalogue grouped by area (ceilings read-only; the `*` setting and the
+// per-principal overrides editable, never above the ceiling) and the ticket / pending lifetimes.
+// - The kill switch is an emergency control: it persists at once, against the policy as last loaded, so no unsaved edit
+//   can block it (or travel with it); turning it off is confirmed first. Once saved only the policy is re-read, so the
+//   operator's unsaved edits stay on the page.
+// - Save sends the whole document (settings and lifetimes); it is disabled while a lifetime is out of range. A rejected
+//   save lists every problem the console names; an accepted one reloads.
+// - Every document sent carries each field of the console's schema: its parser is strict and refuses one without the
+//   audit fields, which travel as null (the console stamps who and when itself).
 export class AutomationPageViewModel extends PortalPageViewModel
 {
     private static readonly SchemaVersion = 1
@@ -50,30 +56,38 @@ export class AutomationPageViewModel extends PortalPageViewModel
     private static readonly FooterLabelProperty = 'FooterLabel'
     private static readonly ProblemsTextProperty = 'ProblemsText'
     private static readonly HasProblemsProperty = 'HasProblems'
-    private static readonly ApproveTitle = 'Turn automation off'
+    private static readonly KillSwitchTitle = 'Turn automation off'
     private static readonly DialogsUnavailableMessage = 'Dialogs are not available yet. Try again once the page has finished loading.'
     private static readonly FooterTemplate = 'Last changed by {who} at {when}'
     private static readonly WhoToken = '{who}'
     private static readonly WhenToken = '{when}'
+    private static readonly ProblemSeparator = '\n'
     private static readonly NoText = ''
 
     private readonly groups = new ObservableCollection<AutomationAreaGroupViewModel>()
     private readonly problems = new ObservableCollection<string>()
     private readonly saveCommand: RelayCommand
     private readonly toggleEnabledCommand: RelayCommand
-    private ticket = new LifetimeInputViewModel(AutomationPageViewModel.TicketMinMs, AutomationPageViewModel.TicketMaxMs)
-    private pending = new LifetimeInputViewModel(AutomationPageViewModel.PendingMinMs, AutomationPageViewModel.PendingMaxMs)
+    // The inputs the view binds to live as long as the page: a load sets their values, never replaces them.
+    private readonly ticket = LifetimeInputViewModel.FromMs(AutomationPageViewModel.TicketMinMs, AutomationPageViewModel.TicketMaxMs, AutomationPageViewModel.DefaultTicketMs)
+    private readonly pending = LifetimeInputViewModel.FromMs(AutomationPageViewModel.PendingMinMs, AutomationPageViewModel.PendingMaxMs, AutomationPageViewModel.DefaultPendingMs)
     private enabled = true
     private footerLabel = AutomationPageViewModel.NoText
     // The policy as last loaded (its lifetimes and settings are valid): the kill switch persists against this, so it is
     // never blocked by unsaved form edits.
-    private loaded: AutomationPolicyDto = { schema: AutomationPageViewModel.SchemaVersion, enabled: true, settings: [], ticketLifetimeMs: AutomationPageViewModel.DefaultTicketMs, pendingLifetimeMs: AutomationPageViewModel.DefaultPendingMs }
+    private loaded: AutomationPolicyDto = AutomationPageViewModel.Document(true, [], AutomationPageViewModel.DefaultTicketMs, AutomationPageViewModel.DefaultPendingMs)
 
     public constructor(session: PortalSessionService, private readonly section: AutomationSectionService)
     {
         super(session)
         this.saveCommand = this.MutatingCommand(() => this.Save(), () => this.CanSave)
         this.toggleEnabledCommand = this.MutatingCommand(() => this.ToggleEnabled())
+        // Save follows the lifetimes' validity as they are edited.
+        for (const input of [this.ticket, this.pending])
+        {
+            input.PropertyChanged(LifetimeInputViewModel.ValueProperty).subscribe(() => this.saveCommand.RaiseCanExecuteChanged())
+            input.PropertyChanged(LifetimeInputViewModel.UnitProperty).subscribe(() => this.saveCommand.RaiseCanExecuteChanged())
+        }
     }
 
     public get Groups(): ObservableCollection<AutomationAreaGroupViewModel>
@@ -89,7 +103,7 @@ export class AutomationPageViewModel extends PortalPageViewModel
     // The rejected-save problems as one block for the view; '' when the last save was accepted.
     public get ProblemsText(): string
     {
-        return this.problems.ToArray().join('\n')
+        return this.problems.ToArray().join(AutomationPageViewModel.ProblemSeparator)
     }
 
     public get HasProblems(): boolean
@@ -184,8 +198,8 @@ export class AutomationPageViewModel extends PortalPageViewModel
         this.loaded = policy
         this.Apply(policy)
         this.SetEnabled(policy.enabled)
-        this.ticket = LifetimeInputViewModel.FromMs(AutomationPageViewModel.TicketMinMs, AutomationPageViewModel.TicketMaxMs, policy.ticketLifetimeMs)
-        this.pending = LifetimeInputViewModel.FromMs(AutomationPageViewModel.PendingMinMs, AutomationPageViewModel.PendingMaxMs, policy.pendingLifetimeMs)
+        this.ticket.SetMs(policy.ticketLifetimeMs)
+        this.pending.SetMs(policy.pendingLifetimeMs)
         this.SetFooter(policy)
         this.ClearProblems()
         return this.groups.Count > 0
@@ -211,53 +225,55 @@ export class AutomationPageViewModel extends PortalPageViewModel
         }
     }
 
-    // The kill switch is an emergency control: it persists immediately against the last-loaded (valid) policy, so it is
-    // never blocked by an unsaved out-of-range lifetime or other form edits (the Save button persists those). Turning it
-    // off is confirmed first.
+    // The kill switch persists at once against the last-loaded policy (only `enabled` changes), so an unsaved or
+    // out-of-range edit never blocks it and is not sent with it; turning it off is confirmed first. The switch shows the
+    // new state only once the console has saved it; then only the policy is re-read, so unsaved edits stay on the page.
     private async ToggleEnabled(): Promise<void>
     {
         const next = !this.enabled
         if (!next)
         {
             const dialog = new KillSwitchConfirmDialogViewModel(this.Session, this.RequireDialogs())
-            if (await dialog.Open(AutomationPageViewModel.ApproveTitle) !== true)
+            if (await dialog.Open(AutomationPageViewModel.KillSwitchTitle) !== true)
             {
                 return
             }
         }
-        this.SetEnabled(next)
-        await this.PersistEnabled(next)
+        const L = this.loaded
+        if (await this.Persist(AutomationPageViewModel.Document(next, L.settings, L.ticketLifetimeMs, L.pendingLifetimeMs)))
+        {
+            this.SetEnabled(next)
+            await this.ReloadPolicy()
+        }
     }
 
-    private async PersistEnabled(enabled: boolean): Promise<void>
+    // Re-reads the saved policy only (the switch, the footer, what the kill switch persists against), never the rows or
+    // the lifetime inputs.
+    private async ReloadPolicy(): Promise<void>
     {
-        this.ClearProblems()
-        try
-        {
-            await this.Session.Client.SaveAutomationPolicy({ ...this.loaded, enabled })
-        }
-        catch (e)
-        {
-            if (e instanceof AutomationPolicyRejected)
-            {
-                for (const problem of e.Problems)
-                {
-                    this.problems.Add(problem)
-                }
-                this.RaiseProblems()
-                return
-            }
-            throw e
-        }
-        await this.Refresh()
+        const policy = await this.Session.Client.AutomationPolicy()
+        this.loaded = policy
+        this.SetEnabled(policy.enabled)
+        this.SetFooter(policy)
     }
 
     private async Save(): Promise<void>
     {
+        if (await this.Persist(this.ToDocument()))
+        {
+            await this.Refresh()
+        }
+    }
+
+    // Saves a document; false when the console refused it (its problems are then listed). Other failures propagate to
+    // the command's guard.
+    private async Persist(document: AutomationPolicyDto): Promise<boolean>
+    {
         this.ClearProblems()
         try
         {
-            await this.Session.Client.SaveAutomationPolicy(this.ToDocument())
+            await this.Session.Client.SaveAutomationPolicy(document)
+            return true
         }
         catch (e)
         {
@@ -268,11 +284,10 @@ export class AutomationPageViewModel extends PortalPageViewModel
                     this.problems.Add(problem)
                 }
                 this.RaiseProblems()
-                return
+                return false
             }
             throw e
         }
-        await this.Refresh()
     }
 
     private ClearProblems(): void
@@ -294,35 +309,45 @@ export class AutomationPageViewModel extends PortalPageViewModel
     private ToDocument(): AutomationPolicyDto
     {
         const settings = this.groups.ToArray().flatMap(group => group.Rows.ToArray().flatMap(row => [...row.Settings()]))
-        return {
-            schema: AutomationPageViewModel.SchemaVersion,
-            enabled: this.enabled,
-            settings,
-            ticketLifetimeMs: this.ticket.Ms,
-            pendingLifetimeMs: this.pending.Ms,
-        }
+        return AutomationPageViewModel.Document(this.enabled, settings, this.ticket.Ms, this.pending.Ms)
+    }
+
+    // The policy document the console takes on PUT (the one home of its shape): every field of its schema, the audit
+    // fields null.
+    private static Document(enabled: boolean, settings: AutomationPolicyDto['settings'], ticketLifetimeMs: number, pendingLifetimeMs: number): AutomationPolicyDto
+    {
+        return { schema: AutomationPageViewModel.SchemaVersion, enabled, settings, ticketLifetimeMs, pendingLifetimeMs, updatedBy: null, updatedAt: null }
     }
 
     private SetEnabled(next: boolean): void
     {
+        const P = AutomationPageViewModel
         const old = this.enabled
         if (old === next)
         {
             return
         }
+        const labels = [this.EnabledLabel, this.ToggleLabel] as const
         this.enabled = next
-        this.RaisePropertyChanged(AutomationPageViewModel.EnabledProperty, old, next)
-        this.RaisePropertyChanged(AutomationPageViewModel.EnabledLabelProperty, undefined, this.EnabledLabel)
-        this.RaisePropertyChanged(AutomationPageViewModel.ToggleLabelProperty, undefined, this.ToggleLabel)
+        this.RaisePropertyChanged(P.EnabledProperty, old, next)
+        this.RaisePropertyChanged(P.EnabledLabelProperty, labels[0], this.EnabledLabel)
+        this.RaisePropertyChanged(P.ToggleLabelProperty, labels[1], this.ToggleLabel)
     }
 
+    // "Last changed by" names who and when; a never-changed policy (the audit fields null) names nobody.
     private SetFooter(policy: AutomationPolicyDto): void
     {
+        const P = AutomationPageViewModel
         const old = this.footerLabel
-        this.footerLabel = policy.updatedBy === undefined || policy.updatedAt === undefined
-            ? AutomationPageViewModel.NoText
-            : AutomationPageViewModel.FooterTemplate.replace(AutomationPageViewModel.WhoToken, policy.updatedBy).replace(AutomationPageViewModel.WhenToken, PortalDates.DateTimeLabel(policy.updatedAt))
-        this.RaisePropertyChanged(AutomationPageViewModel.FooterLabelProperty, old, this.footerLabel)
+        const who = policy.updatedBy ?? null
+        const when = policy.updatedAt ?? null
+        this.footerLabel = who === null || when === null
+            ? P.NoText
+            : P.FooterTemplate.replace(P.WhoToken, this.Session.NameOf(who)).replace(P.WhenToken, PortalDates.DateTimeLabel(when))
+        if (old !== this.footerLabel)
+        {
+            this.RaisePropertyChanged(P.FooterLabelProperty, old, this.footerLabel)
+        }
     }
 
     private RequireDialogs(): DialogService
