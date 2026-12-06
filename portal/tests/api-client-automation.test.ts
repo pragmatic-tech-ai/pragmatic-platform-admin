@@ -37,18 +37,20 @@ class FetchStub
     }
 }
 
-const Policy: AutomationPolicyDto = { schema: 1, enabled: true, settings: [], ticketLifetimeMs: 86400000, pendingLifetimeMs: 604800000 }
+const Policy: AutomationPolicyDto = { schema: 1, enabled: true, settings: [], ticketLifetimeMs: 86400000, pendingLifetimeMs: 604800000, updatedBy: null, updatedAt: null }
 
 describe('ControlPlaneClient automation', () =>
 {
     afterEach(() => { FetchStub.Restore() })
 
-    it('AutomationActions GETs the actions route', async () =>
+    it('AutomationActions GETs the actions route and unwraps the { actions } reply', async () =>
     {
-        FetchStub.Ok([])
-        await new ControlPlaneClient().AutomationActions()
+        const action = { action: 'platform.releases.refresh', method: 'POST', pattern: '/api/releases/refresh', ceiling: 'supervised', level: 'supervised' }
+        FetchStub.Ok({ actions: [action] })
+        const actions = await new ControlPlaneClient().AutomationActions()
         assert.equal(FetchStub.Calls[0]!.route, '/api/automation/actions')
         assert.equal(FetchStub.Calls[0]!.init?.method, 'GET')
+        assert.deepEqual(actions, [action])
     })
 
     it('AutomationPolicy GETs the policy route', async () =>
@@ -91,14 +93,17 @@ describe('ControlPlaneClient automation', () =>
         })
     })
 
-    it('Approvals GETs the approvals route, with the status filter when given', async () =>
+    it('Approvals GETs the approvals route, with the status filter when given, and unwraps the { approvals } reply', async () =>
     {
-        FetchStub.Ok([])
-        await new ControlPlaneClient().Approvals()
+        const approval = { id: 'a1', status: 'pending', action: 'platform.releases.refresh', method: 'POST', path: '/api/releases/refresh', preview: '{}', submittedAt: '2026-12-01T09:00:00.000Z', expiresAt: '2026-12-08T09:00:00.000Z' }
+        FetchStub.Ok({ approvals: [approval] })
+        const all = await new ControlPlaneClient().Approvals()
         assert.equal(FetchStub.Calls[0]!.route, '/api/automation/approvals')
-        FetchStub.Ok([])
-        await new ControlPlaneClient().Approvals('pending')
+        assert.deepEqual(all, [approval])
+        FetchStub.Ok({ approvals: [] })
+        const pending = await new ControlPlaneClient().Approvals('pending')
         assert.equal(FetchStub.Calls[0]!.route, '/api/automation/approvals?status=pending')
+        assert.deepEqual(pending, [])
     })
 
     it('Approval GETs one approval by id', async () =>
