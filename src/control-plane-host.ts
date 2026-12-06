@@ -6,7 +6,12 @@ import {
     AppHostConfig,
     AuditTrail,
     AutomationCeiling,
+    AutomationEndpoint,
+    type AutomationGate,
+    type ActionProbe,
+    type ActionVariant,
     CacheControl,
+    CatalogueConsole,
     ClaimsAuthorizer,
     HttpMethod,
     JsonApi,
@@ -191,6 +196,12 @@ export interface ControlPlaneHostOptions
      *  session (`agent:<id>`). Undefined: the console takes no service bearer and behaves exactly as before (only the
      *  cookie signs principals in); the automation-ceiling wall governs service principals only, so it is inert then. */
     ServiceBearer?: OperatorServiceBearer
+    /** The Lane C1 automation gate (built from the console's policy + approval stores). When set, the gate governs every
+     *  service-principal request on a catalogued route (run / refuse-and-point / queue / redeem) and the AutomationEndpoint
+     *  (the catalogue, the runtime policy + kill switch, the approval queue) mounts under /api/automation. In production the
+     *  server always wires it; it is optional here only so existing unit tests construct the host unchanged. It never touches
+     *  a human session. */
+    Automation?: AutomationGate
 }
 
 /**
@@ -278,6 +289,13 @@ export class ControlPlaneHost
     private static readonly ActionChangePassword = 'platform.session.change-password'
     private static readonly ActionOperatorsCreate = 'platform.operators.create'
     private static readonly ActionOperatorsMutate = 'platform.operators.mutate'
+    // The per-mutation variants of POST /api/operators/:mutation (Lane C2). Every one is None: this route manages only the
+    // console's break-glass recovery accounts (RefusesStaff refuses every non-break-glass session), so each mutation is
+    // Bucket 1 (credentials) or Bucket 2 (controls). The split only makes the catalogue/policy/audit vocabulary exact.
+    private static readonly ActionOperatorsPasswordReset = 'platform.operators.password-reset'
+    private static readonly ActionOperatorsSetRole = 'platform.operators.set-role'
+    private static readonly ActionOperatorsSetDisabled = 'platform.operators.set-disabled'
+    private static readonly ActionOperatorsRevokeSessions = 'platform.operators.revoke-sessions'
     private static readonly ActionOperatorsSetStaffDisabled = 'platform.operators.set-staff-disabled'
     private static readonly ActionReleasesRefresh = 'platform.releases.refresh'
     private static readonly ActionReleasesWithdraw = 'platform.releases.withdraw'
@@ -310,6 +328,11 @@ export class ControlPlaneHost
     private static readonly IdParam = 'id'
     private static readonly VersionParam = 'version'
     private static readonly MutationParam = 'mutation'
+    // Supervised route body fields that can carry credential material (a sealed registry-credential reference, registry.credentialRef):
+    // redacted in the approval preview so no secret reference is ever stored. Hive create carries it at `registry`; provision nests
+    // the hive (with its registry) under `hive`, and redaction is top-level, so the whole `hive` sub-object is masked.
+    private static readonly BodyFieldRegistry = 'registry'
+    private static readonly BodyFieldHive = 'hive'
     private static readonly EnvParam = 'env'
     private static readonly GraphParam = 'graph'
     // Messages.
@@ -336,6 +359,13 @@ export class ControlPlaneHost
     private static readonly RoleFullWire = 'full'
     private static readonly RoleReadOnlyWire = 'readonly'
     private static readonly OperatorRoles: ReadonlyMap<string, OperatorRole> = new Map([[ControlPlaneHost.RoleFullWire, OperatorRole.Full], [ControlPlaneHost.RoleReadOnlyWire, OperatorRole.ReadOnly]])
+    /** Each operator mutation and the catalogue variant id it carries (all None). */
+    private static readonly OperatorMutationActions: ReadonlyMap<OperatorMutation, string> = new Map([
+        [OperatorMutation.PasswordReset, ControlPlaneHost.ActionOperatorsPasswordReset],
+        [OperatorMutation.Role, ControlPlaneHost.ActionOperatorsSetRole],
+        [OperatorMutation.Disabled, ControlPlaneHost.ActionOperatorsSetDisabled],
+        [OperatorMutation.RevokeSessions, ControlPlaneHost.ActionOperatorsRevokeSessions],
+    ])
     /** `DELETE /api/hives/ID?force=true`: delete anyway, skipping the agent's removal from an unreachable cluster. */
     private static readonly ForceParam = 'force'
     private static readonly ForceValue = 'true'
@@ -455,6 +485,9 @@ export class ControlPlaneHost
             Problems: new ControlPlaneProblems(),
             DenialLimiter: this.options.DenialLimiter ?? this.sessions.Denials,
             Tickets: this.sessions.Tickets,
+            // The automation gate governs service-principal requests on catalogued routes; absent, the B2 ceiling wall
+            // stands alone (only Autonomous runs). AppHost asserts catalogue completeness in its constructor when it is set.
+            ...(this.options.Automation === undefined ? {} : { Automation: this.options.Automation }),
         })
         await appHost.Listen(port, host)
         this.appHost = appHost
@@ -512,9 +545,9 @@ export class ControlPlaneHost
         {
             table.Add({ Method: HttpMethod.Get, Pattern: pattern, Auth: RouteAuth.Session, AppRole: role, Handler: async ctx => { await handler(ctx) } })
         }
-        const write = (method: HttpMethod, pattern: string, actionId: string, ceiling: AutomationCeiling, handler: (ctx: RequestContext) => Promise<void> | void, bodyLimit?: number): void =>
+        const write = (method: HttpMethod, pattern: string, actionId: string, ceiling: AutomationCeiling, handler: (ctx: RequestContext) => Promise<void> | void, bodyLimit?: number, sensitive?: readonly string[]): void =>
         {
-            table.Add({ Method: method, Pattern: pattern, Auth: RouteAuth.Session, AppRole: full, ActionId: actionId, Ceiling: ceiling, Handler: async ctx => { await handler(ctx) }, ...(bodyLimit === undefined ? {} : { BodyLimit: bodyLimit }) })
+            table.Add({ Method: method, Pattern: pattern, Auth: RouteAuth.Session, AppRole: full, ActionId: actionId, Ceiling: ceiling, Handler: async ctx => { await handler(ctx) }, ...(bodyLimit === undefined ? {} : { BodyLimit: bodyLimit }), ...(sensitive === undefined ? {} : { Sensitive: sensitive }) })
         }
         // Public.
         table.Add({ Method: HttpMethod.Get, Pattern: C.PingPath, Auth: RouteAuth.Public, Handler: async ctx => ctx.WriteJson(C.StatusOk, { ok: true }) })
@@ -550,7 +583,8 @@ export class ControlPlaneHost
         read(C.StaffOperatorsPath, ctx => this.HandleListStaffOperators(ctx), full)
         write(HttpMethod.Post, C.StaffOperatorDisabledPath, C.ActionOperatorsSetStaffDisabled, AutomationCeiling.None, ctx => this.HandleStaffOperatorDisabled(ctx))
         write(HttpMethod.Post, C.OperatorsPath, C.ActionOperatorsCreate, AutomationCeiling.None, ctx => this.HandleCreateOperator(ctx))
-        write(HttpMethod.Post, C.OperatorMutationPath, C.ActionOperatorsMutate, AutomationCeiling.None, ctx => this.HandleOperatorMutation(ctx))
+        // One route, one action per :mutation value: the fallback (an unknown value) stays platform.operators.mutate None.
+        table.Add({ Method: HttpMethod.Post, Pattern: C.OperatorMutationPath, Auth: RouteAuth.Session, AppRole: full, ActionId: C.ActionOperatorsMutate, Ceiling: AutomationCeiling.None, Variants: C.OperatorMutationVariants(), Handler: async ctx => { await this.HandleOperatorMutation(ctx) } })
         // Activity, releases, fleet-wide reads.
         read(C.ActivityPath, ctx => this.HandleActivity(ctx))
         read(C.ManifestsPath, ctx => ctx.WriteJson(C.StatusOk, [...this.options.Deployments.AllManifests()]))
@@ -562,7 +596,8 @@ export class ControlPlaneHost
         read(C.SelectionsPath, ctx => ctx.WriteJson(C.StatusOk, [...this.options.Deployments.AllSelections()]))
         read(C.RolloutsPath, ctx => this.HandleRollouts(ctx))
         read(C.FleetPath, ctx => ctx.WriteJson(C.StatusOk, this.BuildFleet()))
-        write(HttpMethod.Post, C.ProvisionPath, C.ActionProvisionRun, AutomationCeiling.Supervised, ctx => this.HandleProvision(ctx))
+        // Sensitive: the `hive` sub-object carries registry.credentialRef (a sealed registry-credential reference); masked in the preview.
+        write(HttpMethod.Post, C.ProvisionPath, C.ActionProvisionRun, AutomationCeiling.Supervised, ctx => this.HandleProvision(ctx), undefined, [C.BodyFieldHive])
         // Platform records.
         // Clients are read-only: the clients ledger owns them (operators never type commercial facts into the console).
         for (const resource of Object.values(PlatformResource))
@@ -574,7 +609,9 @@ export class ControlPlaneHost
             {
                 const createId = resource === PlatformResource.Tenants ? C.ActionTenantCreate : C.ActionHiveCreate
                 const deleteId = resource === PlatformResource.Tenants ? C.ActionTenantDelete : C.ActionHiveDelete
-                write(HttpMethod.Post, collection, createId, AutomationCeiling.Supervised, ctx => this.HandleCreatePlatform(resource, ctx))
+                // Hive create carries registry.credentialRef at top-level `registry`; a tenant create carries no secret.
+                const createSensitive = resource === PlatformResource.Hives ? [C.BodyFieldRegistry] : undefined
+                write(HttpMethod.Post, collection, createId, AutomationCeiling.Supervised, ctx => this.HandleCreatePlatform(resource, ctx), undefined, createSensitive)
                 write(HttpMethod.Delete, collection + C.ItemSuffix, deleteId, AutomationCeiling.Supervised, ctx => this.HandleDeletePlatform(resource, ctx))
             }
         }
@@ -614,7 +651,25 @@ export class ControlPlaneHost
         read(C.GraphPath, async ctx => ctx.WriteJson(C.StatusOk, await this.options.Graphs.Get(ctx.Param(C.EnvParam), ctx.Param(C.GraphParam))))
         write(HttpMethod.Delete, C.GraphPath, C.ActionGraphsDelete, AutomationCeiling.Supervised, ctx => this.HandleDeleteGraph(ctx))
         write(HttpMethod.Post, C.PromotePath, C.ActionGraphsPromote, AutomationCeiling.Supervised, ctx => this.HandlePromote(ctx))
+        // Automation surface (Lane C2): the action catalogue, the runtime policy + kill switch and the approval queue, over
+        // this console's gate. Its policy-set / approve / refuse mutations are catalogued None (Bucket 2), so the gate keeps
+        // every service principal out of them; the owner manages them from an operator.full human session.
+        if (this.options.Automation !== undefined)
+        {
+            new AutomationEndpoint(this.options.Automation, { Console: CatalogueConsole.Platform, Resolver: { AppRole: full } }).Register(table)
+        }
         return table
+    }
+
+    /** The per-mutation variants of the operators-mutate route: one per OperatorMutation value, keyed on the `:mutation`
+     *  path param, each the None-ceilinged variant id. The route's own id/ceiling is the fallback for an unknown value. */
+    private static OperatorMutationVariants(): readonly ActionVariant[]
+    {
+        return [...ControlPlaneHost.OperatorMutationActions].map(([mutation, actionId]) => ({
+            ActionId: actionId,
+            Ceiling: AutomationCeiling.None,
+            Applies: (probe: ActionProbe) => probe.Params.get(ControlPlaneHost.MutationParam) === mutation,
+        }))
     }
 
     /** The release-policy routes under `prefix` (a tenant's or, resolved to its tenant, a hive's); `area` is the policy

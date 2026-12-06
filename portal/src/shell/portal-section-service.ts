@@ -105,6 +105,13 @@ export abstract class PortalSectionService extends ServiceBase implements IActiv
         return this.Provider.getRequired(ContentHostService.Key)
     }
 
+    // Whether this section is only for operators (operator.full). The rail hides it from a read-only operator
+    // (PortalNavigationService.ApplyRoleVisibility). Default: visible to every operator.
+    public get RequiresOperator(): boolean
+    {
+        return false
+    }
+
     protected abstract CreateRoot(): PortalPageViewModel
 
     // Pushes a page and loads it when it is a portal page; shows it only while

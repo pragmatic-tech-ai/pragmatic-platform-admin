@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { AutomationCeiling, RouteCatalogue } from '@pragmatic-tech-ai/pragmatic-app-host'
-import type { CatalogueEntry } from '@pragmatic-tech-ai/pragmatic-app-host'
+import { AutomationCeiling, AutomationGate, HttpMethod, InMemoryApprovalRepository, InMemoryAutomationPolicyRepository, RouteCatalogue } from '@pragmatic-tech-ai/pragmatic-app-host'
+import type { ActionProbe, CatalogueEntry, Route } from '@pragmatic-tech-ai/pragmatic-app-host'
 import type { IEnvironmentService, IGraphService } from '../src/tenant-plane/index.js'
 import { ControlPlaneHost } from '../src/control-plane-host.js'
 import type { ControlPlaneHostOptions } from '../src/control-plane-host.js'
@@ -21,11 +21,39 @@ class Fixture
     private static readonly OperatorsCreateId = 'platform.operators.create'
     private static readonly ChangePasswordId = 'platform.session.change-password'
     private static readonly ResetOwnerPasswordId = 'platform.tenant.reset-owner-password'
+    private static readonly PolicySetId = 'platform.automation.policy-set'
+    private static readonly ApprovalApproveId = 'platform.automation.approval-approve'
+    private static readonly ApprovalRefuseId = 'platform.automation.approval-refuse'
+    private static readonly MutationPathPattern = '/api/operators/:mutation'
+    private static readonly MutationParam = 'mutation'
+    /** Each :mutation value and the per-mutation variant id it resolves to (all None). */
+    public static readonly MutationVariants: ReadonlyArray<readonly [string, string]> = [
+        ['password-reset', 'platform.operators.password-reset'],
+        ['role', 'platform.operators.set-role'],
+        ['disabled', 'platform.operators.set-disabled'],
+        ['revoke-sessions', 'platform.operators.revoke-sessions'],
+    ]
 
     public static get MutateId(): string { return Fixture.OperatorsMutateId }
     public static get CreateId(): string { return Fixture.OperatorsCreateId }
     public static get ChangePassword(): string { return Fixture.ChangePasswordId }
     public static get ResetOwnerPassword(): string { return Fixture.ResetOwnerPasswordId }
+    public static get PolicySet(): string { return Fixture.PolicySetId }
+    public static get ApprovalApprove(): string { return Fixture.ApprovalApproveId }
+    public static get ApprovalRefuse(): string { return Fixture.ApprovalRefuseId }
+
+    /** The POST /api/operators/:mutation route, for Resolve over a probe. */
+    public static async MutationRoute(): Promise<Route>
+    {
+        const route = (await Fixture.Host()).Routes().All().find(r => r.Definition.Method === HttpMethod.Post && r.Definition.Pattern === Fixture.MutationPathPattern)
+        assert.ok(route !== undefined, 'the operators mutation route is declared')
+        return route
+    }
+
+    public static Probe(mutation: string): ActionProbe
+    {
+        return { Params: new Map([[Fixture.MutationParam, mutation]]), Body: undefined }
+    }
 
     public static async Catalogue(): Promise<readonly CatalogueEntry[]>
     {
@@ -59,6 +87,9 @@ class Fixture
             Hosts: hosts,
             Intents: new OperatorIntentRoutes({} as never, {} as never, {} as never),
             Registry: new RegistryOperatorRoutes({} as never),
+            // The Lane C1 automation gate (C2): its AutomationEndpoint joins the table, so the catalogue the completeness
+            // check runs over includes it, and AppHost asserts completeness at boot.
+            Automation: new AutomationGate(new InMemoryAutomationPolicyRepository(), new InMemoryApprovalRepository()),
         }
         return new ControlPlaneHost(options)
     }
@@ -77,4 +108,34 @@ test('the credential and agent-control routes carry the None ceiling (the wall)'
     assert.equal(ceilingOf(Fixture.CreateId), AutomationCeiling.None)
     assert.equal(ceilingOf(Fixture.ChangePassword), AutomationCeiling.None)
     assert.equal(ceilingOf(Fixture.ResetOwnerPassword), AutomationCeiling.None)
+})
+
+test('the automation endpoint catalogues policy-set, approve and refuse as Bucket 2 (None): the leash is never self-certifying', async () =>
+{
+    const catalogue = await Fixture.Catalogue()
+    const ceilingOf = (actionId: string): AutomationCeiling | undefined => catalogue.find(entry => entry.ActionId === actionId)?.Ceiling
+    assert.equal(ceilingOf(Fixture.PolicySet), AutomationCeiling.None)
+    assert.equal(ceilingOf(Fixture.ApprovalApprove), AutomationCeiling.None)
+    assert.equal(ceilingOf(Fixture.ApprovalRefuse), AutomationCeiling.None)
+})
+
+test('operators.mutate catalogues the fallback plus one per-mutation variant, all None', async () =>
+{
+    const catalogue = await Fixture.Catalogue()
+    const ceilingOf = (actionId: string): AutomationCeiling | undefined => catalogue.find(entry => entry.ActionId === actionId)?.Ceiling
+    assert.equal(ceilingOf(Fixture.MutateId), AutomationCeiling.None)
+    for (const [, variantId] of Fixture.MutationVariants)
+    {
+        assert.equal(ceilingOf(variantId), AutomationCeiling.None, variantId)
+    }
+})
+
+test('Resolve maps each :mutation value to its variant id, and an unknown value to the fallback', async () =>
+{
+    const route = await Fixture.MutationRoute()
+    for (const [mutation, variantId] of Fixture.MutationVariants)
+    {
+        assert.equal(RouteCatalogue.Resolve(route, Fixture.Probe(mutation)).ActionId, variantId, mutation)
+    }
+    assert.equal(RouteCatalogue.Resolve(route, Fixture.Probe('frobnicate')).ActionId, Fixture.MutateId)
 })

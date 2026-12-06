@@ -15,5 +15,7 @@ resources PortalIcons {
     include "icons/releases.svg"       as ReleasesIcon
     include "icons/release-policy.svg" as ReleasePolicyIcon
     include "icons/activity.svg"       as ActivityIcon
+    include "icons/approvals.svg"      as ApprovalsIcon
+    include "icons/automation.svg"     as AutomationIcon
     include "icons/settings.svg"       as SettingsIcon
 }

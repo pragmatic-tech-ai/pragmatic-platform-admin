@@ -398,3 +398,51 @@ export type IntentDto = {
     reissues: string | null
     publishedBy: string
 }
+
+// --- Automation (Lane C2): the AutomationEndpoint surface --------------------------------------------------------------
+
+// One catalogued action with the caller's effective level, from GET /api/automation/actions. `ceiling` is the code-level
+// wall; `level` is what the caller gets now (the policy's setting for the service principal, or `*` for a human).
+export type AutomationActionDto = {
+    action: string
+    method: string
+    pattern: string
+    ceiling: string
+    level: string
+}
+
+// One per-action, per-principal automation setting (always <= the action's ceiling). `principal` is `*` or a client id.
+export type AutomationSettingDto = {
+    action: string
+    principal: string
+    level: string
+}
+
+// The runtime automation policy document, as GET /api/automation/policy returns it and PUT accepts it (C1's schema 1).
+// An empty settings list means every action runs at its ceiling; `enabled: false` is the kill switch.
+export type AutomationPolicyDto = {
+    schema: number
+    enabled: boolean
+    settings: AutomationSettingDto[]
+    ticketLifetimeMs: number
+    pendingLifetimeMs: number
+    updatedBy?: string
+    updatedAt?: string
+}
+
+// One approval of the Supervised queue, as GET /api/automation/approvals[/:id] returns it (preview already redacted
+// server-side). `status` is the derived status (pending | approved | refused | used | expired).
+export type ApprovalDto = {
+    id: string
+    status: string
+    action: string
+    method: string
+    path: string
+    preview: string
+    submittedAt: string
+    expiresAt: string
+    resolvedBy?: string
+    resolvedAt?: string
+    reason?: string
+    ticketExpiresAt?: string
+}

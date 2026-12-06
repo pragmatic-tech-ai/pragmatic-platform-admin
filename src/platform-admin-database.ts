@@ -1,7 +1,7 @@
 import type { ISqlSession } from '@pragmatic-tech-ai/todl'
 import { PgSession, SqlOidcFlowStateStore, SqlSecretKeyRing, SqlSecretStore } from '@pragmatic-tech-ai/pragmatic-realm-adapters'
 import { PostgresPoolFactory } from '@pragmatic-tech-ai/pragmatic-realm-custom'
-import { SqlAuditRepository, SqlSessionRepository, SqlThrottleRepository, SqlTicketRepository } from '@pragmatic-tech-ai/pragmatic-app-host'
+import { SqlApprovalRepository, SqlAuditRepository, SqlAutomationPolicyRepository, SqlSessionRepository, SqlThrottleRepository, SqlTicketRepository } from '@pragmatic-tech-ai/pragmatic-app-host'
 import { SqlRecordMap } from './tenant-plane/index.js'
 import { SqlSignatureStore } from './sql-signature-store.js'
 import type { OperatorSessionRepositories } from './operator-sessions.js'
@@ -133,6 +133,18 @@ export class PlatformAdminDatabase
     public Audit(): Promise<SqlAuditRepository>
     {
         return SqlAuditRepository.Open(this.Session)
+    }
+
+    /** The console's runtime automation policy (kill switch + settings ≤ ceiling), one row; opening runs its migration. */
+    public AutomationPolicies(): Promise<SqlAutomationPolicyRepository>
+    {
+        return SqlAutomationPolicyRepository.Open(this.Session)
+    }
+
+    /** The console's approval queue (the Supervised 202 → human resolve → agent redeem lifecycle); opening runs its migration. */
+    public Approvals(): Promise<SqlApprovalRepository>
+    {
+        return SqlApprovalRepository.Open(this.Session)
     }
 
     /** Ends the pool when this database opened it. */
