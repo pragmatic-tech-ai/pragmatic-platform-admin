@@ -1,7 +1,11 @@
 import { afterEach, beforeEach, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { request } from 'node:http'
-import { AutomationGate, InMemoryApprovalRepository, InMemoryAuditRepository, InMemoryAutomationPolicyRepository } from '@pragmatic-tech-ai/pragmatic-app-host'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { AutomationGate, InMemoryApprovalRepository, InMemoryAuditRepository, InMemoryAutomationPolicyRepository, type AutomationGateOptions } from '@pragmatic-tech-ai/pragmatic-app-host'
+import type { IMailSender, MailMessage } from '@pragmatic-tech-ai/pragmatic-mail'
 import { FakeOidcHttpClient, FakeOidcIdp } from '@pragmatic-tech-ai/pragmatic-identity-source-oidc/testing'
 import type { IEnvironmentService, IGraphService } from '../tenant-plane/index.js'
 import { ControlPlaneHost, type ControlPlaneHostOptions } from '../control-plane-host.js'
@@ -12,6 +16,7 @@ import type { PlatformDeploymentRegistry } from '../platform-deployment-registry
 import type { TenantProvisioningService } from '../tenant-provisioning-service.js'
 import type { HiveObservationRegistry } from '../hive-observation-record.js'
 import { OperatorServiceBearer, OperatorServiceBearerSettings } from '../operator-service-bearer.js'
+import { PlatformAdminApprovalMail } from '../platform-admin-approval-mail.js'
 
 interface Reply
 {
@@ -71,7 +76,7 @@ class Fixture
     public Host!: ControlPlaneHost
     private port = 0
 
-    public static async Start(): Promise<Fixture>
+    public static async Start(gateOptions?: AutomationGateOptions): Promise<Fixture>
     {
         const F = new Fixture()
         F.Idp = await FakeOidcIdp.Create('https://login.dev.test/realms/staff')
@@ -84,7 +89,7 @@ class Fixture
             Service: service, Graphs: {} as IGraphService, Operator: new StubOperator(), Sessions: F.Sessions,
             Directory: {} as PlatformDirectory, Deployments: {} as PlatformDeploymentRegistry, Provisioning: {} as TenantProvisioningService, Observations: {} as HiveObservationRegistry,
             Audit: F.Audit, ServiceBearer: bearer, Releases: releases,
-            Automation: new AutomationGate(new InMemoryAutomationPolicyRepository(), new InMemoryApprovalRepository()),
+            Automation: new AutomationGate(new InMemoryAutomationPolicyRepository(), new InMemoryApprovalRepository(), undefined, gateOptions),
         })
         await F.Host.Listen(0, Fixture.Loopback)
         F.port = F.Host.Address().port
@@ -279,5 +284,115 @@ describe('platform-admin automation model (service principal end-to-end)', () =>
         const preview = (JSON.parse(view.body) as { preview: string }).preview
         assert.doesNotMatch(preview, /super-secret-ref/, 'the nested credential reference is never in the preview')
         assert.match(preview, /\[sensitive\]/, 'the hive field is masked')
+    })
+})
+
+/** An in-memory mail sink in place of the SMTP sender (pragmatic-mail's own suite covers real SMTP). */
+class MailSink implements IMailSender
+{
+    public readonly Sent: MailMessage[] = []
+
+    public async Send(message: MailMessage): Promise<void>
+    {
+        this.Sent.push(message)
+    }
+}
+
+/**
+ * Approval email composed as production composes it (PlatformAdminApprovalMail over the settings group, its gate
+ * options over the console's public URL), the sender swapped for a sink or a real SMTP sender aimed at a closed port.
+ */
+class MailFixture
+{
+    public static readonly PublicUrl = 'https://admin.pragmatic.test'
+    public static readonly Password = 'smtp-pa55-NEVER-LOGGED'
+    public static readonly Recipients = 'owner@pragmatic.test, ops@pragmatic.test'
+    public static readonly LinkPrefix = MailFixture.PublicUrl + '/?approval='
+    public static readonly SettleMs = 200
+
+    public readonly Dir = mkdtempSync(join(tmpdir(), 'automation-mail-'))
+    public readonly Sink = new MailSink()
+
+    public Env(host: string, port: number): NodeJS.ProcessEnv
+    {
+        const M = PlatformAdminApprovalMail
+        const passwordFile = join(this.Dir, 'smtp-password')
+        writeFileSync(passwordFile, MailFixture.Password + '\n')
+        return {
+            [M.HostEnvVar]: host, [M.PortEnvVar]: String(port), [M.TlsEnvVar]: 'starttls', [M.UserEnvVar]: 'mailer',
+            [M.PasswordFileEnvVar]: passwordFile, [M.FromEnvVar]: 'noreply@pragmatic.test', [M.NotifyToEnvVar]: MailFixture.Recipients,
+        }
+    }
+
+    /** Gate options with the sink as the sender. */
+    public SinkOptions(): AutomationGateOptions
+    {
+        return PlatformAdminApprovalMail.Of(this.Env('smtp.relay.test', 587), () => this.Sink).GateOptions(MailFixture.PublicUrl)
+    }
+
+    /** Waits (bounded) until the sink holds `count` mails; the notifier runs after the 202, fire-and-forget. */
+    public async SentAtLeast(count: number): Promise<void>
+    {
+        for (let i = 0; i < 100 && this.Sink.Sent.length < count; i++)
+        {
+            await new Promise(resolve => setTimeout(resolve, 10))
+        }
+    }
+
+    public static async Settle(): Promise<void>
+    {
+        await new Promise(resolve => setTimeout(resolve, MailFixture.SettleMs))
+    }
+
+    public Close(): void
+    {
+        rmSync(this.Dir, { recursive: true, force: true })
+    }
+}
+
+describe('platform-admin approval link and approval email (Lane F2)', () =>
+{
+    let F: Fixture
+    let mail: MailFixture
+    const C = Fixture
+    const M = MailFixture
+
+    beforeEach(() => { mail = new MailFixture() })
+    afterEach(async () =>
+    {
+        await F.Stop()
+        mail.Close()
+    })
+
+    it('the 202 and the approval view carry the console link <publicUrl>/?approval=<id>', async () =>
+    {
+        F = await Fixture.Start(mail.SinkOptions())
+        const queued = await F.Send('POST', C.RefreshPath, await F.Bearer())
+        assert.equal(queued.status, 202)
+        const approval = (JSON.parse(queued.body) as { approval: { id: string, link?: string } }).approval
+        assert.equal(approval.link, M.LinkPrefix + encodeURIComponent(approval.id))
+        const view = await F.Send('GET', C.ApprovalsPath + approval.id, await F.Cookie())
+        assert.equal((JSON.parse(view.body) as { link?: string }).link, approval.link)
+    })
+
+    it('without a public URL (operator sign-in off) the 202 carries no link', async () =>
+    {
+        F = await Fixture.Start(PlatformAdminApprovalMail.Of({}).GateOptions(undefined))
+        const queued = await F.Send('POST', C.RefreshPath, await F.Bearer())
+        assert.equal(queued.status, 202)
+        assert.equal((JSON.parse(queued.body) as { approval: { link?: string } }).approval.link, undefined)
+    })
+
+    it('a queued approval mails once; an identical re-send (the pending approval found again) mails nobody', async () =>
+    {
+        F = await Fixture.Start(mail.SinkOptions())
+        const first = await F.Send('POST', C.RefreshPath, await F.Bearer())
+        assert.equal(first.status, 202)
+        await mail.SentAtLeast(1)
+        assert.equal(mail.Sink.Sent.length, 1)
+        const again = await F.Send('POST', C.RefreshPath, await F.Bearer())
+        assert.equal(again.status, 202)
+        await MailFixture.Settle()
+        assert.equal(mail.Sink.Sent.length, 1, 'no second mail for the re-send')
     })
 })
