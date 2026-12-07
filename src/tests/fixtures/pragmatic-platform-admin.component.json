@@ -337,7 +337,7 @@
           "type": "string",
           "required": false,
           "secret": false,
-          "description": "PRAGMATIC_ADMIN_SMTP_CA_FILE: A PEM CA file trusted instead of the public roots, for a relay on a private CA only (set, the public roots are no longer trusted)."
+          "description": "PRAGMATIC_ADMIN_SMTP_CA_FILE: A PEM CA file trusted besides the public roots, for a relay on a private CA."
         },
         {
           "name": "approvalNotifyTo",

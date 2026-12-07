@@ -99,7 +99,7 @@ export class PlatformAdminComponent
                     { name: 'smtpUser', type: SettingType.String, source: PlatformAdminApprovalMail.UserEnvVar, required: true, description: 'The SMTP account\'s user name.' },
                     { name: 'smtpPassword', type: SettingType.String, source: PlatformAdminApprovalMail.PasswordFileEnvVar, required: true, secret: true, description: 'The SMTP account\'s password (a mounted secret file).' },
                     { name: 'smtpFrom', type: SettingType.String, source: PlatformAdminApprovalMail.FromEnvVar, required: true, description: 'The from address (noreply@example.com, or Name <noreply@example.com>).' },
-                    { name: 'smtpCaFile', type: SettingType.String, source: PlatformAdminApprovalMail.CaFileEnvVar, description: 'A PEM CA file trusted instead of the public roots, for a relay on a private CA only (set, the public roots are no longer trusted).' },
+                    { name: 'smtpCaFile', type: SettingType.String, source: PlatformAdminApprovalMail.CaFileEnvVar, description: 'A PEM CA file trusted besides the public roots, for a relay on a private CA.' },
                     { name: 'approvalNotifyTo', type: SettingType.String, source: PlatformAdminApprovalMail.NotifyToEnvVar, required: true, description: 'The recipients of approval email: an explicit list of addresses, comma or space separated (never derived from roles).' },
                 ],
             },

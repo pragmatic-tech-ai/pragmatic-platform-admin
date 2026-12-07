@@ -99,7 +99,7 @@ preview to a signed-in resolver only.
 | `PRAGMATIC_ADMIN_SMTP_USER` | the SMTP account |
 | `PRAGMATIC_ADMIN_SMTP_PASSWORD_FILE` | a mounted secret file holding its password (read once at start; never logged) |
 | `PRAGMATIC_ADMIN_SMTP_FROM` | the from address (`noreply@example.com` or `Name <noreply@example.com>`) |
-| `PRAGMATIC_ADMIN_SMTP_CA_FILE` | optional, for a relay on a private CA only: a PEM CA trusted *instead of* the public roots |
+| `PRAGMATIC_ADMIN_SMTP_CA_FILE` | optional, for a relay on a private CA only: a PEM CA trusted *in addition to* the public roots |
 | `PRAGMATIC_ADMIN_APPROVAL_NOTIFY_TO` | the recipients: an explicit address list, comma or space separated (never derived from roles) |
 
 They are all or none. With none set, approval email is off and the start logs `approval email: off (no SMTP
