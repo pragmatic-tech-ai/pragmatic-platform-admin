@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { AutomationCeiling, AutomationGate, HttpMethod, InMemoryApprovalRepository, InMemoryAutomationPolicyRepository, RouteCatalogue } from '@pragmatic-tech-ai/pragmatic-app-host'
-import type { ActionProbe, CatalogueEntry, Route } from '@pragmatic-tech-ai/pragmatic-app-host'
+import { AutomationCeiling, AutomationGate, HttpMethod, InMemoryApprovalRepository, InMemoryAutomationPolicyRepository, RoleRef, RouteCatalogue, RouteRoleActionCatalogue } from '@pragmatic-tech-ai/pragmatic-app-host'
+import type { ActionProbe, CatalogueEntry, Route, RoleActionSet } from '@pragmatic-tech-ai/pragmatic-app-host'
 import type { IEnvironmentService, IGraphService } from '../src/tenant-plane/index.js'
 import { ControlPlaneHost } from '../src/control-plane-host.js'
 import type { ControlPlaneHostOptions } from '../src/control-plane-host.js'
 import { HostRoutes } from '../src/hosts/host-routes.js'
 import { OperatorIntentRoutes } from '../src/intents/operator-intent-routes.js'
 import { RegistryOperatorRoutes } from '../src/registry/registry-operator-routes.js'
+import { OperatorRoleClaims } from '../src/operator-sessions.js'
 import { TwoTokenOperator } from '../src/tests/two-operator-fixture.js'
 
 /**
@@ -65,6 +66,18 @@ class Fixture
     {
         const host = await Fixture.Host()
         RouteCatalogue.AssertComplete(host.Routes().All())
+    }
+
+    public static async AssertRoleReachabilityDoesNotThrow(): Promise<void>
+    {
+        const host = await Fixture.Host()
+        RouteRoleActionCatalogue.AssertComplete(host.Routes().All())
+    }
+
+    public static async RoleActionSets(): Promise<readonly RoleActionSet[]>
+    {
+        const host = await Fixture.Host()
+        return RouteRoleActionCatalogue.Of(host.Routes().All()).All()
     }
 
     private static async Host(): Promise<ControlPlaneHost>
@@ -138,4 +151,18 @@ test('Resolve maps each :mutation value to its variant id, and an unknown value 
         assert.equal(RouteCatalogue.Resolve(route, Fixture.Probe(mutation)).ActionId, variantId, mutation)
     }
     assert.equal(RouteCatalogue.Resolve(route, Fixture.Probe('frobnicate')).ActionId, Fixture.MutateId)
+})
+
+test('every catalogued action is reachable by an enumerated role', async () =>
+{
+    await Fixture.AssertRoleReachabilityDoesNotThrow()
+})
+
+test('the role→action projection names operator.full as a projectable application role', async () =>
+{
+    const sets = await Fixture.RoleActionSets()
+    const operatorFull = RoleRef.ApplicationRole(OperatorRoleClaims.Full)
+    const set = sets.find(s => s.Role.Equals(operatorFull))
+    assert.ok(set !== undefined, 'operator.full is enumerated as an application role')
+    assert.ok(set.Actions.includes(Fixture.MutateId), 'operator.full reaches platform.operators.mutate')
 })
