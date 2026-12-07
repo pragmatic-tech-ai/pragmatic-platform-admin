@@ -71,9 +71,47 @@ The co-hosted tenant plane serves its SPA from `PRAGMATIC_TENANT_PORTAL_DIR` whe
 live-loop stacks point the variable at the tenant-admin checkout's build. Without it, the tenant plane's API works but
 no tenant SPA is served.
 
+## Approvals: email, link and badge (agentic identities, Lane F2)
+
+When an agent's Supervised request is queued (a 202 with an approval), the console tells its resolvers
+(`operator.full`) through three channels. None of them carries the request: the approval page shows the redacted
+preview to a signed-in resolver only.
+
+- **The link.** The 202 and every approval view carry `link` = `<publicUrl>/?approval=<id>`
+  (`PRAGMATIC_ADMIN_PUBLIC_URL`, the operator sign-in's public URL; without operator sign-in there is no link). The link
+  carries no authority. Opening it signed out shows the sign-in page; staff sign-in returns to it (begin's `return`,
+  admitted under `/`, is bound into the sign-in's flow cookie and never sent to the realm; a tampered or refused one
+  lands on `/`). A resolver lands on that approval's detail and can approve or refuse it there; an id the console does
+  not have lands on the Approvals list with a not-found notice; anyone else gets nothing.
+- **The badge.** The portal header shows "N agent approvals" to resolvers (hidden at none). It counts
+  `GET /api/automation/approvals?status=pending` every 30 s and after each decision, pauses while the tab is hidden,
+  and opens Approvals on click.
+- **Email** (optional). The `approvalEmail` settings mail the recipients the action id, the agent, the console, when
+  it was submitted and when it expires (UTC), and the link. The subject is `Approval needed: <action>`. The mail never
+  carries the preview, the method, the path or the body.
+
+| Setting | Meaning |
+|---|---|
+| `PRAGMATIC_ADMIN_SMTP_HOST` | the SMTP relay's host name or IPv4 address |
+| `PRAGMATIC_ADMIN_SMTP_PORT` | its port (465 with `implicit`, 587 with `starttls`) |
+| `PRAGMATIC_ADMIN_SMTP_TLS` | `implicit` or `starttls` (plaintext SMTP is not offered) |
+| `PRAGMATIC_ADMIN_SMTP_USER` | the SMTP account |
+| `PRAGMATIC_ADMIN_SMTP_PASSWORD_FILE` | a mounted secret file holding its password (read once at start; never logged) |
+| `PRAGMATIC_ADMIN_SMTP_FROM` | the from address (`noreply@example.com` or `Name <noreply@example.com>`) |
+| `PRAGMATIC_ADMIN_SMTP_CA_FILE` | optional: a PEM CA for a relay on a private CA |
+| `PRAGMATIC_ADMIN_APPROVAL_NOTIFY_TO` | the recipients: an explicit address list, comma or space separated (never derived from roles) |
+
+They are all or none. With none set, approval email is off and the start logs `approval email: off (no SMTP
+settings)`. With some set, the start is refused, naming the missing settings. With all set, the start logs the relay
+and the recipient count (never the user, the password or the addresses). A malformed value refuses the start, and a
+malformed recipient is named by its position. Email is best effort: it is sent after the 202, never delays or fails
+the agent's request, and is never retried. A failed send is one log line (`ApprovalNotifyError`, naming the SMTP
+failure, never the password). An identical re-send of a pending request does not mail again. The badge and the
+Approvals page remain the durable signal.
+
 ## Development
 
-Packages come from GitHub Packages (`@pragmatic-tech-ai` scope; `.npmrc` reads the token from `NODE_AUTH_TOKEN`).
+Packages come from GitHub Packages (`@pragmatic-tech-ai` scope; `.npmrc` reads the token from `CI_TOKEN`).
 
     npm ci
     npm run build

@@ -5,6 +5,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { AutomationGate, InMemoryApprovalRepository, InMemoryAuditRepository, InMemoryAutomationPolicyRepository, type AutomationGateOptions } from '@pragmatic-tech-ai/pragmatic-app-host'
+import { createServer } from 'node:net'
 import type { IMailSender, MailMessage } from '@pragmatic-tech-ai/pragmatic-mail'
 import { FakeOidcHttpClient, FakeOidcIdp } from '@pragmatic-tech-ai/pragmatic-identity-source-oidc/testing'
 import type { IEnvironmentService, IGraphService } from '../tenant-plane/index.js'
@@ -324,6 +325,22 @@ class MailFixture
         }
     }
 
+    /** A loopback port nothing listens on (bound, then closed): an SMTP relay that is down. */
+    public static async ClosedPort(): Promise<number>
+    {
+        const server = createServer()
+        await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+        const port = (server.address() as { port: number }).port
+        await new Promise<void>(resolve => server.close(() => resolve()))
+        return port
+    }
+
+    /** Gate options with the real SMTP sender aimed at `port` on the loopback. */
+    public SmtpOptions(port: number): AutomationGateOptions
+    {
+        return PlatformAdminApprovalMail.Of(this.Env('127.0.0.1', port)).GateOptions(MailFixture.PublicUrl)
+    }
+
     /** Gate options with the sink as the sender. */
     public SinkOptions(): AutomationGateOptions
     {
@@ -381,6 +398,62 @@ describe('platform-admin approval link and approval email (Lane F2)', () =>
         const queued = await F.Send('POST', C.RefreshPath, await F.Bearer())
         assert.equal(queued.status, 202)
         assert.equal((JSON.parse(queued.body) as { approval: { link?: string } }).approval.link, undefined)
+    })
+
+    it('the mail: exactly one, to the configured recipients, subject Approval needed: <action>, the link, never the request', async () =>
+    {
+        const sentinel = 'SENTINEL-body-text-7f3a'
+        F = await Fixture.Start(mail.SinkOptions())
+        const queued = await F.Send('POST', C.HivesPath, await F.Bearer(), { id: 'h1', tenantId: 't1', displayName: sentinel, cluster: { backend: 'kind', mode: 'in-cluster' } })
+        assert.equal(queued.status, 202)
+        const approval = (JSON.parse(queued.body) as { approval: { id: string, action: string, link: string } }).approval
+        await mail.SentAtLeast(1)
+        await MailFixture.Settle()
+        assert.equal(mail.Sink.Sent.length, 1, 'exactly one mail')
+        const sent = mail.Sink.Sent[0]
+        assert.deepEqual([...sent.To], ['owner@pragmatic.test', 'ops@pragmatic.test'])
+        assert.equal(sent.Subject, 'Approval needed: ' + approval.action)
+        assert.ok(sent.Text.includes(approval.link), 'the body has the console link')
+        assert.ok(sent.Text.includes(PlatformAdminApprovalMail.ConsoleTitle), 'the body names the console')
+        assert.ok(sent.Text.includes('coordinator'), 'the body names the agent')
+        for (const absent of [sentinel, 'displayName', 'POST', C.HivesPath, 'preview', 'in-cluster'])
+        {
+            assert.ok(!sent.Text.includes(absent) && !sent.Subject.includes(absent), 'the mail never carries ' + absent)
+        }
+    })
+
+    it('SMTP configured but unreachable: the 202 is prompt, and one log line names the failure without the password', async () =>
+    {
+        const logged: string[] = []
+        const original = console.error
+        console.error = (...items: unknown[]) => { logged.push(items.map(i => i instanceof Error ? i.name + ': ' + i.message + '\n' + (i.stack ?? '') : String(i)).join(' ')) }
+        try
+        {
+            F = await Fixture.Start(mail.SmtpOptions(await MailFixture.ClosedPort()))
+            const started = Date.now()
+            const queued = await F.Send('POST', C.RefreshPath, await F.Bearer())
+            const elapsed = Date.now() - started
+            assert.equal(queued.status, 202)
+            assert.ok(elapsed < 1000, 'the 202 came in ' + elapsed + ' ms')
+            const id = (JSON.parse(queued.body) as { approval: { id: string } }).approval.id
+            for (let i = 0; i < 200 && !logged.some(l => l.includes(id)); i++)
+            {
+                await new Promise(resolve => setTimeout(resolve, 25))
+            }
+            await MailFixture.Settle()
+            const lines = logged.filter(l => l.includes(id))
+            assert.equal(lines.length, 1, 'one log line: ' + JSON.stringify(logged))
+            assert.match(lines[0], /ApprovalNotifyError/)
+            assert.match(lines[0], /SmtpSendError: .*ECONNREFUSED/, 'the line names the SMTP failure')
+            for (const secret of [MailFixture.Password, 'mailer', 'owner@pragmatic.test', 'ops@pragmatic.test'])
+            {
+                assert.ok(!lines[0].includes(secret), 'the line holds no ' + secret)
+            }
+        }
+        finally
+        {
+            console.error = original
+        }
     })
 
     it('a queued approval mails once; an identical re-send (the pending approval found again) mails nobody', async () =>
