@@ -136,7 +136,7 @@ export class ControlPlaneClient extends AppSessionClient
     private static readonly ChannelsKey = 'channels'
     private static readonly ChangedType = 'environments-changed'
     private static readonly ReconnectDelayMs = 2000
-    private static readonly QueryStart = '?'
+    private static readonly QueryMark = '?'
     private static readonly QueryAssign = '='
     private static readonly AutomationActionsRoute = '/api/automation/actions'
     private static readonly AutomationPolicyRoute = '/api/automation/policy'
@@ -541,7 +541,7 @@ export class ControlPlaneClient extends AppSessionClient
 
     private WithLimit(route: string, limit?: number): string
     {
-        return limit === undefined ? route : route + ControlPlaneClient.QueryStart + ControlPlaneClient.LimitParam + ControlPlaneClient.QueryAssign + String(limit)
+        return limit === undefined ? route : route + ControlPlaneClient.QueryMark + ControlPlaneClient.LimitParam + ControlPlaneClient.QueryAssign + String(limit)
     }
 
     public async ListPolicies(): Promise<PolicyDto[]>
