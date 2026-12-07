@@ -92,6 +92,8 @@ export class OperatorOidcSignIn
     private static readonly LogPrefix = '[operator-sign-in] staff sign-in failed: '
     private static readonly UnknownErrorName = 'Error'
     private static readonly NoText = ''
+    /** The approval id shape (pragmatic-app-shell's DeepLink): any other value is never echoed on a sign-in page. */
+    private static readonly ApprovalIdShape = /^[A-Za-z0-9_-]{1,128}$/
     /** Only to parse an admitted own-origin path's query (never part of a location). */
     private static readonly ParseBase = 'http://return.invalid'
 
@@ -294,7 +296,7 @@ export class OperatorOidcSignIn
         const O = OperatorOidcSignIn
         const query = new URLSearchParams({ [O.SignInParam]: marker })
         const approval = returnTo === undefined ? null : new URL(returnTo, O.ParseBase).searchParams.get(AutomationLinks.QueryParam)
-        if (approval !== null)
+        if (approval !== null && O.ApprovalIdShape.test(approval))
         {
             query.set(AutomationLinks.QueryParam, approval)
         }

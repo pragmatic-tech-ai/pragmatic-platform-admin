@@ -640,6 +640,8 @@ describe('operator staff sign-in returns to the page it began on (the approval d
         assert.equal(failed.reply.location, F.FailedLocation + '&approval=ap_7-x')
         const other = await fixture.SignIn({ roles: ['admin'] }, undefined, false, '?return=' + encodeURIComponent('/?tab=x'))
         assert.equal(other.reply.location, F.ForbiddenLocation, 'a return without an approval adds nothing')
+        const junk = await fixture.SignIn({ roles: ['admin'] }, undefined, false, '?return=' + encodeURIComponent('/?approval=a.b%20c'))
+        assert.equal(junk.reply.location, F.ForbiddenLocation, 'an approval value not of the approval id shape is not echoed')
     })
 
     it('a callback without the browser binding never uses the return (the plain failed page)', async () =>

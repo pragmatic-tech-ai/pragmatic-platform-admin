@@ -129,7 +129,7 @@ export abstract class PortalSectionService extends ServiceBase implements IActiv
         }
         const old = this.Current
         this.pages.push(page)
-        this.ShowAndLoad(old, page)
+        void this.ShowAndLoad(old, page)
     }
 
     // Swaps the top page for `page` (e.g. a one-time reveal for the page it
@@ -143,7 +143,7 @@ export abstract class PortalSectionService extends ServiceBase implements IActiv
         const old = this.Current
         this.pages.pop()
         this.pages.push(page)
-        this.ShowAndLoad(old, page)
+        void this.ShowAndLoad(old, page)
     }
 
     // Presents `page` directly over the root: pops anything above the root,

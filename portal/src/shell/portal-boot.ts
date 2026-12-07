@@ -99,9 +99,9 @@ export class PortalApplications implements IShellApplications<Application>
         {
             bridge.OnEvent().catch((e: unknown) => console.error(PortalApplications.LiveUpdateFailed, e))
         })
-        // An approval link opens (and loads) that detail in front, so the active page is already fresh; otherwise the
-        // active section's page reloads with the session.
-        if (resolver && deepLink !== undefined)
+        // An approval link opens (and loads) that detail in front, so the active page is already fresh; otherwise (no
+        // link, or Approvals could not be brought forward) the active section's page reloads with the session.
+        if (resolver && deepLink !== undefined && approvals.BringToFront())
         {
             await approvals.OpenApprovalById(deepLink.ApprovalId)
             return

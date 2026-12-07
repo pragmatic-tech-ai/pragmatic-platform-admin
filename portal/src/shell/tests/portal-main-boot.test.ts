@@ -149,7 +149,7 @@ class DeepLinkShellFixture
     public readonly Polls = new FakePollScheduler()
     public readonly Rail: TestRail
 
-    public constructor()
+    public constructor(approvalsOnRail: boolean = true)
     {
         this.Api.ApprovalsList = [DeepLinkShellFixture.Pending]
         this.Provider.register(PortalSessionService.Key, (p) => new PortalSessionService(p))
@@ -160,7 +160,10 @@ class DeepLinkShellFixture
         this.Provider.registerInstance(PageVisibility.Key, { Hidden: false, OnChange: () => ({ dispose: () => undefined }) })
         this.Rail = new TestRail(this.Provider)
         this.Rail.Add(HomeSection)
-        this.Rail.Add(ApprovalsSectionService.Key)
+        if (approvalsOnRail)
+        {
+            this.Rail.Add(ApprovalsSectionService.Key)
+        }
         this.Rail.Select(HomeSection)
     }
 
@@ -208,6 +211,15 @@ describe('PortalApplications.StartShell with an approval link and the badge', ()
         f.Approvals.BackCommand.Execute(undefined)
         await Tick.Settle()
         assert.ok(f.Content instanceof ApprovalsPageViewModel, 'Back lands on the approvals list')
+    })
+
+    it('a link the rail cannot bring forward opens nothing, and the active section still reloads with the session', async () =>
+    {
+        const f = new DeepLinkShellFixture(false)
+        await f.Start(OperatorContext.FullWireRole, '?approval=ap-7')
+        assert.ok(!(f.Content instanceof ApprovalDetailPageViewModel))
+        assert.equal(f.ApprovalReads, 0)
+        assert.equal(f.Provider.getRequired(HomeSection).Root?.State, PageState.Populated)
     })
 
     it("the badge's click brings Approvals to the front", async () =>
