@@ -12,6 +12,34 @@ import { PlatformCustomerApiService } from '../platform-customer-api-service.js'
 import type { PlatformEmailDomains } from '../../platform-email-domains.js'
 
 /** A domain service whose check is throttled (more lookups than the tenant's window allows). */
+/** A ClientLock that tells the test when a given number of sections have queued (no timing guesswork). */
+class ObservedClientLock extends ClientLock
+{
+    private runs = 0
+    private readonly waiters: Array<{ Count: number, Resolve: () => void }> = []
+
+    public override Run<T>(clientId: string, work: () => Promise<T>): Promise<T>
+    {
+        const result = super.Run(clientId, work)
+        this.runs++
+        for (const waiter of this.waiters.filter(w => w.Count <= this.runs))
+        {
+            waiter.Resolve()
+        }
+        return result
+    }
+
+    /** Resolves once at least `count` sections have been queued. */
+    public Queued(count: number): Promise<void>
+    {
+        if (this.runs >= count)
+        {
+            return Promise.resolve()
+        }
+        return new Promise<void>(resolve => { this.waiters.push({ Count: count, Resolve: resolve }) })
+    }
+}
+
 class ThrottledDomains
 {
     private static readonly Message = 'Too many verification attempts'
@@ -42,7 +70,6 @@ class ServiceCases
     public static readonly OtherClientTenant = 'globex-main'
     public static readonly Reserved: readonly string[] = ['admin', 'api', 'pragmatic', 'www']
     public static readonly ShortWaitMs = 20
-    public static readonly BlockMs = 80
     public static readonly Concurrent = 4
     public static readonly TwoTenants = { 'tenants': 2, 'hives': 1, 'verified-domains': 1 }
     public static readonly NoDomains = { 'tenants': 1, 'hives': 1 }
@@ -185,11 +212,19 @@ describe('PlatformCustomerApiService: tenants and domains', () =>
         {
             const f = await CustomerFixture.Open(await makeSession())
             await f.State(S.Statement(1))
-            const lock = new ClientLock(C.ShortWaitMs)
+            const lock = new ObservedClientLock(C.ShortWaitMs)
             const service = new PlatformCustomerApiService({ ...f.Parts, Lock: lock })
-            const blocker = lock.Run(S.ClientId, () => new Promise<void>(resolve => setTimeout(resolve, C.BlockMs)))
-            assert.equal((await C.Refusal(service.CreateTenant(S.Admin(), C.Create()))).code, CustomerErrorCode.Unavailable)
+            // The blocker holds the section until the service's section has queued behind it AND the wait limit has
+            // passed (not for a fixed time), so a slow machine cannot let the lock go before the service asks for it.
+            let release: () => void = () => {}
+            const held = new Promise<void>(resolve => { release = resolve })
+            const blocker = lock.Run(S.ClientId, () => held)
+            const refusal = C.Refusal(service.CreateTenant(S.Admin(), C.Create()))
+            await lock.Queued(2)
+            await new Promise<void>(resolve => setTimeout(resolve, C.ShortWaitMs * 3))
+            release()
             await blocker
+            assert.equal((await refusal).code, CustomerErrorCode.Unavailable)
             assert.deepEqual(f.Directory.ListTenants(S.ClientId), [])
         })
 

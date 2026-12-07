@@ -1,7 +1,8 @@
 import type { Application, IServiceProvider } from '@pragmatic-tech-ai/mural/runtime'
 import { NavigationService } from '@pragmatic-tech-ai/mural/framework/shell/services/navigation-service.js'
-import { AppShellBoot, BrowserPage, BrowserShellMount, type AppSession, type IPageReloader, type IShellApplications } from '@pragmatic-tech-ai/pragmatic-app-shell'
+import { AppShellBoot, BrowserPage, BrowserShellMount, type AppSession, type AppSessionClient, type DeepLink, type IPageReloader, type IShellApplications } from '@pragmatic-tech-ai/pragmatic-app-shell'
 import { ControlPlaneClient } from '../api-client.js'
+import { ApprovalsSectionService } from '../sections/approvals/approvals-section-service.js'
 import { PortalLiveUpdateBridge } from './portal-live-update-bridge.js'
 import { OperatorSignInHost } from '../sign-in/operator-sign-in-host.js'
 import { PortalNavigationService } from './portal-navigation-service.js'
@@ -14,23 +15,27 @@ import { PortalSessionService } from './portal-session-service.js'
 export class PortalApplications implements IShellApplications<Application>
 {
     private static readonly LiveUpdateFailed = 'PortalBoot: live update failed'
+    private static readonly RootPath = '/'
+    private static readonly NoSearch = ''
 
-    public constructor(private readonly client: ControlPlaneClient, private readonly reloader: IPageReloader, private readonly search: string = '')
+    public constructor(private readonly client: ControlPlaneClient, private readonly reloader: IPageReloader, private readonly search: string = PortalApplications.NoSearch, private readonly path: string = PortalApplications.RootPath)
     {
     }
 
     public async LoadSignIn(): Promise<Application>
     {
         const app = (await import('../sign-in.mu.js')).app
-        await PortalApplications.PrepareSignIn(app.Services, this.search)
+        await PortalApplications.PrepareSignIn(app.Services, this.search, this.path)
         return app
     }
 
-    // The sign-in page before it mounts: the staff sign-in offer, and the last staff sign-in's outcome from the query.
-    public static async PrepareSignIn(services: IServiceProvider, search: string): Promise<void>
+    // The sign-in page before it mounts: the staff sign-in offer, the last staff sign-in's outcome from the query, and
+    // the page's approval deep link (a staff sign-in returns to it; break-glass reloads this very page).
+    public static async PrepareSignIn(services: IServiceProvider, search: string, path: string): Promise<void>
     {
         const page = services.getRequired(OperatorSignInHost.Key).Page
         page.ApplyMarker(search)
+        page.KeepDeepLink(search, path)
         await page.Load()
     }
 
@@ -50,9 +55,10 @@ export class PortalApplications implements IShellApplications<Application>
         app.Services.getRequired(OperatorSignInHost.Key).Page.ShowSignInFailed()
     }
 
-    public StartShell(app: Application, session: AppSession): Promise<void>
+    // The shell hands its own session client too; the portal's ControlPlaneClient (the same instance) is used.
+    public StartShell(app: Application, session: AppSession, _client: AppSessionClient, deepLink?: DeepLink): Promise<void>
     {
-        return PortalApplications.StartShell(app.Services, this.client, session, this.reloader)
+        return PortalApplications.StartShell(app.Services, this.client, session, this.reloader, deepLink)
     }
 
     public Mount(app: Application): void
@@ -69,8 +75,10 @@ export class PortalApplications implements IShellApplications<Application>
     // Wires the imported shell to the signed-in session. Importing app.mu.js composes the shell and activates the
     // first section before the session exists, so that section's first load fails. This initializes the session
     // (synchronously, before the first await), routes every control-plane change notification to the active section,
-    // and resolves once the active section's page has reloaded with the session.
-    public static async StartShell(services: IServiceProvider, client: ControlPlaneClient, session: AppSession, reloader: IPageReloader): Promise<void>
+    // and resolves once the active section's page has reloaded with the session. A resolver (operator.full, who may
+    // approve) gets the pending agent-approval badge and, when the page came from an approval link (`deepLink`, the
+    // shell's validated `?approval=<id>`), that approval's detail in front; anyone else gets neither.
+    public static async StartShell(services: IServiceProvider, client: ControlPlaneClient, session: AppSession, reloader: IPageReloader, deepLink?: DeepLink): Promise<void>
     {
         const sessionService = services.getRequired(PortalSessionService.Key)
         sessionService.Initialize(client, session, reloader)
@@ -80,11 +88,24 @@ export class PortalApplications implements IShellApplications<Application>
         {
             navigation.ApplyRoleVisibility(sessionService.CanMutate)
         }
+        const approvals = services.get(ApprovalsSectionService.Key)
+        const resolver = approvals !== undefined && sessionService.CanMutate
+        if (resolver)
+        {
+            approvals.StartBadge()
+        }
         const bridge = new PortalLiveUpdateBridge(navigation)
         client.OnChanged(() =>
         {
             bridge.OnEvent().catch((e: unknown) => console.error(PortalApplications.LiveUpdateFailed, e))
         })
+        // An approval link opens (and loads) that detail in front, so the active page is already fresh; otherwise (no
+        // link, or Approvals could not be brought forward) the active section's page reloads with the session.
+        if (resolver && deepLink !== undefined && approvals.BringToFront())
+        {
+            await approvals.OpenApprovalById(deepLink.ApprovalId)
+            return
+        }
         await bridge.OnEvent()
     }
 }
@@ -98,6 +119,7 @@ export class PortalBoot
         const client = new ControlPlaneClient()
         const page = new BrowserPage()
         const search = window.location.search
-        await new AppShellBoot(client, new PortalApplications(client, page, search), page, search, window.location.pathname).Run()
+        const path = window.location.pathname
+        await new AppShellBoot(client, new PortalApplications(client, page, search, path), page, search, path).Run()
     }
 }

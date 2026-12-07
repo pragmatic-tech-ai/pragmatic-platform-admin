@@ -81,6 +81,7 @@ import { OperatorSessions } from './operator-sessions.js'
 import { OperatorOidcSettings, OperatorOidcSettingsError } from './operator-sign-in/operator-oidc-settings.js'
 import { OperatorServiceBearer, OperatorServiceBearerSettings } from './operator-service-bearer.js'
 import { OperatorOidcSignIn } from './operator-sign-in/operator-oidc-sign-in.js'
+import { PlatformAdminApprovalMail } from './platform-admin-approval-mail.js'
 import { OperatorDirectory } from './operator-sign-in/operator-directory.js'
 import { PlatformAdminImport } from './platform-admin-import.js'
 import { OperatorIdentity } from './operator-identity.js'
@@ -220,6 +221,9 @@ export class ControlPlaneServer
         // Read before anything is opened. A flawed option turns staff sign-in off (logged by setting name) instead of
         // stopping the console: break-glass must stay reachable exactly when the realm side is broken.
         const operatorOidc = ControlPlaneServer.OperatorOidcOf(process.env)
+        // Approval email (Lane F2): read before anything is opened, so a part of the SMTP group (or a bad value) refuses the
+        // start. Off (no SMTP settings) is one line; the Approvals badge and page stay the signal either way.
+        const approvalMail = ControlPlaneServer.ApprovalMailOf(process.env)
         // Every record of the console lives in its own Postgres database (A5); only keys and public material stay on files.
         const database = await PlatformAdminDatabase.Open(process.env)
         await PlatformAdminImport.RequireImported(dataRoot, database)
@@ -233,7 +237,9 @@ export class ControlPlaneServer
         // The automation gate (Lane C2) is always wired: it governs every service-principal request on a catalogued route
         // (run / refuse-and-point / queue / redeem) and is inert for human sessions. When no service bearer is configured no
         // service session can exist, so it simply never fires. Its policy + approval stores are this console's own database.
-        const automation = new AutomationGate(await database.AutomationPolicies(), await database.Approvals())
+        // A queued approval carries its console link (<publicUrl>/?approval=<id>, when operator sign-in names the public URL)
+        // and, with approval email on, mails the configured recipients after the 202 (best effort, never the request's fate).
+        const automation = new AutomationGate(await database.AutomationPolicies(), await database.Approvals(), undefined, approvalMail.GateOptions(operatorOidc?.PublicUrl))
         const masterKey = MasterKeyFile.Load(opts.masterKeyFile)
         const signatures = await database.Signatures()
         // Secrets sealed under the master key: console keys, the dev CA, and the hosted clusters' credentials (C5.1), which the
@@ -428,6 +434,18 @@ export class ControlPlaneServer
         const directory = new OperatorDirectory(await database.Map(PlatformAdminRegistry.OperatorDirectory))
         const rp = new OidcRelyingParty(await database.FlowStates(), settings.CaBundleFile === undefined ? {} : { CaBundleFile: settings.CaBundleFile })
         return new StaffSignIn(new OperatorOidcSignIn(settings, rp, directory, sessions, audit), directory)
+    }
+
+    /**
+     * The approval email option (the SMTP settings group), read at the start before anything is opened: logs its one
+     * startup line (off, or on with the relay and the recipient count; never the password, user or addresses). A part
+     * of the group, or a malformed value, throws ApprovalMailSettingsError and refuses the start.
+     */
+    public static ApprovalMailOf(env: NodeJS.ProcessEnv, log: (line: string) => void = console.log): PlatformAdminApprovalMail
+    {
+        const mail = PlatformAdminApprovalMail.Of(env)
+        log(mail.StartupLine)
+        return mail
     }
 
     /** The operator sign-in option, or undefined when it is off or flawed (a flaw is logged by setting name, never a value). */

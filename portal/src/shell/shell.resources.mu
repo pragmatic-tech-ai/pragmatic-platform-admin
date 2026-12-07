@@ -7,7 +7,9 @@
 // read-only notice (collapsed for Operators), Change password (any role: their
 // own account; the dialog is the shell's, from AppShellResources) and Log out;
 // a failed logout, a refused request (403) and what a password change did
-// report here.
+// report here. For a resolver (operator.full) it also carries the pending
+// agent-approval badge, "N agent approvals" (hidden at none, never started for
+// anyone else), whose click brings the Approvals section forward.
 //
 // Shared section views: the name-to-confirm dialog every irreversible action
 // opens (rendered inside the shell's DialogService surface; its buttons live
@@ -23,6 +25,8 @@
 // and PortalTableColumns is the one inset both header and row Grids use.
 
 import PortalSessionService from "./portal-session-service.js"
+import ApprovalsSectionService from "../sections/approvals/approvals-section-service.js"
+import PendingApprovalsBadgeViewModel from "../sections/approvals/pending-approvals-badge-view-model.js"
 import PortalNameConfirmDialogViewModel from "./portal-name-confirm-dialog-view-model.js"
 import ObservedEnvironmentsViewModel from "./observed-environments-view-model.js"
 import ObservedEnvironmentRowViewModel from "./observed-environments-view-model.js"
@@ -96,6 +100,7 @@ resources ShellResources {
                     TextBlock [ Text = $Email, Style = @UiLabel, Foreground = @Fg0, Margin = (0,0,8,0) ]
                     TextBlock [ Text = $RoleLabel, Style = @UiCaption, Foreground = @Fg2 ]
                 }
+                ContentControl [ DockPanel.Dock = Right, Content = $service(ApprovalsSectionService).Badge, VerticalAlignment = Center ]
                 StackPanel [ Orientation = Horizontal, VerticalAlignment = Center ] {
                     TextBlock [ Text = $ProductName, Style = @UiLabel, Foreground = @Fg0, Margin = (0,0,16,0) ]
                     TextBlock [ Text = $ReadOnlyNotice, Style = @UiCaption, Foreground = @StateWarningInk,
@@ -108,6 +113,14 @@ resources ShellResources {
                                 Visibility = $LogoutError << ToVisibility ]
                 }
             }
+        }
+    }
+
+    // The pending agent-approval badge (resolvers only; hidden at none).
+    DataTemplate [ DataType = PendingApprovalsBadgeViewModel ] {
+        Button [ Variant = Secondary, Command = $OpenCommand, Margin = (0,0,16,0),
+                 Visibility = $IsVisible << ToVisibility ] {
+            TextBlock [ Text = $Text ]
         }
     }
 

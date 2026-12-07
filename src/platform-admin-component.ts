@@ -2,6 +2,7 @@ import { SettingType, type ComponentDescriptor, ComponentDeclarations, type Comp
 import { OperatorRoleClaims } from './operator-sessions.js'
 import { PlatformSealingKey } from './hosts/platform-sealing-key.js'
 import { OperatorOidcSettings } from './operator-sign-in/operator-oidc-settings.js'
+import { PlatformAdminApprovalMail } from './platform-admin-approval-mail.js'
 
 /**
  * The component descriptor of the platform admin image (ControlPlaneServer in the admin role): what `ControlPlaneServer.Main`
@@ -12,7 +13,7 @@ export class PlatformAdminComponent
 {
     public static readonly Name = 'pragmatic-platform-admin'
     /** The descriptor version: this application's package version (the release test pins it to package.json). */
-    public static readonly Version = '0.1.26'
+    public static readonly Version = '0.1.27'
 
     private static readonly Declaration: ComponentDeclaration = {
         name: PlatformAdminComponent.Name,
@@ -86,6 +87,20 @@ export class PlatformAdminComponent
                     { name: 'cloudflareToken', type: SettingType.String, source: 'PRAGMATIC_ADMIN_CLOUDFLARE_TOKEN_FILE', required: true, secret: true, description: 'A Cloudflare API token with DNS Write on the hive zone only (a mounted secret file).' },
                     { name: 'hivesZoneId', type: SettingType.String, source: 'PRAGMATIC_ADMIN_HIVES_ZONE_ID', required: true, description: 'The Cloudflare zone id of the hive zone (32 hex digits).' },
                     { name: 'relayAddress', type: SettingType.String, source: 'PRAGMATIC_ADMIN_RELAY_ADDRESS', required: true, description: 'The IP address relayed hive names point at: the frontdoor, where the edge\'s SNI relay answers.' },
+                ],
+            },
+            {
+                name: 'approvalEmail',
+                description: 'Approval email: when an agent\'s request is queued for approval, the recipients are mailed the action, the agent, when it was submitted and expires, and its console link (never the request). Best effort, after the 202; the Approvals badge and page stay the durable signal. Optional as a group: none set turns it off, a part of it refuses the start.',
+                settings: [
+                    { name: 'smtpHost', type: SettingType.String, source: PlatformAdminApprovalMail.HostEnvVar, required: true, description: 'The SMTP relay\'s host name or IPv4 address.' },
+                    { name: 'smtpPort', type: SettingType.Integer, source: PlatformAdminApprovalMail.PortEnvVar, required: true, description: 'The SMTP relay\'s port (usually 465 with implicit TLS, 587 with STARTTLS).' },
+                    { name: 'smtpTls', type: SettingType.String, source: PlatformAdminApprovalMail.TlsEnvVar, required: true, description: 'implicit (TLS from the first byte) or starttls (upgraded before anything is said); plaintext SMTP is not offered.' },
+                    { name: 'smtpUser', type: SettingType.String, source: PlatformAdminApprovalMail.UserEnvVar, required: true, description: 'The SMTP account\'s user name.' },
+                    { name: 'smtpPassword', type: SettingType.String, source: PlatformAdminApprovalMail.PasswordFileEnvVar, required: true, secret: true, description: 'The SMTP account\'s password (a mounted secret file).' },
+                    { name: 'smtpFrom', type: SettingType.String, source: PlatformAdminApprovalMail.FromEnvVar, required: true, description: 'The from address (noreply@example.com, or Name <noreply@example.com>).' },
+                    { name: 'smtpCaFile', type: SettingType.String, source: PlatformAdminApprovalMail.CaFileEnvVar, description: 'A PEM CA file trusted besides the public roots, for a relay on a private CA.' },
+                    { name: 'approvalNotifyTo', type: SettingType.String, source: PlatformAdminApprovalMail.NotifyToEnvVar, required: true, description: 'The recipients of approval email: an explicit list of addresses, comma or space separated (never derived from roles).' },
                 ],
             },
             {

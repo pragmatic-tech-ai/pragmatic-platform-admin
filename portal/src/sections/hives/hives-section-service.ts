@@ -71,7 +71,7 @@ export class HivesSectionService extends PortalSectionService
     // hive's detail directly over the hives list and brings Hives to the front.
     public ShowHive(id: string): void
     {
-        this.PresentOverRoot(new HiveDetailPageViewModel(this.Session, this, id))
+        void this.PresentOverRoot(new HiveDetailPageViewModel(this.Session, this, id))
         this.BringToFront()
     }
 
