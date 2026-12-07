@@ -10,7 +10,13 @@ import { PortalApplications } from '../portal-boot.js'
 import { PageState, PortalPageViewModel } from '../portal-page-view-model.js'
 import { PortalSectionService } from '../portal-section-service.js'
 import { PortalSessionService } from '../portal-session-service.js'
-import { FakeReloader, PortalTestHost, TestRail, Tick } from './portal-test-fixtures.js'
+import { FakeControlPlane, FakePollScheduler, FakeReloader, PortalTestHost, TestRail, Tick } from './portal-test-fixtures.js'
+import { DeepLink } from '@pragmatic-tech-ai/pragmatic-app-shell'
+import { ApprovalsSectionService } from '../../sections/approvals/approvals-section-service.js'
+import { ApprovalDetailPageViewModel } from '../../sections/approvals/approval-detail-page-view-model.js'
+import { PollScheduling } from '../poll-scheduler.js'
+import { PageVisibility } from '../page-visibility.js'
+import type { ApprovalDto } from '../../portal-types.js'
 
 // A client with one list call plus the change-notification registration.
 class FakeShellClient
@@ -128,6 +134,90 @@ describe('PortalApplications.StartShell', () =>
         f.Client.Handlers[0]()
         await Tick.Next()
         assert.equal(f.Reloader.Count, 1)
+    })
+})
+
+// The shell as app.mu composes it, with the Approvals section on the rail (Home active), over an in-memory control plane.
+class DeepLinkShellFixture
+{
+    public static readonly Pending: ApprovalDto = { id: 'ap-7', status: 'pending', action: 'platform.releases.refresh', method: 'POST', path: '/api/releases/refresh', preview: '{}', submittedAt: '2026-12-01T09:00:00.000Z', expiresAt: '2026-12-08T09:00:00.000Z' }
+
+    public readonly Provider = new ServiceProvider()
+    public readonly Api = new FakeControlPlane()
+    public readonly Reloader = new FakeReloader()
+    public readonly Polls = new FakePollScheduler()
+    public readonly Rail: TestRail
+
+    public constructor()
+    {
+        this.Api.ApprovalsList = [DeepLinkShellFixture.Pending]
+        this.Provider.register(PortalSessionService.Key, (p) => new PortalSessionService(p))
+        this.Provider.register(ContentHostService.Key, (p) => new ContentHostService(p))
+        this.Provider.register(HomeSection, (p) => new HomeSection(p))
+        this.Provider.register(ApprovalsSectionService.Key, (p) => new ApprovalsSectionService(p))
+        this.Provider.registerInstance(PollScheduling.Key, this.Polls)
+        this.Provider.registerInstance(PageVisibility.Key, { Hidden: false, OnChange: () => ({ dispose: () => undefined }) })
+        this.Rail = new TestRail(this.Provider)
+        this.Rail.Add(HomeSection)
+        this.Rail.Add(ApprovalsSectionService.Key)
+        this.Rail.Select(HomeSection)
+    }
+
+    public get Approvals(): ApprovalsSectionService
+    {
+        return this.Provider.getRequired(ApprovalsSectionService.Key)
+    }
+
+    public get Content(): unknown
+    {
+        return this.Provider.getRequired(ContentHostService.Key).Content
+    }
+
+    public async Start(wireRole: string, search: string): Promise<void>
+    {
+        const client = this.Api.AsClient()
+        ;(client as unknown as { ListFleet: () => Promise<unknown[]>, OnChanged: () => void }).ListFleet = async () => [{}]
+        ;(client as unknown as { OnChanged: () => void }).OnChanged = () => undefined
+        await PortalApplications.StartShell(this.Provider, PortalTestHost.Equip(client), PortalTestHost.SessionFor(wireRole), this.Reloader, DeepLink.Of(search))
+        await Tick.Settle()
+    }
+}
+
+describe('PortalApplications.StartShell with an approval link and the badge', () =>
+{
+    it("a resolver opening /?approval=<id> lands on that approval's detail, Approvals in front", async () =>
+    {
+        const f = new DeepLinkShellFixture()
+        await f.Start(OperatorContext.FullWireRole, '?approval=ap-7')
+        assert.ok(f.Content instanceof ApprovalDetailPageViewModel)
+        assert.equal((f.Content as ApprovalDetailPageViewModel).ApprovalId, 'ap-7')
+        assert.equal(f.Approvals.IsActive, true)
+    })
+
+    it("a resolver's shell starts the pending badge", async () =>
+    {
+        const f = new DeepLinkShellFixture()
+        await f.Start(OperatorContext.FullWireRole, '')
+        assert.equal(f.Approvals.Badge.Count, 1)
+        assert.equal(f.Approvals.Badge.IsVisible, true)
+        assert.equal(f.Polls.Pending, 1)
+    })
+
+    it("a read-only operator's link opens no detail, asks nothing about approvals, and shows no badge", async () =>
+    {
+        const f = new DeepLinkShellFixture()
+        await f.Start(OperatorContext.ReadOnlyWireRole, '?approval=ap-7')
+        assert.ok(!(f.Content instanceof ApprovalDetailPageViewModel))
+        assert.equal(f.Api.ApprovalsCalls, 0)
+        assert.equal(f.Approvals.Badge.IsVisible, false)
+        assert.equal(f.Polls.Pending, 0)
+    })
+
+    it('no link: the shell opens on its first section as before', async () =>
+    {
+        const f = new DeepLinkShellFixture()
+        await f.Start(OperatorContext.FullWireRole, '')
+        assert.ok(!(f.Content instanceof ApprovalDetailPageViewModel))
     })
 })
 

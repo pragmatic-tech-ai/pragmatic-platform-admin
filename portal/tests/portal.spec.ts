@@ -141,6 +141,14 @@ class FakeControlPlane
     private static readonly InvalidDocumentProblem = 'Invalid automation policy document'
     private static readonly AboveCeilingProblem = 'Setting exceeds the action ceiling: '
     private static readonly NotPendingError = 'approval_not_pending'
+    // The console's own answers to a non-resolver and to an id it does not have (AutomationEndpoint).
+    private static readonly ForbiddenError = 'forbidden'
+    private static readonly NotFoundError = 'not_found'
+    // The console's public URL, which every approval view's link is built over (AutomationLinks).
+    private static readonly PublicUrl = 'https://admin.pragmatic.test'
+    private static readonly ApprovalLinkPrefix = '/?approval='
+    private static readonly ReturnParam = 'return'
+    private static readonly AfterSignInPath = '/'
     private static readonly PolicySchema = 1
     private static readonly SettingKeys: readonly string[] = ['action', 'principal', 'level']
     private static readonly Levels: readonly string[] = ['none', 'supervised', 'autonomous']
@@ -203,6 +211,15 @@ class FakeControlPlane
     public ResolvedElsewhere = false
     // Reads of the approval queue so far (the page polls it while on screen).
     public ApprovalsReads = 0
+    // The status filter of every approval-queue read ('' for none), in order.
+    public readonly ApprovalsQueries: string[] = []
+    // Reads of one approval by id so far (an approval link's detail).
+    public ApprovalReads = 0
+    // When set, a staff sign-in begin plays the whole sign-in through (the realm and the console's callback): the
+    // browser comes back signed in, on the begin's `return` when it is a plain own-origin path, else on /.
+    public StaffBeginSignsIn = false
+    // The `return` each staff sign-in begin carried (null: none).
+    public readonly StaffBeginReturns: Array<string | null> = []
     private readonly root = fileURLToPath(new URL('../dist/', import.meta.url))
     private server: Server | undefined
 
@@ -232,6 +249,13 @@ class FakeControlPlane
             && !FakeControlPlane.IsPlayedWrite(c.path))
     }
 
+    // A return the console's ReturnPathPolicy (prefix /) would admit, in the small: one leading slash, no backslash,
+    // no fragment.
+    private static IsPlainReturn(returnTo: string | null): boolean
+    {
+        return returnTo !== null && returnTo.startsWith(FakeControlPlane.RootPath) && !returnTo.startsWith('//') && !returnTo.includes('\\') && !returnTo.includes('#')
+    }
+
     private static IsPlayedWrite(path: string): boolean
     {
         return path === FakeControlPlane.ProvisionPath || path === FakeControlPlane.NewHiveInstallPath || path === FakeControlPlane.HiveItemPath
@@ -253,10 +277,15 @@ class FakeControlPlane
         this.PolicyRejections.length = 0
         this.ResolvedElsewhere = false
         this.ApprovalsReads = 0
+        this.ApprovalsQueries.length = 0
+        this.ApprovalReads = 0
+        this.StaffBeginSignsIn = false
+        this.StaffBeginReturns.length = 0
         this.Approvals = [{
             id: FakeControlPlane.ApprovalId, status: FakeControlPlane.PendingStatus, action: FakeControlPlane.ApprovalAction,
             method: FakeControlPlane.MethodPost, path: FakeControlPlane.ApprovalPath, preview: '{}',
             submittedAt: FakeControlPlane.PublishedAt, expiresAt: FakeControlPlane.AdoptedAt,
+            link: FakeControlPlane.PublicUrl + FakeControlPlane.ApprovalLinkPrefix + FakeControlPlane.ApprovalId,
         }]
     }
 
@@ -590,6 +619,15 @@ class FakeControlPlane
         if (path === FakeControlPlane.StaffBeginPath)
         {
             this.StaffBegins++
+            const returnTo = new URLSearchParams((req.url ?? '').split(FakeControlPlane.QuerySeparator).slice(1).join(FakeControlPlane.QuerySeparator)).get(FakeControlPlane.ReturnParam)
+            this.StaffBeginReturns.push(returnTo)
+            if (this.StaffBeginSignsIn)
+            {
+                this.Authenticated = true
+                res.writeHead(302, { Location: FakeControlPlane.IsPlainReturn(returnTo) ? returnTo as string : FakeControlPlane.AfterSignInPath })
+                res.end()
+                return
+            }
             res.writeHead(302, { Location: '/?sign_in=forbidden' })
             res.end()
             return
@@ -714,18 +752,31 @@ class FakeControlPlane
             FakeControlPlane.Json(res, 200, this.Policy)
             return
         }
+        // The approval reads need the resolver role (operator.full) as the console's do; anyone else is 403 forbidden.
         if (path === FakeControlPlane.ApprovalsPath)
         {
             this.ApprovalsReads++
             const status = new URLSearchParams((req.url ?? '').split(FakeControlPlane.QuerySeparator)[1] ?? '').get('status')
+            this.ApprovalsQueries.push(status ?? '')
+            if (this.Role !== FakeControlPlane.FullAppRole)
+            {
+                FakeControlPlane.Json(res, 403, { error: FakeControlPlane.ForbiddenError })
+                return
+            }
             FakeControlPlane.Json(res, 200, { approvals: status === null ? this.Approvals : this.Approvals.filter(a => a.status === status) })
             return
         }
         if (path.startsWith(FakeControlPlane.ApprovalsPath + FakeControlPlane.RootPath))
         {
-            const id = path.slice(FakeControlPlane.ApprovalsPath.length + 1)
+            this.ApprovalReads++
+            if (this.Role !== FakeControlPlane.FullAppRole)
+            {
+                FakeControlPlane.Json(res, 403, { error: FakeControlPlane.ForbiddenError })
+                return
+            }
+            const id = decodeURIComponent(path.slice(FakeControlPlane.ApprovalsPath.length + 1))
             const approval = this.Approvals.find(a => a.id === id)
-            FakeControlPlane.Json(res, approval === undefined ? 404 : 200, approval ?? { error: FakeControlPlane.UnauthenticatedError })
+            FakeControlPlane.Json(res, approval === undefined ? 404 : 200, approval ?? { error: FakeControlPlane.NotFoundError })
             return
         }
         switch (path)
@@ -870,6 +921,13 @@ class PortalText
     public static readonly LastChangedBy = /^Last changed by /
     public static readonly LastChangedBySelf = 'Last changed by op@example.com at 2026-01-01 00:00'
     public static readonly AlreadyResolvedNotice = 'This approval was already resolved or expired.'
+    public static readonly NotFoundNotice = 'The approval this link names was not found. It may have been removed, or the link is incomplete.'
+    public static readonly PreviewCaption = 'Preview (secrets redacted)'
+    public static readonly OneAgentApproval = '1 agent approval'
+    public static readonly TwoAgentApprovals = '2 agent approvals'
+    public static readonly PendingQuery = 'pending'
+    public static readonly ApprovalLink = '/?approval=ap-1'
+    public static readonly MissingApprovalLink = '/?approval=nope'
     public static readonly ApprovedStatus = 'approved'
     public static readonly RefusedStatus = 'refused'
     public static readonly HiveDetailCaptions: readonly string[] = [
@@ -1431,6 +1489,89 @@ test.describe('admin portal', () =>
         await expect.poll(() => fake.ApprovalsReads, { timeout: 15000 }).toBeGreaterThan(reads)
         await expect(PortalSteps.Visible(page, PortalText.AlreadyResolvedNotice)).toBeVisible()
         await PortalSteps.ExpectNoBrokenText(page)
+    })
+
+    test('an approval link opens that approval\'s detail for a resolver, with its redacted preview', async ({ page }) =>
+    {
+        await page.goto(base + PortalText.ApprovalLink)
+        await expect(PortalSteps.Visible(page, PortalText.PreviewCaption)).toBeVisible()
+        await expect(PortalSteps.Visible(page, FakeControlPlane.ApprovalAction)).toBeVisible()
+        await expect.poll(() => fake.ApprovalReads).toBeGreaterThan(0)
+        await PortalSteps.ExpectNoBrokenText(page)
+    })
+
+    test('an approval link to an approval the console does not have lands on the list with a not-found notice', async ({ page }) =>
+    {
+        await page.goto(base + PortalText.MissingApprovalLink)
+        await expect(PortalSteps.Visible(page, PortalText.NotFoundNotice)).toBeVisible()
+        await expect(PortalSteps.Visible(page, PortalText.ApprovalsSubtitle)).toBeVisible()
+        await expect(PortalSteps.Visible(page, FakeControlPlane.ApprovalAction)).toBeVisible()
+        await PortalSteps.ExpectNoBrokenText(page)
+    })
+
+    test('signed out, an approval link survives staff sign-in: begin carries the return, the browser lands on the detail', async ({ page }) =>
+    {
+        fake.Authenticated = false
+        fake.StaffSignIn = true
+        fake.StaffBeginSignsIn = true
+        await page.goto(base + PortalText.ApprovalLink)
+        await PortalSteps.Click(page, PortalText.StaffSignInLabel)
+        await expect.poll(() => fake.StaffBeginReturns).toEqual([PortalText.ApprovalLink])
+        await expect(PortalSteps.Visible(page, PortalText.PreviewCaption)).toBeVisible()
+        expect(new URL(page.url()).pathname + new URL(page.url()).search).toBe(PortalText.ApprovalLink)
+    })
+
+    test('signed out without a link, staff sign-in carries no return', async ({ page }) =>
+    {
+        fake.Authenticated = false
+        fake.StaffSignIn = true
+        fake.StaffBeginSignsIn = true
+        await page.goto(base)
+        await PortalSteps.Click(page, PortalText.StaffSignInLabel)
+        await expect.poll(() => fake.StaffBeginReturns).toEqual([null])
+        await expect(PortalSteps.Text(page, PortalText.FleetSubtitle)).toBeVisible()
+    })
+
+    test('the header badge counts pending agent approvals only, opens Approvals, and clears after approve', async ({ page }) =>
+    {
+        fake.Approvals.push({ ...fake.Approvals[0]!, id: 'ap-2', status: PortalText.ApprovedStatus })
+        await page.goto(base)
+        await expect(PortalSteps.Text(page, PortalText.FleetSubtitle)).toBeVisible()
+        await expect(PortalSteps.Visible(page, PortalText.OneAgentApproval)).toBeVisible()
+        expect(fake.ApprovalsQueries).toContain(PortalText.PendingQuery)
+        await PortalSteps.RealClick(page, PortalText.OneAgentApproval)
+        await expect(PortalSteps.Visible(page, PortalText.ApprovalsSubtitle)).toBeVisible()
+        await PortalSteps.RealClickLowest(page, PortalText.ApproveLabel)
+        await expect(PortalSteps.Visible(page, PortalText.CancelLabel)).toBeVisible()
+        await PortalSteps.RealClickLowest(page, PortalText.ApproveLabel)
+        await expect.poll(() => fake.Approvals[0]?.status).toBe(PortalText.ApprovedStatus)
+        await expect(PortalSteps.Text(page, PortalText.OneAgentApproval).filter({ visible: true })).toHaveCount(0)
+        await PortalSteps.ExpectNoBrokenText(page)
+    })
+
+    test('approving from the approval link\'s detail resolves it and clears the badge', async ({ page }) =>
+    {
+        await page.goto(base + PortalText.ApprovalLink)
+        await expect(PortalSteps.Visible(page, PortalText.PreviewCaption)).toBeVisible()
+        await expect(PortalSteps.Visible(page, PortalText.OneAgentApproval)).toBeVisible()
+        await PortalSteps.RealClickLowest(page, PortalText.ApproveLabel)
+        await expect(PortalSteps.Visible(page, PortalText.CancelLabel)).toBeVisible()
+        await PortalSteps.RealClickLowest(page, PortalText.ApproveLabel)
+        await expect.poll(() => fake.Find(FakeControlPlane.MethodPost, FakeControlPlane.ApprovalsPath + '/' + FakeControlPlane.ApprovalId + '/approve')).toBeDefined()
+        await expect(PortalSteps.Visible(page, PortalText.ApprovedStatus)).toBeVisible()
+        await expect(PortalSteps.Text(page, PortalText.OneAgentApproval).filter({ visible: true })).toHaveCount(0)
+        await PortalSteps.ExpectNoBrokenText(page)
+    })
+
+    test('a read-only operator\'s approval link opens nothing and shows no badge; the console is never asked', async ({ page }) =>
+    {
+        fake.Role = FakeControlPlane.ReadOnlyAppRole
+        await page.goto(base + PortalText.ApprovalLink)
+        await expect(PortalSteps.Text(page, PortalText.FleetSubtitle)).toBeVisible()
+        await expect(PortalSteps.Text(page, PortalText.PreviewCaption)).toHaveCount(0)
+        await expect(PortalSteps.Text(page, PortalText.OneAgentApproval)).toHaveCount(0)
+        expect(fake.ApprovalReads).toBe(0)
+        expect(fake.ApprovalsReads).toBe(0)
     })
 
     test('Automation: the catalogue lists every action, and a never-changed policy names nobody', async ({ page }) =>

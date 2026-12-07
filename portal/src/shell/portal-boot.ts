@@ -1,7 +1,8 @@
 import type { Application, IServiceProvider } from '@pragmatic-tech-ai/mural/runtime'
 import { NavigationService } from '@pragmatic-tech-ai/mural/framework/shell/services/navigation-service.js'
-import { AppShellBoot, BrowserPage, BrowserShellMount, type AppSession, type IPageReloader, type IShellApplications } from '@pragmatic-tech-ai/pragmatic-app-shell'
+import { AppShellBoot, BrowserPage, BrowserShellMount, type AppSession, type DeepLink, type IPageReloader, type IShellApplications } from '@pragmatic-tech-ai/pragmatic-app-shell'
 import { ControlPlaneClient } from '../api-client.js'
+import { ApprovalsSectionService } from '../sections/approvals/approvals-section-service.js'
 import { PortalLiveUpdateBridge } from './portal-live-update-bridge.js'
 import { OperatorSignInHost } from '../sign-in/operator-sign-in-host.js'
 import { PortalNavigationService } from './portal-navigation-service.js'
@@ -52,9 +53,9 @@ export class PortalApplications implements IShellApplications<Application>
         app.Services.getRequired(OperatorSignInHost.Key).Page.ShowSignInFailed()
     }
 
-    public StartShell(app: Application, session: AppSession): Promise<void>
+    public StartShell(app: Application, session: AppSession, _client: unknown, deepLink?: DeepLink): Promise<void>
     {
-        return PortalApplications.StartShell(app.Services, this.client, session, this.reloader)
+        return PortalApplications.StartShell(app.Services, this.client, session, this.reloader, deepLink)
     }
 
     public Mount(app: Application): void
@@ -71,8 +72,10 @@ export class PortalApplications implements IShellApplications<Application>
     // Wires the imported shell to the signed-in session. Importing app.mu.js composes the shell and activates the
     // first section before the session exists, so that section's first load fails. This initializes the session
     // (synchronously, before the first await), routes every control-plane change notification to the active section,
-    // and resolves once the active section's page has reloaded with the session.
-    public static async StartShell(services: IServiceProvider, client: ControlPlaneClient, session: AppSession, reloader: IPageReloader): Promise<void>
+    // and resolves once the active section's page has reloaded with the session. A resolver (operator.full, who may
+    // approve) gets the pending agent-approval badge and, when the page came from an approval link (`deepLink`, the
+    // shell's validated `?approval=<id>`), that approval's detail in front; anyone else gets neither.
+    public static async StartShell(services: IServiceProvider, client: ControlPlaneClient, session: AppSession, reloader: IPageReloader, deepLink?: DeepLink): Promise<void>
     {
         const sessionService = services.getRequired(PortalSessionService.Key)
         sessionService.Initialize(client, session, reloader)
@@ -81,6 +84,15 @@ export class PortalApplications implements IShellApplications<Application>
         if (navigation instanceof PortalNavigationService)
         {
             navigation.ApplyRoleVisibility(sessionService.CanMutate)
+        }
+        const approvals = services.get(ApprovalsSectionService.Key)
+        if (approvals !== undefined && sessionService.CanMutate)
+        {
+            approvals.StartBadge()
+            if (deepLink !== undefined)
+            {
+                approvals.OpenApprovalById(deepLink.ApprovalId)
+            }
         }
         const bridge = new PortalLiveUpdateBridge(navigation)
         client.OnChanged(() =>

@@ -1,0 +1,74 @@
+import type { DialogService } from '@pragmatic-tech-ai/mural/framework/shell/services/dialog-service.js'
+import { ApiError } from '@pragmatic-tech-ai/pragmatic-app-shell'
+import type { PortalSessionService } from '../../shell/portal-session-service.js'
+import { ApproveApprovalDialogViewModel } from './approve-approval-dialog-view-model.js'
+import { RefuseApprovalDialogViewModel } from './refuse-approval-dialog-view-model.js'
+
+// Approving or refusing one approval, as the list rows and the detail page both offer it: Approve is one confirmed
+// click, Refuse asks for a reason; each runs the console's existing approve / refuse route under the signed-in
+// resolver's session. A 409 (already resolved or expired elsewhere) becomes the one friendly sentence, after `refresh`
+// re-reads what changed; any other failure is reported as-is.
+export class ApprovalResolution
+{
+    public static readonly AlreadyResolvedMessage = 'This approval was already resolved or expired.'
+    private static readonly ApproveTitle = 'Approve request'
+    private static readonly RefuseTitle = 'Refuse request'
+    private static readonly DialogsUnavailableMessage = 'Dialogs are not available yet. Try again once the page has finished loading.'
+
+    public constructor(private readonly session: PortalSessionService, private readonly dialogs: () => DialogService | undefined, private readonly refresh: () => Promise<void>)
+    {
+    }
+
+    // Approves `id` once the operator confirms; true when it was approved.
+    public async Approve(id: string): Promise<boolean>
+    {
+        const dialog = new ApproveApprovalDialogViewModel(this.session, this.RequireDialogs())
+        if (await dialog.Open(ApprovalResolution.ApproveTitle) !== true)
+        {
+            return false
+        }
+        await this.Resolve(() => this.session.Client.ApproveApproval(id))
+        return true
+    }
+
+    // Refuses `id` with the reason the operator gives; true when it was refused.
+    public async Refuse(id: string): Promise<boolean>
+    {
+        const dialog = new RefuseApprovalDialogViewModel(this.session, this.RequireDialogs())
+        const reason = await dialog.Open(ApprovalResolution.RefuseTitle)
+        if (reason === undefined)
+        {
+            return false
+        }
+        await this.Resolve(() => this.session.Client.RefuseApproval(id, reason))
+        return true
+    }
+
+    private async Resolve(action: () => Promise<void>): Promise<void>
+    {
+        try
+        {
+            await action()
+        }
+        catch (e)
+        {
+            if (e instanceof ApiError && e.Status === ApiError.ConflictStatus)
+            {
+                await this.refresh()
+                throw new Error(ApprovalResolution.AlreadyResolvedMessage)
+            }
+            throw e
+        }
+        await this.refresh()
+    }
+
+    private RequireDialogs(): DialogService
+    {
+        const dialogs = this.dialogs()
+        if (dialogs === undefined)
+        {
+            throw new Error(ApprovalResolution.DialogsUnavailableMessage)
+        }
+        return dialogs
+    }
+}

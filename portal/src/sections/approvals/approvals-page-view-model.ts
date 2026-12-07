@@ -1,14 +1,12 @@
 import { ObservableCollection, RelayCommand } from '@pragmatic-tech-ai/mural/runtime'
-import type { DialogService } from '@pragmatic-tech-ai/mural/framework/shell/services/dialog-service.js'
 import type { IDisposable } from '@pragmatic-tech-ai/todl-runtime'
-import { ApiError, OptionViewModel } from '@pragmatic-tech-ai/pragmatic-app-shell'
+import { OptionViewModel } from '@pragmatic-tech-ai/pragmatic-app-shell'
 import { Observable } from '@pragmatic-tech-ai/todl-runtime'
 import { PortalDates } from '../../portal-dates.js'
 import type { ApprovalDto } from '../../portal-types.js'
 import { PortalPageViewModel } from '../../shell/portal-page-view-model.js'
 import type { PortalSessionService } from '../../shell/portal-session-service.js'
-import { ApproveApprovalDialogViewModel } from './approve-approval-dialog-view-model.js'
-import { RefuseApprovalDialogViewModel } from './refuse-approval-dialog-view-model.js'
+import { ApprovalResolution } from './approval-resolution.js'
 import type { ApprovalsSectionService } from './approvals-section-service.js'
 
 // One approval in the queue: its action, the request it covers, when it was submitted and when it expires. Approve and
@@ -92,16 +90,14 @@ export class ApprovalRowViewModel extends Observable
 
 // Approvals: the Supervised approval queue, pending first. A status filter narrows it; the list refreshes on the poll
 // scheduler. Approve (one click, confirmed) and Refuse (with a reason) resolve an approval and refresh; a 409 means it was
-// already resolved or expired, shown to the operator with the list refreshed.
+// already resolved or expired, shown to the operator with the list refreshed. An approval link naming an approval the
+// console does not have lands here with the not-found notice.
 export class ApprovalsPageViewModel extends PortalPageViewModel
 {
+    public static readonly NotFoundText = 'The approval this link names was not found. It may have been removed, or the link is incomplete.'
     private static readonly PendingStatus = 'pending'
     private static readonly AllValue = ''
     private static readonly AllLabel = 'All'
-    private static readonly ApproveTitle = 'Approve request'
-    private static readonly RefuseTitle = 'Refuse request'
-    private static readonly AlreadyResolvedMessage = 'This approval was already resolved or expired.'
-    private static readonly DialogsUnavailableMessage = 'Dialogs are not available yet. Try again once the page has finished loading.'
     private static readonly SelectedStatusProperty = 'SelectedStatus'
     private static readonly SelectedStatusOptionProperty = 'SelectedStatusOption'
     private static readonly PollIntervalMs = 5000
@@ -112,6 +108,7 @@ export class ApprovalsPageViewModel extends PortalPageViewModel
     private readonly openCommand: RelayCommand
     private readonly approveCommand: RelayCommand
     private readonly refuseCommand: RelayCommand
+    private readonly resolution: ApprovalResolution
     private selectedStatus = ApprovalsPageViewModel.AllValue
     private pending: IDisposable | undefined
 
@@ -124,6 +121,7 @@ export class ApprovalsPageViewModel extends PortalPageViewModel
         {
             this.statusOptions.Add(new OptionViewModel(status, status))
         }
+        this.resolution = new ApprovalResolution(session, () => section.Dialogs, () => this.Refresh())
         this.openCommand = new RelayCommand(row => this.Open(row))
         this.approveCommand = this.MutatingCommand(row => this.Approve(row))
         this.refuseCommand = this.MutatingCommand(row => this.Refuse(row))
@@ -185,6 +183,12 @@ export class ApprovalsPageViewModel extends PortalPageViewModel
         return this.refuseCommand
     }
 
+    // An approval link named an approval the console does not have: says so on the list (kept across its polls).
+    public ShowNotFound(): void
+    {
+        this.ReportCommandError(ApprovalsPageViewModel.NotFoundText)
+    }
+
     protected override async LoadCore(): Promise<boolean>
     {
         const generation = this.LoadGeneration
@@ -232,63 +236,37 @@ export class ApprovalsPageViewModel extends PortalPageViewModel
         }
     }
 
+    // Approve / Refuse a row; a decision (or a 409 that found it decided) recounts the header badge.
     private async Approve(row: unknown): Promise<void>
     {
-        if (!(row instanceof ApprovalRowViewModel))
+        if (row instanceof ApprovalRowViewModel)
         {
-            return
+            await this.Decided(() => this.resolution.Approve(row.Approval.id))
         }
-        const dialog = new ApproveApprovalDialogViewModel(this.Session, this.RequireDialogs())
-        if (await dialog.Open(ApprovalsPageViewModel.ApproveTitle) !== true)
-        {
-            return
-        }
-        await this.Resolve(() => this.Session.Client.ApproveApproval(row.Approval.id))
     }
 
     private async Refuse(row: unknown): Promise<void>
     {
-        if (!(row instanceof ApprovalRowViewModel))
+        if (row instanceof ApprovalRowViewModel)
         {
-            return
+            await this.Decided(() => this.resolution.Refuse(row.Approval.id))
         }
-        const dialog = new RefuseApprovalDialogViewModel(this.Session, this.RequireDialogs())
-        const reason = await dialog.Open(ApprovalsPageViewModel.RefuseTitle)
-        if (reason === undefined)
-        {
-            return
-        }
-        await this.Resolve(() => this.Session.Client.RefuseApproval(row.Approval.id, reason))
     }
 
-    // Runs a resolve through the control plane and refreshes the list. A 409 (already resolved or expired) refreshes the
-    // list and surfaces the friendly message through the command guard; any other failure is reported as-is.
-    private async Resolve(action: () => Promise<void>): Promise<void>
+    private async Decided(decide: () => Promise<boolean>): Promise<void>
     {
         try
         {
-            await action()
+            if (await decide())
+            {
+                await this.section.Badge.Recount()
+            }
         }
         catch (e)
         {
-            if (e instanceof ApiError && e.Status === ApiError.ConflictStatus)
-            {
-                await this.Refresh()
-                throw new Error(ApprovalsPageViewModel.AlreadyResolvedMessage)
-            }
+            await this.section.Badge.Recount()
             throw e
         }
-        await this.Refresh()
-    }
-
-    private RequireDialogs(): DialogService
-    {
-        const dialogs = this.section.Dialogs
-        if (dialogs === undefined)
-        {
-            throw new Error(ApprovalsPageViewModel.DialogsUnavailableMessage)
-        }
-        return dialogs
     }
 
     private SchedulePoll(): void

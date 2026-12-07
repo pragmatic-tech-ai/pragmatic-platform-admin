@@ -219,6 +219,13 @@ export abstract class PortalPageViewModel extends Observable
         }
     }
 
+    // Reports `text` where a failed command reports (CommandErrorText), outside any command: e.g. what a cross-page
+    // open could not find. Kept across reloads, like a command's failure.
+    protected ReportCommandError(text: string): void
+    {
+        this.SetCommandErrorText(text)
+    }
+
     // A mutating command: disabled, and a no-op when executed anyway, while the
     // operator may not mutate, `enabled` says no, or any of this page's
     // mutating commands is still running. Its body runs through Guard. The

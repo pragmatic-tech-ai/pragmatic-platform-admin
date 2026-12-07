@@ -457,4 +457,6 @@ export type ApprovalDto = {
     resolvedAt?: string
     reason?: string
     ticketExpiresAt?: string
+    // The approval's console link (<publicUrl>/?approval=<id>), when the console names its public URL.
+    link?: string
 }

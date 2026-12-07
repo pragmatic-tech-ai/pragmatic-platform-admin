@@ -3,8 +3,10 @@
 // ApprovalsPageViewModel (the Supervised approval queue) and
 // ApprovalDetailPageViewModel are presented full-width in the shell's content
 // region, matched implicitly by type. Operators approve (one click, confirmed)
-// or refuse (with a reason) from the list rows; a status filter narrows the
-// queue. The two dialogs render inside the shell's dialog surface.
+// or refuse (with a reason) from the list rows or a pending approval's detail;
+// a status filter narrows the queue. The detail opened from an approval link
+// loads by id (Loading, then the approval or its error). The two dialogs
+// render inside the shell's dialog surface.
 
 import ApprovalsPageViewModel from "./approvals-page-view-model.js"
 import ApprovalRowViewModel from "./approvals-page-view-model.js"
@@ -80,7 +82,25 @@ resources ApprovalsResources {
                 TextBlock [ Text = $StatusLabel, Foreground = @Fg1, Margin = (0,4,0,0) ]
             }
 
-            Border [ DockPanel.Dock = Top, Fill = @Bg1, Stroke = Pen [ Brush = @Border ], Padding = (12,10,12,10) ] {
+            TextBlock [ DockPanel.Dock = Top, Text = "Loading the approval...", Foreground = @Fg2,
+                        Visibility = $IsLoading << ToVisibility ]
+            TextBlock [ DockPanel.Dock = Top, Text = $ErrorText, Foreground = @StateDangerInk,
+                        TextWrapping = Wrap, Visibility = $IsError << ToVisibility ]
+            TextBlock [ DockPanel.Dock = Top, Text = $CommandErrorText, Foreground = @StateDangerInk, TextWrapping = Wrap,
+                        Margin = (0,0,0,8), Visibility = $CommandErrorText << ToVisibility ]
+
+            // Approve / Refuse while the approval is pending (resolvers only).
+            StackPanel [ DockPanel.Dock = Top, Orientation = Horizontal, Margin = (0,0,0,12), Visibility = $ShowsDecision << ToVisibility ] {
+                Button [ Variant = Primary, Command = $ApproveCommand, Margin = (0,0,8,0) ] {
+                    TextBlock [ Text = "Approve" ]
+                }
+                Button [ Variant = Danger, Command = $RefuseCommand ] {
+                    TextBlock [ Text = "Refuse" ]
+                }
+            }
+
+            Border [ DockPanel.Dock = Top, Fill = @Bg1, Stroke = Pen [ Brush = @Border ], Padding = (12,10,12,10),
+                     Visibility = $IsPopulated << ToVisibility ] {
                 StackPanel [ Orientation = Vertical ] {
                     TextBlock [ Text = "Request", Style = @UiCaption, Foreground = @Fg2 ]
                     TextBlock [ Text = $MethodPathLabel, Style = @Code, Foreground = @Fg0, TextWrapping = Wrap, Margin = (0,0,0,10) ]
