@@ -81,7 +81,8 @@ preview to a signed-in resolver only.
   (`PRAGMATIC_ADMIN_PUBLIC_URL`, the operator sign-in's public URL; without operator sign-in there is no link). The link
   carries no authority. Opening it signed out shows the sign-in page; staff sign-in returns to it (begin's `return`,
   admitted under `/`, is bound into the sign-in's flow cookie and never sent to the realm; a tampered or refused one
-  lands on `/`). A resolver lands on that approval's detail and can approve or refuse it there; an id the console does
+  lands on `/`). A staff sign-in that is refused or fails keeps the approval id on its sign-in page, so signing in
+  again still returns to it. A resolver lands on that approval's detail and can approve or refuse it there; an id the console does
   not have lands on the Approvals list with a not-found notice; anyone else gets nothing.
 - **The badge.** The portal header shows "N agent approvals" to resolvers (hidden at none). It counts
   `GET /api/automation/approvals?status=pending` every 30 s and after each decision, pauses while the tab is hidden,
@@ -98,13 +99,13 @@ preview to a signed-in resolver only.
 | `PRAGMATIC_ADMIN_SMTP_USER` | the SMTP account |
 | `PRAGMATIC_ADMIN_SMTP_PASSWORD_FILE` | a mounted secret file holding its password (read once at start; never logged) |
 | `PRAGMATIC_ADMIN_SMTP_FROM` | the from address (`noreply@example.com` or `Name <noreply@example.com>`) |
-| `PRAGMATIC_ADMIN_SMTP_CA_FILE` | optional: a PEM CA for a relay on a private CA |
+| `PRAGMATIC_ADMIN_SMTP_CA_FILE` | optional, for a relay on a private CA only: a PEM CA trusted *instead of* the public roots |
 | `PRAGMATIC_ADMIN_APPROVAL_NOTIFY_TO` | the recipients: an explicit address list, comma or space separated (never derived from roles) |
 
 They are all or none. With none set, approval email is off and the start logs `approval email: off (no SMTP
-settings)`. With some set, the start is refused, naming the missing settings. With all set, the start logs the relay
-and the recipient count (never the user, the password or the addresses). A malformed value refuses the start, and a
-malformed recipient is named by its position. Email is best effort: it is sent after the 202, never delays or fails
+settings)`. With some set, the start is refused, naming the missing settings. With all set, the start logs the relay,
+the From address and the recipient count (never the user, the password or the recipient addresses). A malformed value
+refuses the start, naming its setting (a malformed recipient by its position). Email is best effort: it is sent after the 202, never delays or fails
 the agent's request, and is never retried. A failed send is one log line (`ApprovalNotifyError`, naming the SMTP
 failure, never the password). An identical re-send of a pending request does not mail again. The badge and the
 Approvals page remain the durable signal.

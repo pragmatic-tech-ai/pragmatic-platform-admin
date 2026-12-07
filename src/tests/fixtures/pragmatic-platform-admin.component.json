@@ -288,7 +288,7 @@
     },
     {
       "name": "approvalEmail",
-      "description": "Approval email (Lane F2): when an agent's request is queued for approval, the recipients are mailed the action, the agent, when it was submitted and expires, and its console link (never the request). Best effort, after the 202; the Approvals badge and page stay the durable signal. Optional as a group: none set turns it off, a part of it refuses the start.",
+      "description": "Approval email: when an agent's request is queued for approval, the recipients are mailed the action, the agent, when it was submitted and expires, and its console link (never the request). Best effort, after the 202; the Approvals badge and page stay the durable signal. Optional as a group: none set turns it off, a part of it refuses the start.",
       "settings": [
         {
           "name": "smtpHost",
@@ -337,7 +337,7 @@
           "type": "string",
           "required": false,
           "secret": false,
-          "description": "PRAGMATIC_ADMIN_SMTP_CA_FILE: A PEM CA file trusted besides the public roots for the relay (a relay on a private CA)."
+          "description": "PRAGMATIC_ADMIN_SMTP_CA_FILE: A PEM CA file trusted instead of the public roots, for a relay on a private CA only (set, the public roots are no longer trusted)."
         },
         {
           "name": "approvalNotifyTo",

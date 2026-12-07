@@ -121,7 +121,7 @@ export class ApprovalsPageViewModel extends PortalPageViewModel
         {
             this.statusOptions.Add(new OptionViewModel(status, status))
         }
-        this.resolution = new ApprovalResolution(session, () => section.Dialogs, () => this.Refresh())
+        this.resolution = new ApprovalResolution(session, () => section.Dialogs, () => this.Refresh(), () => section.Badge.Recount())
         this.openCommand = new RelayCommand(row => this.Open(row))
         this.approveCommand = this.MutatingCommand(row => this.Approve(row))
         this.refuseCommand = this.MutatingCommand(row => this.Refuse(row))
@@ -183,7 +183,8 @@ export class ApprovalsPageViewModel extends PortalPageViewModel
         return this.refuseCommand
     }
 
-    // An approval link named an approval the console does not have: says so on the list (kept across its polls).
+    // An approval link named an approval the console does not have: says so on the list (kept across its polls,
+    // cleared once the list leaves the screen).
     public ShowNotFound(): void
     {
         this.ReportCommandError(ApprovalsPageViewModel.NotFoundText)
@@ -219,6 +220,10 @@ export class ApprovalsPageViewModel extends PortalPageViewModel
     {
         this.pending?.dispose()
         this.pending = undefined
+        if (this.CommandErrorText === ApprovalsPageViewModel.NotFoundText)
+        {
+            this.ClearCommandError()
+        }
     }
 
     private static PendingFirst(approvals: readonly ApprovalDto[]): readonly ApprovalDto[]
@@ -236,12 +241,12 @@ export class ApprovalsPageViewModel extends PortalPageViewModel
         }
     }
 
-    // Approve / Refuse a row; a decision (or a 409 that found it decided) recounts the header badge.
+    // Approve / Refuse a row (a decision recounts the header badge: ApprovalResolution's after).
     private async Approve(row: unknown): Promise<void>
     {
         if (row instanceof ApprovalRowViewModel)
         {
-            await this.Decided(() => this.resolution.Approve(row.Approval.id))
+            await this.resolution.Approve(row.Approval.id)
         }
     }
 
@@ -249,23 +254,7 @@ export class ApprovalsPageViewModel extends PortalPageViewModel
     {
         if (row instanceof ApprovalRowViewModel)
         {
-            await this.Decided(() => this.resolution.Refuse(row.Approval.id))
-        }
-    }
-
-    private async Decided(decide: () => Promise<boolean>): Promise<void>
-    {
-        try
-        {
-            if (await decide())
-            {
-                await this.section.Badge.Recount()
-            }
-        }
-        catch (e)
-        {
-            await this.section.Badge.Recount()
-            throw e
+            await this.resolution.Refuse(row.Approval.id)
         }
     }
 

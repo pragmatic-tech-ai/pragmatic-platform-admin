@@ -10,8 +10,9 @@ import type { ApprovalsSectionService } from './approvals-section-service.js'
 // One approval's detail: the action, the request it covers, the server-redacted preview, the lifetimes, and — once
 // resolved — who resolved it, when, and the refusal reason. While it is pending a resolver approves or refuses it here
 // too (the same routes and dialogs as the list rows). Loading re-fetches the approval so a just-resolved one shows its
-// resolution. Opened from a list row (ForApproval) or by id from an approval link (ForId): an id the console does not
-// have hands back to the section, which shows the list with a not-found notice.
+// resolution. Opened from a list row (ForApproval) or by id from an approval link (ForId): an id from a link that the
+// console does not have hands back to the section, which shows the list with a not-found notice; a row's approval
+// gone on a reload is the page's own error.
 export class ApprovalDetailPageViewModel extends PortalPageViewModel
 {
     private static readonly NoText = ''
@@ -25,25 +26,30 @@ export class ApprovalDetailPageViewModel extends PortalPageViewModel
     private readonly approveCommand: RelayCommand
     private readonly refuseCommand: RelayCommand
 
-    private constructor(session: PortalSessionService, private readonly section: ApprovalsSectionService, private readonly id: string, approval: ApprovalDto | undefined)
+    private constructor(
+        session: PortalSessionService,
+        private readonly section: ApprovalsSectionService,
+        private readonly id: string,
+        approval: ApprovalDto | undefined,
+        private readonly fromLink: boolean)
     {
         super(session)
         this.approval = approval
-        this.resolution = new ApprovalResolution(session, () => section.Dialogs, () => this.Refresh())
-        this.approveCommand = this.MutatingCommand(() => this.Decide(() => this.resolution.Approve(this.id)), () => this.IsPending)
-        this.refuseCommand = this.MutatingCommand(() => this.Decide(() => this.resolution.Refuse(this.id)), () => this.IsPending)
+        this.resolution = new ApprovalResolution(session, () => section.Dialogs, () => this.Refresh(), () => section.Badge.Recount())
+        this.approveCommand = this.MutatingCommand(async () => { await this.resolution.Approve(this.id) }, () => this.IsPending)
+        this.refuseCommand = this.MutatingCommand(async () => { await this.resolution.Refuse(this.id) }, () => this.IsPending)
     }
 
     // The detail of an approval already in hand (a list row).
     public static ForApproval(session: PortalSessionService, section: ApprovalsSectionService, approval: ApprovalDto): ApprovalDetailPageViewModel
     {
-        return new ApprovalDetailPageViewModel(session, section, approval.id, approval)
+        return new ApprovalDetailPageViewModel(session, section, approval.id, approval, false)
     }
 
     // The detail of the approval an approval link names, fetched on load.
     public static ForId(session: PortalSessionService, section: ApprovalsSectionService, id: string): ApprovalDetailPageViewModel
     {
-        return new ApprovalDetailPageViewModel(session, section, id, undefined)
+        return new ApprovalDetailPageViewModel(session, section, id, undefined, true)
     }
 
     public get ApprovalId(): string
@@ -145,7 +151,7 @@ export class ApprovalDetailPageViewModel extends PortalPageViewModel
         }
         catch (e)
         {
-            if (e instanceof ApiError && e.Status === ApiError.NotFoundStatus && generation === this.LoadGeneration)
+            if (this.fromLink && e instanceof ApiError && e.Status === ApiError.NotFoundStatus && generation === this.LoadGeneration)
             {
                 this.section.ShowNotFound(this)
                 return false
@@ -159,23 +165,6 @@ export class ApprovalDetailPageViewModel extends PortalPageViewModel
             this.RaiseShownChanged(before)
         }
         return true
-    }
-
-    // A decision (or a 409 that found it decided) re-reads this page (the resolution's refresh) and recounts the badge.
-    private async Decide(decide: () => Promise<boolean>): Promise<void>
-    {
-        try
-        {
-            if (await decide())
-            {
-                await this.section.Badge.Recount()
-            }
-        }
-        catch (e)
-        {
-            await this.section.Badge.Recount()
-            throw e
-        }
     }
 
     // The shown properties' values, in ShownProperties order.

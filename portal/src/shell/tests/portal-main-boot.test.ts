@@ -14,6 +14,7 @@ import { FakeControlPlane, FakePollScheduler, FakeReloader, PortalTestHost, Test
 import { DeepLink } from '@pragmatic-tech-ai/pragmatic-app-shell'
 import { ApprovalsSectionService } from '../../sections/approvals/approvals-section-service.js'
 import { ApprovalDetailPageViewModel } from '../../sections/approvals/approval-detail-page-view-model.js'
+import { ApprovalsPageViewModel } from '../../sections/approvals/approvals-page-view-model.js'
 import { PollScheduling } from '../poll-scheduler.js'
 import { PageVisibility } from '../page-visibility.js'
 import type { ApprovalDto } from '../../portal-types.js'
@@ -173,11 +174,20 @@ class DeepLinkShellFixture
         return this.Provider.getRequired(ContentHostService.Key).Content
     }
 
+    // Reads of one approval by id (GET /api/automation/approvals/:id).
+    public ApprovalReads = 0
+
     public async Start(wireRole: string, search: string): Promise<void>
     {
         const client = this.Api.AsClient()
         ;(client as unknown as { ListFleet: () => Promise<unknown[]>, OnChanged: () => void }).ListFleet = async () => [{}]
         ;(client as unknown as { OnChanged: () => void }).OnChanged = () => undefined
+        const read = this.Api.Approval.bind(this.Api)
+        this.Api.Approval = async (id: string) =>
+        {
+            this.ApprovalReads++
+            return await read(id)
+        }
         await PortalApplications.StartShell(this.Provider, PortalTestHost.Equip(client), PortalTestHost.SessionFor(wireRole), this.Reloader, DeepLink.Of(search))
         await Tick.Settle()
     }
@@ -190,8 +200,25 @@ describe('PortalApplications.StartShell with an approval link and the badge', ()
         const f = new DeepLinkShellFixture()
         await f.Start(OperatorContext.FullWireRole, '?approval=ap-7')
         assert.ok(f.Content instanceof ApprovalDetailPageViewModel)
-        assert.equal((f.Content as ApprovalDetailPageViewModel).ApprovalId, 'ap-7')
+        const detail = f.Content as ApprovalDetailPageViewModel
+        assert.equal(detail.ApprovalId, 'ap-7')
+        assert.equal(detail.State, PageState.Populated)
         assert.equal(f.Approvals.IsActive, true)
+        assert.equal(f.ApprovalReads, 1, 'the approval is read once, not again by the boot refresh')
+        f.Approvals.BackCommand.Execute(undefined)
+        await Tick.Settle()
+        assert.ok(f.Content instanceof ApprovalsPageViewModel, 'Back lands on the approvals list')
+    })
+
+    it("the badge's click brings Approvals to the front", async () =>
+    {
+        const f = new DeepLinkShellFixture()
+        await f.Start(OperatorContext.FullWireRole, '')
+        assert.equal(f.Approvals.IsActive, false)
+        f.Approvals.Badge.OpenCommand.Execute(undefined)
+        await Tick.Settle()
+        assert.equal(f.Approvals.IsActive, true)
+        assert.ok(f.Content instanceof ApprovalsPageViewModel)
     })
 
     it("a resolver's shell starts the pending badge", async () =>

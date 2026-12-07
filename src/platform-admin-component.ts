@@ -91,7 +91,7 @@ export class PlatformAdminComponent
             },
             {
                 name: 'approvalEmail',
-                description: 'Approval email (Lane F2): when an agent\'s request is queued for approval, the recipients are mailed the action, the agent, when it was submitted and expires, and its console link (never the request). Best effort, after the 202; the Approvals badge and page stay the durable signal. Optional as a group: none set turns it off, a part of it refuses the start.',
+                description: 'Approval email: when an agent\'s request is queued for approval, the recipients are mailed the action, the agent, when it was submitted and expires, and its console link (never the request). Best effort, after the 202; the Approvals badge and page stay the durable signal. Optional as a group: none set turns it off, a part of it refuses the start.',
                 settings: [
                     { name: 'smtpHost', type: SettingType.String, source: PlatformAdminApprovalMail.HostEnvVar, required: true, description: 'The SMTP relay\'s host name or IPv4 address.' },
                     { name: 'smtpPort', type: SettingType.Integer, source: PlatformAdminApprovalMail.PortEnvVar, required: true, description: 'The SMTP relay\'s port (usually 465 with implicit TLS, 587 with STARTTLS).' },
@@ -99,7 +99,7 @@ export class PlatformAdminComponent
                     { name: 'smtpUser', type: SettingType.String, source: PlatformAdminApprovalMail.UserEnvVar, required: true, description: 'The SMTP account\'s user name.' },
                     { name: 'smtpPassword', type: SettingType.String, source: PlatformAdminApprovalMail.PasswordFileEnvVar, required: true, secret: true, description: 'The SMTP account\'s password (a mounted secret file).' },
                     { name: 'smtpFrom', type: SettingType.String, source: PlatformAdminApprovalMail.FromEnvVar, required: true, description: 'The from address (noreply@example.com, or Name <noreply@example.com>).' },
-                    { name: 'smtpCaFile', type: SettingType.String, source: PlatformAdminApprovalMail.CaFileEnvVar, description: 'A PEM CA file trusted besides the public roots for the relay (a relay on a private CA).' },
+                    { name: 'smtpCaFile', type: SettingType.String, source: PlatformAdminApprovalMail.CaFileEnvVar, description: 'A PEM CA file trusted instead of the public roots, for a relay on a private CA only (set, the public roots are no longer trusted).' },
                     { name: 'approvalNotifyTo', type: SettingType.String, source: PlatformAdminApprovalMail.NotifyToEnvVar, required: true, description: 'The recipients of approval email: an explicit list of addresses, comma or space separated (never derived from roles).' },
                 ],
             },

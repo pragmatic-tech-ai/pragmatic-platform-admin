@@ -1,6 +1,6 @@
 import type { Application, IServiceProvider } from '@pragmatic-tech-ai/mural/runtime'
 import { NavigationService } from '@pragmatic-tech-ai/mural/framework/shell/services/navigation-service.js'
-import { AppShellBoot, BrowserPage, BrowserShellMount, type AppSession, type DeepLink, type IPageReloader, type IShellApplications } from '@pragmatic-tech-ai/pragmatic-app-shell'
+import { AppShellBoot, BrowserPage, BrowserShellMount, type AppSession, type AppSessionClient, type DeepLink, type IPageReloader, type IShellApplications } from '@pragmatic-tech-ai/pragmatic-app-shell'
 import { ControlPlaneClient } from '../api-client.js'
 import { ApprovalsSectionService } from '../sections/approvals/approvals-section-service.js'
 import { PortalLiveUpdateBridge } from './portal-live-update-bridge.js'
@@ -15,8 +15,10 @@ import { PortalSessionService } from './portal-session-service.js'
 export class PortalApplications implements IShellApplications<Application>
 {
     private static readonly LiveUpdateFailed = 'PortalBoot: live update failed'
+    private static readonly RootPath = '/'
+    private static readonly NoSearch = ''
 
-    public constructor(private readonly client: ControlPlaneClient, private readonly reloader: IPageReloader, private readonly search: string = '', private readonly path: string = '/')
+    public constructor(private readonly client: ControlPlaneClient, private readonly reloader: IPageReloader, private readonly search: string = PortalApplications.NoSearch, private readonly path: string = PortalApplications.RootPath)
     {
     }
 
@@ -53,7 +55,8 @@ export class PortalApplications implements IShellApplications<Application>
         app.Services.getRequired(OperatorSignInHost.Key).Page.ShowSignInFailed()
     }
 
-    public StartShell(app: Application, session: AppSession, _client: unknown, deepLink?: DeepLink): Promise<void>
+    // The shell hands its own session client too; the portal's ControlPlaneClient (the same instance) is used.
+    public StartShell(app: Application, session: AppSession, _client: AppSessionClient, deepLink?: DeepLink): Promise<void>
     {
         return PortalApplications.StartShell(app.Services, this.client, session, this.reloader, deepLink)
     }
@@ -86,19 +89,23 @@ export class PortalApplications implements IShellApplications<Application>
             navigation.ApplyRoleVisibility(sessionService.CanMutate)
         }
         const approvals = services.get(ApprovalsSectionService.Key)
-        if (approvals !== undefined && sessionService.CanMutate)
+        const resolver = approvals !== undefined && sessionService.CanMutate
+        if (resolver)
         {
             approvals.StartBadge()
-            if (deepLink !== undefined)
-            {
-                approvals.OpenApprovalById(deepLink.ApprovalId)
-            }
         }
         const bridge = new PortalLiveUpdateBridge(navigation)
         client.OnChanged(() =>
         {
             bridge.OnEvent().catch((e: unknown) => console.error(PortalApplications.LiveUpdateFailed, e))
         })
+        // An approval link opens (and loads) that detail in front, so the active page is already fresh; otherwise the
+        // active section's page reloads with the session.
+        if (resolver && deepLink !== undefined)
+        {
+            await approvals.OpenApprovalById(deepLink.ApprovalId)
+            return
+        }
         await bridge.OnEvent()
     }
 }

@@ -10,9 +10,11 @@ import type { IncomingMessage } from 'node:http'
  *
  * A sign-in begun from a deep link also carries where to return (an own-origin path the begin admitted) in the same
  * cookie, beside the digest: `<digest>.<base64url(path)>.<mac>`, the mac an HMAC-SHA256 of the path keyed by the flow's
- * state (which only the realm's redirect back reveals). The callback takes the path only when its mac verifies; a
- * tampered or garbled path is simply no return (the sign-in lands on its default), and never fails the binding itself.
- * The path never travels to the realm.
+ * state (per flow, known only to this browser's flow and the realm). The mac keeps a cookie bound to one flow from
+ * carrying a path that flow did not begin with: the callback takes the path only when its mac verifies, and a tampered
+ * or garbled path is simply no return (the sign-in lands on its default) that never fails the binding itself. It is
+ * not the open-redirect guard: the callback re-admits the path with the same policy as the begin. The path never
+ * travels to the realm.
  */
 export class OidcFlowBinding
 {

@@ -148,6 +148,8 @@ class FakeControlPlane
     private static readonly PublicUrl = 'https://admin.pragmatic.test'
     private static readonly ApprovalLinkPrefix = '/?approval='
     private static readonly ReturnParam = 'return'
+    private static readonly ApprovalParam = 'approval'
+    private static readonly ParseBase = 'http://return.invalid'
     private static readonly AfterSignInPath = '/'
     private static readonly PolicySchema = 1
     private static readonly SettingKeys: readonly string[] = ['action', 'principal', 'level']
@@ -628,7 +630,10 @@ class FakeControlPlane
                 res.end()
                 return
             }
-            res.writeHead(302, { Location: '/?sign_in=forbidden' })
+            // A refused staff sign-in, as the console's callback answers it: the forbidden page, keeping only the
+            // approval id of an admitted return.
+            const approval = FakeControlPlane.IsPlainReturn(returnTo) ? new URL(returnTo as string, FakeControlPlane.ParseBase).searchParams.get(FakeControlPlane.ApprovalParam) : null
+            res.writeHead(302, { Location: '/?sign_in=forbidden' + (approval === null ? '' : '&' + FakeControlPlane.ApprovalParam + '=' + encodeURIComponent(approval)) })
             res.end()
             return
         }
@@ -1519,6 +1524,17 @@ test.describe('admin portal', () =>
         await expect.poll(() => fake.StaffBeginReturns).toEqual([PortalText.ApprovalLink])
         await expect(PortalSteps.Visible(page, PortalText.PreviewCaption)).toBeVisible()
         expect(new URL(page.url()).pathname + new URL(page.url()).search).toBe(PortalText.ApprovalLink)
+    })
+
+    test('a refused staff sign-in from an approval link keeps the link: signing in again carries the same return', async ({ page }) =>
+    {
+        fake.Authenticated = false
+        fake.StaffSignIn = true
+        await page.goto(base + PortalText.ApprovalLink)
+        await PortalSteps.Click(page, PortalText.StaffSignInLabel)
+        await expect(PortalSteps.Text(page, PortalText.ForbiddenNotice)).toBeVisible()
+        await PortalSteps.Click(page, PortalText.StaffSignInLabel)
+        await expect.poll(() => fake.StaffBeginReturns).toEqual([PortalText.ApprovalLink, PortalText.ApprovalLink])
     })
 
     test('signed out without a link, staff sign-in carries no return', async ({ page }) =>

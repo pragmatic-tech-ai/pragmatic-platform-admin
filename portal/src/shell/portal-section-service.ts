@@ -151,12 +151,13 @@ export abstract class PortalSectionService extends ServiceBase implements IActiv
     // A cross-section open (then BringToFront) over a pending one-time value,
     // or over unsubmitted input (IHoldsPendingWork), therefore lands on the
     // current page, not on `page`: no such page anywhere above the root is
-    // ever discarded by another section.
-    public PresentOverRoot(page: Observable): void
+    // ever discarded by another section. Resolves once `page` has loaded
+    // (at once when it is not a portal page or was not presented).
+    public PresentOverRoot(page: Observable): Promise<void>
     {
         if (this.HoldsPendingAboveRoot)
         {
-            return
+            return Promise.resolve()
         }
         const old = this.Current
         if (this.pages.length === 0)
@@ -167,7 +168,7 @@ export abstract class PortalSectionService extends ServiceBase implements IActiv
         }
         this.pages.length = 1
         this.pages.push(page)
-        this.ShowAndLoad(old, page)
+        return this.ShowAndLoad(old, page)
     }
 
     // Pops to the previous page and reloads it (after the popped page's
@@ -277,13 +278,11 @@ export abstract class PortalSectionService extends ServiceBase implements IActiv
         super.dispose()
     }
 
-    private ShowAndLoad(old: Observable | undefined, page: Observable): void
+    // Shows the new top page and starts its load; the returned promise is that load (callers may ignore it).
+    private ShowAndLoad(old: Observable | undefined, page: Observable): Promise<void>
     {
         this.ShowCurrent(old)
-        if (page instanceof PortalPageViewModel)
-        {
-            void page.Refresh()
-        }
+        return page instanceof PortalPageViewModel ? page.Refresh() : Promise.resolve()
     }
 
     private ShowCurrent(old: Observable | undefined): void

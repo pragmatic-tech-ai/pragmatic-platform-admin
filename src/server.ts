@@ -223,8 +223,7 @@ export class ControlPlaneServer
         const operatorOidc = ControlPlaneServer.OperatorOidcOf(process.env)
         // Approval email (Lane F2): read before anything is opened, so a part of the SMTP group (or a bad value) refuses the
         // start. Off (no SMTP settings) is one line; the Approvals badge and page stay the signal either way.
-        const approvalMail = PlatformAdminApprovalMail.Of(process.env)
-        console.log(approvalMail.StartupLine)
+        const approvalMail = ControlPlaneServer.ApprovalMailOf(process.env)
         // Every record of the console lives in its own Postgres database (A5); only keys and public material stay on files.
         const database = await PlatformAdminDatabase.Open(process.env)
         await PlatformAdminImport.RequireImported(dataRoot, database)
@@ -435,6 +434,18 @@ export class ControlPlaneServer
         const directory = new OperatorDirectory(await database.Map(PlatformAdminRegistry.OperatorDirectory))
         const rp = new OidcRelyingParty(await database.FlowStates(), settings.CaBundleFile === undefined ? {} : { CaBundleFile: settings.CaBundleFile })
         return new StaffSignIn(new OperatorOidcSignIn(settings, rp, directory, sessions, audit), directory)
+    }
+
+    /**
+     * The approval email option (the SMTP settings group), read at the start before anything is opened: logs its one
+     * startup line (off, or on with the relay and the recipient count; never the password, user or addresses). A part
+     * of the group, or a malformed value, throws ApprovalMailSettingsError and refuses the start.
+     */
+    public static ApprovalMailOf(env: NodeJS.ProcessEnv, log: (line: string) => void = console.log): PlatformAdminApprovalMail
+    {
+        const mail = PlatformAdminApprovalMail.Of(env)
+        log(mail.StartupLine)
+        return mail
     }
 
     /** The operator sign-in option, or undefined when it is off or flawed (a flaw is logged by setting name, never a value). */

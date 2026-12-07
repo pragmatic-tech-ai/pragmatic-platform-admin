@@ -7,10 +7,14 @@ import type { IPageVisibility } from '../../shell/page-visibility.js'
 // for a decision, hidden at none; its click brings the Approvals section forward. Once started it counts at once and
 // again every 30 s on the poll scheduler, and at once on Recount (after a decision). Polling stops while the page is
 // hidden (it recounts and resumes when the page shows again) and for good once disposed. A count that fails keeps the
-// last count (the next poll tries again); the counter itself decides what a 401 means.
+// last count (the next poll tries again); the counter itself decides what a 401 means. The console lists at most
+// ListCap approvals, so a count at the cap reads as at least that many ("200+ agent approvals").
 export class PendingApprovalsBadgeViewModel extends Observable
 {
     public static readonly PollIntervalMs = 30000
+    /** The most approvals one console list returns (pragmatic-app-host's AutomationEndpoint list limit). */
+    public static readonly ListCap = 200
+    private static readonly AtLeastMark = '+'
     private static readonly CountProperty = 'Count'
     private static readonly IsVisibleProperty = 'IsVisible'
     private static readonly TextProperty = 'Text'
@@ -159,6 +163,7 @@ export class PendingApprovalsBadgeViewModel extends Observable
     private static TextOf(count: number): string
     {
         const B = PendingApprovalsBadgeViewModel
-        return count === 0 ? B.NoText : count === 1 ? B.OneText : B.ManyTemplate.replace(B.CountToken, String(count))
+        const shown = count >= B.ListCap ? String(B.ListCap) + B.AtLeastMark : String(count)
+        return count === 0 ? B.NoText : count === 1 ? B.OneText : B.ManyTemplate.replace(B.CountToken, shown)
     }
 }

@@ -226,6 +226,12 @@ export abstract class PortalPageViewModel extends Observable
         this.SetCommandErrorText(text)
     }
 
+    // Clears what ReportCommandError (or a failed command) reported.
+    protected ClearCommandError(): void
+    {
+        this.SetCommandErrorText('')
+    }
+
     // A mutating command: disabled, and a no-op when executed anyway, while the
     // operator may not mutate, `enabled` says no, or any of this page's
     // mutating commands is still running. Its body runs through Guard. The

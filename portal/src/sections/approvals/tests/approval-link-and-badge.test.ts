@@ -130,6 +130,38 @@ describe('Approvals: opening an approval from its link', () =>
         assert.equal(list.CommandErrorText, ApprovalsPageViewModel.NotFoundText)
     })
 
+    it('the not-found notice clears once the list leaves the screen (it is about that one link)', async () =>
+    {
+        const fx = new LinkFixture()
+        fx.Api.ApprovalsList = [A('a1', 'pending')]
+        fx.Section.OpenApprovalById('nope')
+        await Tick.Settle()
+        const list = fx.Content as ApprovalsPageViewModel
+        list.OpenCommand.Execute(list.Rows.Get(0))
+        await Tick.Settle()
+        fx.Section.BackCommand.Execute(undefined)
+        await Tick.Settle()
+        assert.equal(fx.Content, list)
+        assert.equal(list.CommandErrorText, '')
+    })
+
+    it('a detail opened from a list row whose approval is gone on a reload shows its error, not the link notice', async () =>
+    {
+        const fx = new LinkFixture()
+        fx.Api.ApprovalsList = [A('a1', 'pending')]
+        fx.Section.OnActivated()
+        await Tick.Settle()
+        const list = fx.Content as ApprovalsPageViewModel
+        list.OpenCommand.Execute(list.Rows.Get(0))
+        await Tick.Settle()
+        const detail = fx.Content as ApprovalDetailPageViewModel
+        fx.Api.ApprovalsList = []
+        await detail.Refresh()
+        assert.equal(fx.Content, detail, 'stays on the detail')
+        assert.equal(detail.State, PageState.Error)
+        assert.equal(list.CommandErrorText, '')
+    })
+
     it('another failure of the open-by-id fetch shows on the detail page, not a blank one', async () =>
     {
         const fx = new LinkFixture()
@@ -224,6 +256,21 @@ describe('Approvals: the pending agent-approval badge', () =>
         fx.Polls.RunPending()
         await Tick.Settle()
         assert.equal(fx.Badge.Text, '1 agent approval')
+    })
+
+    it("at the console's list cap (200) it says 200+, below it the exact count", async () =>
+    {
+        const many = (n: number): ApprovalDto[] => Array.from({ length: n }, (_, i) => A('p' + i, 'pending'))
+        const capped = new LinkFixture()
+        capped.Api.ApprovalsList = many(PendingApprovalsBadgeViewModel.ListCap)
+        capped.Section.StartBadge()
+        await Tick.Settle()
+        assert.equal(capped.Badge.Text, '200+ agent approvals')
+        const below = new LinkFixture()
+        below.Api.ApprovalsList = many(PendingApprovalsBadgeViewModel.ListCap - 1)
+        below.Section.StartBadge()
+        await Tick.Settle()
+        assert.equal(below.Badge.Text, '199 agent approvals')
     })
 
     it('hidden at none', async () =>
@@ -366,7 +413,7 @@ describe('Approvals: the pending agent-approval badge', () =>
         assert.equal(fx.Polls.Pending, 1)
     })
 
-    it('the badge\'s click brings the approvals section to the front', () =>
+    it('the badge\'s click runs its open action', () =>
     {
         let opened = 0
         const badge = new PendingApprovalsBadgeViewModel(async () => 0, new FakePollScheduler(), new FakeVisibility(), () => { opened++ })

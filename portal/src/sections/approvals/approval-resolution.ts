@@ -7,7 +7,8 @@ import { RefuseApprovalDialogViewModel } from './refuse-approval-dialog-view-mod
 // Approving or refusing one approval, as the list rows and the detail page both offer it: Approve is one confirmed
 // click, Refuse asks for a reason; each runs the console's existing approve / refuse route under the signed-in
 // resolver's session. A 409 (already resolved or expired elsewhere) becomes the one friendly sentence, after `refresh`
-// re-reads what changed; any other failure is reported as-is.
+// re-reads what changed; any other failure is reported as-is. Once a decision was attempted (whatever its outcome;
+// not when the dialog was cancelled) `after` runs, e.g. the header badge's recount.
 export class ApprovalResolution
 {
     public static readonly AlreadyResolvedMessage = 'This approval was already resolved or expired.'
@@ -15,7 +16,11 @@ export class ApprovalResolution
     private static readonly RefuseTitle = 'Refuse request'
     private static readonly DialogsUnavailableMessage = 'Dialogs are not available yet. Try again once the page has finished loading.'
 
-    public constructor(private readonly session: PortalSessionService, private readonly dialogs: () => DialogService | undefined, private readonly refresh: () => Promise<void>)
+    public constructor(
+        private readonly session: PortalSessionService,
+        private readonly dialogs: () => DialogService | undefined,
+        private readonly refresh: () => Promise<void>,
+        private readonly after: () => Promise<void>)
     {
     }
 
@@ -27,7 +32,7 @@ export class ApprovalResolution
         {
             return false
         }
-        await this.Resolve(() => this.session.Client.ApproveApproval(id))
+        await this.Decide(() => this.session.Client.ApproveApproval(id))
         return true
     }
 
@@ -40,8 +45,21 @@ export class ApprovalResolution
         {
             return false
         }
-        await this.Resolve(() => this.session.Client.RefuseApproval(id, reason))
+        await this.Decide(() => this.session.Client.RefuseApproval(id, reason))
         return true
+    }
+
+    // Runs the decision, then `after` whatever happened.
+    private async Decide(action: () => Promise<void>): Promise<void>
+    {
+        try
+        {
+            await this.Resolve(action)
+        }
+        finally
+        {
+            await this.after()
+        }
     }
 
     private async Resolve(action: () => Promise<void>): Promise<void>

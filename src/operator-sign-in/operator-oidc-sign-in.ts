@@ -1,4 +1,4 @@
-import { CacheControl, HttpMethod, ReturnPathPolicy, RouteAuth, type AuditTrail, type IOidcClientConfig, type OidcRelyingParty, type RequestContext, type RouteTable, type SignedInIdentity } from '@pragmatic-tech-ai/pragmatic-app-host'
+import { AutomationLinks, CacheControl, HttpMethod, ReturnPathPolicy, RouteAuth, type AuditTrail, type IOidcClientConfig, type OidcRelyingParty, type RequestContext, type RouteTable, type SignedInIdentity } from '@pragmatic-tech-ai/pragmatic-app-host'
 import { OperatorRoleClaims, type OperatorSessions } from '../operator-sessions.js'
 import { PlatformAdminComponent } from '../platform-admin-component.js'
 import { OperatorSignInMethod, StaffOperatorRole, type OperatorDirectory } from './operator-directory.js'
@@ -62,7 +62,8 @@ export class OperatorSignInBegun
  * password sign-in is not touched: it stays at `/api/login`. A begin may carry `return` (the portal's deep link,
  * `/?approval=<id>`): admitted by the host's ReturnPathPolicy under `/`, it is bound into the flow cookie beside the
  * CSRF binding (never sent to the realm), and a signed-in callback lands there instead of `/` when it is still bound
- * intact and still admitted; anything else lands on `/`.
+ * intact and still admitted; anything else lands on `/`. A bound callback that is refused or fails keeps only that
+ * return's approval id on its sign-in page (`/?sign_in=failed&approval=<id>`), so signing in again returns to it.
  */
 export class OperatorOidcSignIn
 {
@@ -91,6 +92,8 @@ export class OperatorOidcSignIn
     private static readonly LogPrefix = '[operator-sign-in] staff sign-in failed: '
     private static readonly UnknownErrorName = 'Error'
     private static readonly NoText = ''
+    /** Only to parse an admitted own-origin path's query (never part of a location). */
+    private static readonly ParseBase = 'http://return.invalid'
 
     private readonly client: IOidcClientConfig
     private readonly binding: OidcFlowBinding
@@ -224,19 +227,21 @@ export class OperatorOidcSignIn
         const bound = state.length > 0 && this.binding.Matches(ctx.Request, state)
         const result = code.length === 0 || !bound ? OperatorSignInResult.Refused(OperatorSignInOutcome.Failed) : await this.Complete(code, state)
         const cookies = [this.binding.Clearing()]
+        // Only a callback bound to this browser's flow may use the return it carries.
+        const returnTo = bound ? this.ReturnOf(ctx, state) : undefined
         let location: string
         switch (result.Outcome)
         {
             case OperatorSignInOutcome.SignedIn:
                 cookies.push(this.sessions.Cookie.Build(result.Token as string, result.ExpiresAt as Date))
-                location = this.ReturnOf(ctx, state)
+                location = returnTo ?? O.AfterSignInPath
                 break
             case OperatorSignInOutcome.NoOperatorRole:
             case OperatorSignInOutcome.Disabled:
-                location = O.SignInPageWith(O.ForbiddenMarker)
+                location = O.SignInPageWith(O.ForbiddenMarker, returnTo)
                 break
             case OperatorSignInOutcome.Failed:
-                location = O.SignInPageWith(O.FailedMarker)
+                location = O.SignInPageWith(O.FailedMarker, returnTo)
                 break
         }
         ctx.Response.setHeader(O.SetCookieHeader, cookies)
@@ -259,11 +264,11 @@ export class OperatorOidcSignIn
         return false
     }
 
-    /** Where a signed-in callback lands: the path bound at begin when it is intact and still admitted, else `/`. */
-    private ReturnOf(ctx: RequestContext, state: string): string
+    /** The path bound at begin, when it is intact and still admitted; else undefined. */
+    private ReturnOf(ctx: RequestContext, state: string): string | undefined
     {
         const bound = this.binding.ReturnOf(ctx.Request, state)
-        return (bound === undefined ? null : this.returns.Admit(bound)) ?? OperatorOidcSignIn.AfterSignInPath
+        return (bound === undefined ? null : this.returns.Admit(bound)) ?? undefined
     }
 
     private Redirect(ctx: RequestContext, location: string): void
@@ -283,8 +288,16 @@ export class OperatorOidcSignIn
         this.log(OperatorOidcSignIn.LogPrefix + (err instanceof Error ? err.name : OperatorOidcSignIn.UnknownErrorName))
     }
 
-    private static SignInPageWith(marker: string): string
+    /** The sign-in page with its marker, plus the approval id of `returnTo` (an admitted return) when it names one. */
+    private static SignInPageWith(marker: string, returnTo?: string): string
     {
-        return OperatorOidcSignIn.SignInPagePath + new URLSearchParams({ [OperatorOidcSignIn.SignInParam]: marker }).toString()
+        const O = OperatorOidcSignIn
+        const query = new URLSearchParams({ [O.SignInParam]: marker })
+        const approval = returnTo === undefined ? null : new URL(returnTo, O.ParseBase).searchParams.get(AutomationLinks.QueryParam)
+        if (approval !== null)
+        {
+            query.set(AutomationLinks.QueryParam, approval)
+        }
+        return O.SignInPagePath + query.toString()
     }
 }

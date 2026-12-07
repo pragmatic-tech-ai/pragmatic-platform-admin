@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { AutomationGate, InMemoryApprovalRepository, InMemoryAuditRepository, InMemoryAutomationPolicyRepository, type AutomationGateOptions } from '@pragmatic-tech-ai/pragmatic-app-host'
-import { createServer } from 'node:net'
+import { createServer, type Server, type Socket } from 'node:net'
 import type { IMailSender, MailMessage } from '@pragmatic-tech-ai/pragmatic-mail'
 import { FakeOidcHttpClient, FakeOidcIdp } from '@pragmatic-tech-ai/pragmatic-identity-source-oidc/testing'
 import type { IEnvironmentService, IGraphService } from '../tenant-plane/index.js'
@@ -288,6 +288,43 @@ describe('platform-admin automation model (service principal end-to-end)', () =>
     })
 })
 
+/** An SMTP relay that accepts connections and never says a word (no greeting): a hung relay. Stop drops every
+ *  connection, so the sender waiting on it fails at once instead of at its greeting timeout. */
+class SilentSmtpRelay
+{
+    private static readonly Loopback = '127.0.0.1'
+    private static readonly PollMs = 10
+    private static readonly MaxPolls = 200
+
+    private readonly server: Server = createServer(socket => { this.sockets.push(socket) })
+    private readonly sockets: Socket[] = []
+
+    public async Start(): Promise<number>
+    {
+        await new Promise<void>(resolve => this.server.listen(0, SilentSmtpRelay.Loopback, resolve))
+        return (this.server.address() as { port: number }).port
+    }
+
+    /** Waits (bounded) until the sender has connected: the send is in flight, hanging on the greeting. */
+    public async Connected(): Promise<void>
+    {
+        for (let i = 0; i < SilentSmtpRelay.MaxPolls && this.sockets.length === 0; i++)
+        {
+            await new Promise(resolve => setTimeout(resolve, SilentSmtpRelay.PollMs))
+        }
+        assert.ok(this.sockets.length > 0, 'the sender connected to the relay')
+    }
+
+    public async Stop(): Promise<void>
+    {
+        for (const socket of this.sockets)
+        {
+            socket.destroy()
+        }
+        await new Promise<void>(resolve => this.server.close(() => resolve()))
+    }
+}
+
 /** An in-memory mail sink in place of the SMTP sender (pragmatic-mail's own suite covers real SMTP). */
 class MailSink implements IMailSender
 {
@@ -430,8 +467,9 @@ describe('platform-admin approval link and approval email (Lane F2)', () =>
         try
         {
             F = await Fixture.Start(mail.SmtpOptions(await MailFixture.ClosedPort()))
+            const bearer = await F.Bearer()
             const started = Date.now()
-            const queued = await F.Send('POST', C.RefreshPath, await F.Bearer())
+            const queued = await F.Send('POST', C.RefreshPath, bearer)
             const elapsed = Date.now() - started
             assert.equal(queued.status, 202)
             assert.ok(elapsed < 1000, 'the 202 came in ' + elapsed + ' ms')
@@ -456,15 +494,38 @@ describe('platform-admin approval link and approval email (Lane F2)', () =>
         }
     })
 
+    it('SMTP relay that accepts but never answers: the 202 is still prompt (the send hangs after it)', async () =>
+    {
+        const silent = new SilentSmtpRelay()
+        const port = await silent.Start()
+        try
+        {
+            F = await Fixture.Start(mail.SmtpOptions(port))
+            const bearer = await F.Bearer()
+            const started = Date.now()
+            const queued = await F.Send('POST', C.RefreshPath, bearer)
+            const elapsed = Date.now() - started
+            assert.equal(queued.status, 202)
+            assert.ok(elapsed < 1000, 'the 202 came in ' + elapsed + ' ms')
+            await silent.Connected()
+        }
+        finally
+        {
+            await silent.Stop()
+        }
+    })
+
     it('a queued approval mails once; an identical re-send (the pending approval found again) mails nobody', async () =>
     {
         F = await Fixture.Start(mail.SinkOptions())
         const first = await F.Send('POST', C.RefreshPath, await F.Bearer())
         assert.equal(first.status, 202)
+        const firstId = (JSON.parse(first.body) as { approval: { id: string } }).approval.id
         await mail.SentAtLeast(1)
         assert.equal(mail.Sink.Sent.length, 1)
         const again = await F.Send('POST', C.RefreshPath, await F.Bearer())
         assert.equal(again.status, 202)
+        assert.equal((JSON.parse(again.body) as { approval: { id: string } }).approval.id, firstId, 'the pending approval found again (Existing)')
         await MailFixture.Settle()
         assert.equal(mail.Sink.Sent.length, 1, 'no second mail for the re-send')
     })

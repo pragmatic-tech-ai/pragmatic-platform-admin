@@ -176,24 +176,30 @@ describe('PlatformAdminApprovalMail (the SMTP settings group)', () =>
         }
     })
 
-    it('all set, a malformed setting: a startup configuration error whose message never carries the password', () =>
+    it('all set, a malformed value: a startup configuration error naming that setting, never the password', () =>
     {
-        const env = { ...F.All(), [M.TlsEnvVar]: 'plain' }
-        const err = C.Refusal(env, F)
-        assert.ok(err.message.includes('Tls'), err.message)
-        assert.ok(!err.message.includes(C.Password))
+        const cases: Array<[string, string]> = [[M.HostEnvVar, 'bad host!'], [M.PortEnvVar, '70000'], [M.TlsEnvVar, 'plain'], [M.UserEnvVar, 'two\nlines'], [M.FromEnvVar, 'not an address']]
+        for (const [name, value] of cases)
+        {
+            const err = C.Refusal({ ...F.All(), [name]: value }, F)
+            assert.ok(err.message.startsWith(name + ': '), name + ' -> ' + err.message)
+            assert.ok(!err.message.includes(C.Password))
+        }
     })
 
-    it('all set, an unreadable password file: a startup configuration error', () =>
+    it('all set, an unreadable password file or CA file: refused naming that setting', () =>
     {
-        const env = { ...F.All(), [M.PasswordFileEnvVar]: join(F.Dir, 'absent') }
-        assert.ok(C.Refusal(env, F).message.includes('password file'))
+        const password = C.Refusal({ ...F.All(), [M.PasswordFileEnvVar]: join(F.Dir, 'absent') }, F)
+        assert.ok(password.message.startsWith(M.PasswordFileEnvVar + ': '), password.message)
+        const ca = C.Refusal({ ...F.All(), [M.CaFileEnvVar]: join(F.Dir, 'absent-ca.pem') }, F)
+        assert.ok(ca.message.startsWith(M.CaFileEnvVar + ': '), ca.message)
     })
 
-    it('all set, a malformed recipient: refused naming its position, not the list', () =>
+    it('all set, a malformed recipient: refused naming the setting and its position, not the list', () =>
     {
         const env = { ...F.All(), [M.NotifyToEnvVar]: 'owner@pragmatic.test not-an-address' }
         const err = C.Refusal(env, F)
+        assert.ok(err.message.startsWith(M.NotifyToEnvVar + ': '), err.message)
         assert.ok(err.message.includes('2'), err.message)
         assert.ok(!err.message.includes('owner@pragmatic.test'), err.message)
     })

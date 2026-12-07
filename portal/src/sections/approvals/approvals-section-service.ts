@@ -60,11 +60,12 @@ export class ApprovalsSectionService extends PortalSectionService
         this.Present(ApprovalDetailPageViewModel.ForApproval(this.Session, this, approval))
     }
 
-    // An approval link: brings Approvals forward and shows that approval's detail over the list.
-    public OpenApprovalById(id: string): void
+    // An approval link: brings Approvals forward and shows that approval's detail over the list; resolves once the
+    // detail has loaded (or handed back to the list).
+    public OpenApprovalById(id: string): Promise<void>
     {
         this.BringToFront()
-        this.PresentOverRoot(ApprovalDetailPageViewModel.ForId(this.Session, this, id))
+        return this.PresentOverRoot(ApprovalDetailPageViewModel.ForId(this.Session, this, id))
     }
 
     // An id-only detail found no such approval: back to the list, which says so.

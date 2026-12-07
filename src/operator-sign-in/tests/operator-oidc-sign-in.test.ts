@@ -631,12 +631,19 @@ describe('operator staff sign-in returns to the page it began on (the approval d
         assert.equal(reply.location, F.SignedInLocation)
     })
 
-    it('a refused sign-in ignores the return: the forbidden and failed pages as before', async () =>
+    it('a refused or failed sign-in lands on its sign-in page keeping only the approval id, so signing in again returns to it', async () =>
     {
         const forbidden = await fixture.SignIn({ roles: ['admin'] }, undefined, false, returnQuery)
-        assert.equal(forbidden.reply.location, F.ForbiddenLocation)
+        assert.equal(forbidden.reply.location, F.ForbiddenLocation + '&approval=ap_7-x')
+        assert.equal(F.CookieValue(forbidden.reply, F.SessionCookie), undefined)
         const failed = await fixture.SignIn(F.AppRoles(app, OperatorRoleClaims.Full), 'not-the-nonce', false, returnQuery)
-        assert.equal(failed.reply.location, F.FailedLocation)
+        assert.equal(failed.reply.location, F.FailedLocation + '&approval=ap_7-x')
+        const other = await fixture.SignIn({ roles: ['admin'] }, undefined, false, '?return=' + encodeURIComponent('/?tab=x'))
+        assert.equal(other.reply.location, F.ForbiddenLocation, 'a return without an approval adds nothing')
+    })
+
+    it('a callback without the browser binding never uses the return (the plain failed page)', async () =>
+    {
         const unbound = await fixture.SignIn(F.AppRoles(app, OperatorRoleClaims.Full), undefined, true, returnQuery)
         assert.equal(unbound.reply.location, F.FailedLocation)
     })
