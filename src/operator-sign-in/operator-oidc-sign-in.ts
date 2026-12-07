@@ -1,4 +1,4 @@
-import { CacheControl, HttpMethod, RouteAuth, type AuditTrail, type IOidcClientConfig, type OidcRelyingParty, type RequestContext, type RouteTable, type SignedInIdentity } from '@pragmatic-tech-ai/pragmatic-app-host'
+import { CacheControl, HttpMethod, ReturnPathPolicy, RouteAuth, type AuditTrail, type IOidcClientConfig, type OidcRelyingParty, type RequestContext, type RouteTable, type SignedInIdentity } from '@pragmatic-tech-ai/pragmatic-app-host'
 import { OperatorRoleClaims, type OperatorSessions } from '../operator-sessions.js'
 import { PlatformAdminComponent } from '../platform-admin-component.js'
 import { OperatorSignInMethod, StaffOperatorRole, type OperatorDirectory } from './operator-directory.js'
@@ -59,7 +59,10 @@ export class OperatorSignInBegun
  * set to none, ending their sessions) and the browser lands on the sign-in page's forbidden state
  * (`/?sign_in=forbidden`); anything else lands on `/?sign_in=failed`, with only the failure's class logged. Each
  * completed or refused sign-in of a known person is written to the activity log under `staff:<email>`. The break-glass
- * password sign-in is not touched: it stays at `/api/login`.
+ * password sign-in is not touched: it stays at `/api/login`. A begin may carry `return` (the portal's deep link,
+ * `/?approval=<id>`): admitted by the host's ReturnPathPolicy under `/`, it is bound into the flow cookie beside the
+ * CSRF binding (never sent to the realm), and a signed-in callback lands there instead of `/` when it is still bound
+ * intact and still admitted; anything else lands on `/`.
  */
 export class OperatorOidcSignIn
 {
@@ -72,6 +75,9 @@ export class OperatorOidcSignIn
     private static readonly AfterSignInPath = '/'
     private static readonly SignInPagePath = '/?'
     private static readonly CodeParam = 'code'
+    /** The begin's query parameter naming where to land after signing in (pragmatic-app-shell sends it). */
+    public static readonly ReturnParam = 'return'
+    private static readonly ReturnPrefixes: readonly string[] = ['/']
     private static readonly StateParam = 'state'
     private static readonly LocationHeader = 'Location'
     private static readonly SetCookieHeader = 'Set-Cookie'
@@ -88,6 +94,7 @@ export class OperatorOidcSignIn
 
     private readonly client: IOidcClientConfig
     private readonly binding: OidcFlowBinding
+    private readonly returns = new ReturnPathPolicy(OperatorOidcSignIn.ReturnPrefixes)
 
     public constructor(
         private readonly settings: OperatorOidcSettings,
@@ -201,7 +208,10 @@ export class OperatorOidcSignIn
             this.Redirect(ctx, O.SignInPageWith(O.FailedMarker))
             return
         }
-        ctx.Response.setHeader(O.SetCookieHeader, this.binding.Bind(begun.State))
+        // The return path stays here (the flow cookie), never in the authorize URL.
+        const raw = ctx.Query.get(O.ReturnParam)
+        const returnTo = raw === null ? null : this.returns.Admit(raw)
+        ctx.Response.setHeader(O.SetCookieHeader, this.binding.Bind(begun.State, returnTo ?? undefined))
         this.Redirect(ctx, begun.Url)
     }
 
@@ -219,7 +229,7 @@ export class OperatorOidcSignIn
         {
             case OperatorSignInOutcome.SignedIn:
                 cookies.push(this.sessions.Cookie.Build(result.Token as string, result.ExpiresAt as Date))
-                location = O.AfterSignInPath
+                location = this.ReturnOf(ctx, state)
                 break
             case OperatorSignInOutcome.NoOperatorRole:
             case OperatorSignInOutcome.Disabled:
@@ -247,6 +257,13 @@ export class OperatorOidcSignIn
         ctx.Response.setHeader(O.RetryAfterHeader, String(Math.ceil(decision.RetryAfterMs / O.MsPerSecond)))
         this.Redirect(ctx, O.SignInPageWith(O.ThrottledMarker))
         return false
+    }
+
+    /** Where a signed-in callback lands: the path bound at begin when it is intact and still admitted, else `/`. */
+    private ReturnOf(ctx: RequestContext, state: string): string
+    {
+        const bound = this.binding.ReturnOf(ctx.Request, state)
+        return (bound === undefined ? null : this.returns.Admit(bound)) ?? OperatorOidcSignIn.AfterSignInPath
     }
 
     private Redirect(ctx: RequestContext, location: string): void

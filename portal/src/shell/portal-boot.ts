@@ -15,22 +15,24 @@ export class PortalApplications implements IShellApplications<Application>
 {
     private static readonly LiveUpdateFailed = 'PortalBoot: live update failed'
 
-    public constructor(private readonly client: ControlPlaneClient, private readonly reloader: IPageReloader, private readonly search: string = '')
+    public constructor(private readonly client: ControlPlaneClient, private readonly reloader: IPageReloader, private readonly search: string = '', private readonly path: string = '/')
     {
     }
 
     public async LoadSignIn(): Promise<Application>
     {
         const app = (await import('../sign-in.mu.js')).app
-        await PortalApplications.PrepareSignIn(app.Services, this.search)
+        await PortalApplications.PrepareSignIn(app.Services, this.search, this.path)
         return app
     }
 
-    // The sign-in page before it mounts: the staff sign-in offer, and the last staff sign-in's outcome from the query.
-    public static async PrepareSignIn(services: IServiceProvider, search: string): Promise<void>
+    // The sign-in page before it mounts: the staff sign-in offer, the last staff sign-in's outcome from the query, and
+    // the page's approval deep link (a staff sign-in returns to it; break-glass reloads this very page).
+    public static async PrepareSignIn(services: IServiceProvider, search: string, path: string): Promise<void>
     {
         const page = services.getRequired(OperatorSignInHost.Key).Page
         page.ApplyMarker(search)
+        page.KeepDeepLink(search, path)
         await page.Load()
     }
 
@@ -98,6 +100,7 @@ export class PortalBoot
         const client = new ControlPlaneClient()
         const page = new BrowserPage()
         const search = window.location.search
-        await new AppShellBoot(client, new PortalApplications(client, page, search), page, search, window.location.pathname).Run()
+        const path = window.location.pathname
+        await new AppShellBoot(client, new PortalApplications(client, page, search, path), page, search, path).Run()
     }
 }

@@ -26,6 +26,8 @@ class FakeBrowser implements IPageNavigator, ISignInPage, IStaffSignInClient, IS
 {
     public static readonly BeginPath = '/auth/oidc/begin'
     public readonly Assigned: string[] = []
+    /** The return path each staff sign-in began with (undefined: none). */
+    public readonly Returns: (string | undefined)[] = []
     public Reloads = 0
     public Logins = 0
 
@@ -39,8 +41,9 @@ class FakeBrowser implements IPageNavigator, ISignInPage, IStaffSignInClient, IS
         this.Reloads++
     }
 
-    public BeginOidcSignIn(navigator: IPageNavigator): void
+    public BeginOidcSignIn(navigator: IPageNavigator, returnTo?: string): void
     {
+        this.Returns.push(returnTo)
         navigator.Assign(FakeBrowser.BeginPath)
     }
 
@@ -93,6 +96,36 @@ describe('OperatorSignInViewModel', () =>
         assert.equal(f.Page.StaffSignInCommand.CanExecute(undefined), false, 'no second redirect while leaving')
         f.Page.BeginStaffSignIn()
         assert.equal(f.Browser.Assigned.length, 1)
+    })
+
+    it('a page opened from an approval link begins staff sign-in returning to that link', async () =>
+    {
+        const f = await SignInFixture.Loaded(true)
+        f.Page.KeepDeepLink('?approval=ap_7-x', '/')
+        f.Page.StaffSignInCommand.Execute(undefined)
+        assert.deepEqual(f.Browser.Returns, ['/?approval=ap_7-x'])
+    })
+
+    it('only the approval query is kept, and a link that is not an approval id is no return', async () =>
+    {
+        const kept = await SignInFixture.Loaded(true)
+        kept.Page.KeepDeepLink('?sign_in=failed&approval=ap-1&x=y', '/')
+        kept.Page.BeginStaffSignIn()
+        assert.deepEqual(kept.Browser.Returns, ['/?approval=ap-1'])
+        for (const search of ['?approval=//evil.com', '?approval=a%0d%0ab', '?approval=' + 'a'.repeat(129), '?other=1', ''])
+        {
+            const f = await SignInFixture.Loaded(true)
+            f.Page.KeepDeepLink(search, '/')
+            f.Page.BeginStaffSignIn()
+            assert.deepEqual(f.Browser.Returns, [undefined], search)
+        }
+    })
+
+    it('without a deep link staff sign-in begins without a return', async () =>
+    {
+        const f = await SignInFixture.Loaded(true)
+        f.Page.BeginStaffSignIn()
+        assert.deepEqual(f.Browser.Returns, [undefined])
     })
 
     it('break-glass is reachable behind its disclosure', async () =>

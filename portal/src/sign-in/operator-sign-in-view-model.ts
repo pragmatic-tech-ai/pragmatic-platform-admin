@@ -8,10 +8,11 @@ export interface ISessionMethodsSource
     StaffSignInOffered(): Promise<boolean>
 }
 
-/** Starts the staff sign-in: the browser leaves for the console's OIDC begin route (AppSessionClient is one). */
+/** Starts the staff sign-in: the browser leaves for the console's OIDC begin route (AppSessionClient is one), with
+ *  the own-origin path to return to after signing in when there is one. */
 export interface IStaffSignInClient
 {
-    BeginOidcSignIn(navigator: IPageNavigator): void
+    BeginOidcSignIn(navigator: IPageNavigator, returnTo?: string): void
 }
 
 /** Why the browser came back to the sign-in page: the `sign_in` marker the console's OIDC callback sets (`failed` is
@@ -52,6 +53,7 @@ export class OperatorSignInViewModel extends Observable
     private showBreakGlass = false
     private noticeText = OperatorSignInViewModel.NoText
     private isBusy = false
+    private returnTo: string | undefined = undefined
     private readonly staffSignInCommand: RelayCommand
     private readonly toggleBreakGlassCommand: RelayCommand
 
@@ -170,6 +172,19 @@ export class OperatorSignInViewModel extends Observable
         }
     }
 
+    /** Keeps the page's approval deep link (`?approval=<id>`, of the approval id shape) so a staff sign-in returns to it:
+     *  the page path with only that query. Anything else is no return (the sign-in lands on the console's root). */
+    public KeepDeepLink(search: string, pagePath: string): void
+    {
+        this.returnTo = AppShellConfig.DeepLinkOf(search)?.ReturnPath(pagePath)
+    }
+
+    /** Where a staff sign-in returns to, when the page was opened from an approval link. */
+    public get ReturnTo(): string | undefined
+    {
+        return this.returnTo
+    }
+
     /** The last staff sign-in did not complete. */
     public ShowSignInFailed(): void
     {
@@ -202,7 +217,7 @@ export class OperatorSignInViewModel extends Observable
             this.isBusy = true
             this.noticeText = OperatorSignInViewModel.NoText
         })
-        this.staff.BeginOidcSignIn(this.navigator)
+        this.staff.BeginOidcSignIn(this.navigator, this.returnTo)
     }
 
     private ToggleBreakGlass(): void

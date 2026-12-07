@@ -150,6 +150,16 @@ describe('PortalApplications.ShowSignInError', () =>
         assert.equal(provider.getRequired(OperatorSignInHost.Key).Page.NoticeText, OperatorSignInViewModel.FailedText)
     })
 
+    it('the sign-in page keeps the page deep link, so staff sign-in returns to the approval', async () =>
+    {
+        const provider = new ServiceProvider()
+        provider.register(OperatorSignInHost.Key, (p) => new OperatorSignInHost(p))
+        const page = provider.getRequired(OperatorSignInHost.Key).Page
+        page.Load = async () => { }
+        await PortalApplications.PrepareSignIn(provider, '?approval=ap-9', '/')
+        assert.equal(page.ReturnTo, '/?approval=ap-9')
+    })
+
     it('the break-glass form inside the sign-in page offers password sign-in only', () =>
     {
         const host = new OperatorSignInHost(new ServiceProvider())

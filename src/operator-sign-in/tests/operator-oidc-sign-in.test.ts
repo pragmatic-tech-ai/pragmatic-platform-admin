@@ -19,6 +19,7 @@ import type { HiveObservationRegistry } from '../../hive-observation-record.js'
 import { OperatorDirectory, StaffOperatorRole, type StaffOperatorRecord } from '../operator-directory.js'
 import { OperatorOidcSettings } from '../operator-oidc-settings.js'
 import { OperatorOidcSignIn } from '../operator-oidc-sign-in.js'
+import { OidcFlowBinding } from '../oidc-flow-binding.js'
 
 /** One break-glass operator account (password `BreakGlassOperator.Password`), as the console's operator identity holds it. */
 class BreakGlassOperator implements IOperatorIdentity
@@ -173,9 +174,9 @@ class StaffSignInFixture
 
     /** Begins a sign-in (keeping the browser binding cookie unless `dropBinding`), lets the realm answer the code
      *  exchange with an id token carrying `claims`, and follows the callback. */
-    public async SignIn(claims: Record<string, unknown>, nonce?: string, dropBinding: boolean = false): Promise<{ reply: Reply; authorize: URL; flow: string }>
+    public async SignIn(claims: Record<string, unknown>, nonce?: string, dropBinding: boolean = false, beginQuery: string = ''): Promise<{ reply: Reply; authorize: URL; flow: string }>
     {
-        const begun = await this.Send(StaffSignInFixture.Get, StaffSignInFixture.Begin)
+        const begun = await this.Send(StaffSignInFixture.Get, StaffSignInFixture.Begin + beginQuery)
         const authorize = new URL(begun.location as string)
         const flow = StaffSignInFixture.CookieValue(begun, StaffSignInFixture.FlowCookie) ?? ''
         await this.Answer(nonce ?? authorize.searchParams.get('nonce') as string, claims)
@@ -536,6 +537,108 @@ describe('operator staff sign-in (OIDC) against the realm', () =>
         assert.equal(create.status, 403, 'a valid create body')
         const glass = F.TokenOf(await fixture.BreakGlass())
         assert.equal((await fixture.Send(F.Post, F.Operators + '/revoke-sessions', glass, JSON.stringify({ email: 'someone@pragmatic.test' }))).status, 200)
+    })
+})
+
+describe('operator staff sign-in returns to the page it began on (the approval deep link)', () =>
+{
+    const F = StaffSignInFixture
+    const app = OperatorOidcSignIn.Application
+    const deepLink = '/?approval=ap_7-x'
+    const returnQuery = '?return=' + encodeURIComponent(deepLink)
+    let fixture: StaffSignInFixture
+
+    beforeEach(async () =>
+    {
+        fixture = await StaffSignInFixture.Start(RealmMode.On)
+    })
+
+    afterEach(async () =>
+    {
+        await fixture.Stop()
+    })
+
+    it('begin with return=/?approval=<id> lands the callback on exactly that path', async () =>
+    {
+        const { reply } = await fixture.SignIn(F.AppRoles(app, OperatorRoleClaims.Full), undefined, false, returnQuery)
+        assert.equal(reply.status, 302)
+        assert.equal(reply.location, deepLink)
+        assert.ok(F.TokenOf(reply).length > 0, 'signed in')
+        assert.ok(reply.cookies.some(c => c.startsWith(F.FlowCookie) && /Max-Age=0/.test(c)), 'the flow binding is cleared')
+    })
+
+    it('the return path never reaches the realm: not in the authorize URL', async () =>
+    {
+        const { authorize } = await fixture.SignIn(F.AppRoles(app, OperatorRoleClaims.Full), undefined, false, returnQuery)
+        assert.ok(!authorize.href.includes('approval'), authorize.href)
+        assert.ok(!authorize.href.includes('return'), authorize.href)
+        assert.equal(authorize.searchParams.get('redirect_uri'), F.PublicUrl + F.Callback)
+    })
+
+    it('a return the policy refuses (another origin, a scheme, a backslash, an encoded slash) lands on /', async () =>
+    {
+        for (const refused of ['//evil.com', 'https://evil.com/', '/\\evil.com', '/\\/evil.com', '/a%2f..%2fb', 'approval=x', '/x#frag'])
+        {
+            const { reply } = await fixture.SignIn(F.AppRoles(app, OperatorRoleClaims.Full), undefined, false, '?return=' + encodeURIComponent(refused))
+            assert.equal(reply.location, F.SignedInLocation, refused)
+        }
+    })
+
+    it('without a return the callback lands on / as before', async () =>
+    {
+        const { reply } = await fixture.SignIn(F.AppRoles(app, OperatorRoleClaims.Full))
+        assert.equal(reply.location, F.SignedInLocation)
+    })
+
+    it('a tampered return in the flow cookie falls back to / (the sign-in itself still completes)', async () =>
+    {
+        const begun = await fixture.Send(F.Get, F.Begin + returnQuery)
+        const authorize = new URL(begun.location as string)
+        const flow = F.CookieValue(begun, F.FlowCookie) as string
+        const parts = flow.split('.')
+        assert.equal(parts.length, 3, 'digest . return . its MAC')
+        // Swap in another plain path, keeping the binding digest and the MAC of the original path.
+        const forged = [parts[0], Buffer.from('/?approval=other').toString('base64url'), parts[2]].join('.')
+        await fixture.Answer(authorize.searchParams.get('nonce') as string, F.AppRoles(app, OperatorRoleClaims.Full))
+        const reply = await fixture.Callback(authorize.searchParams.get('state') as string, forged)
+        assert.equal(reply.location, F.SignedInLocation)
+        assert.ok(F.TokenOf(reply).length > 0, 'the binding digest still matched: signed in')
+    })
+
+    it('a garbled return part (bad encoding, missing MAC) falls back to /', async () =>
+    {
+        for (const garble of [(p: string[]) => [p[0], '!!', p[2]], (p: string[]) => [p[0], p[1]], (p: string[]) => [p[0], p[1], 'AAAA']])
+        {
+            const begun = await fixture.Send(F.Get, F.Begin + returnQuery)
+            const authorize = new URL(begun.location as string)
+            const flow = (F.CookieValue(begun, F.FlowCookie) as string).split('.')
+            await fixture.Answer(authorize.searchParams.get('nonce') as string, F.AppRoles(app, OperatorRoleClaims.Full))
+            const reply = await fixture.Callback(authorize.searchParams.get('state') as string, garble(flow).join('.'))
+            assert.equal(reply.location, F.SignedInLocation)
+        }
+    })
+
+    it('a correctly bound return that the policy no longer admits falls back to /', async () =>
+    {
+        const begun = await fixture.Send(F.Get, F.Begin)
+        const authorize = new URL(begun.location as string)
+        const state = authorize.searchParams.get('state') as string
+        // A cookie bound by the console's own binding to a path no admission would pass.
+        const bound = new OidcFlowBinding(false).Bind(state, '//evil.com')
+        const value = bound.slice(OidcFlowBinding.CookieName.length + 1).split(';')[0]
+        await fixture.Answer(authorize.searchParams.get('nonce') as string, F.AppRoles(app, OperatorRoleClaims.Full))
+        const reply = await fixture.Callback(state, value)
+        assert.equal(reply.location, F.SignedInLocation)
+    })
+
+    it('a refused sign-in ignores the return: the forbidden and failed pages as before', async () =>
+    {
+        const forbidden = await fixture.SignIn({ roles: ['admin'] }, undefined, false, returnQuery)
+        assert.equal(forbidden.reply.location, F.ForbiddenLocation)
+        const failed = await fixture.SignIn(F.AppRoles(app, OperatorRoleClaims.Full), 'not-the-nonce', false, returnQuery)
+        assert.equal(failed.reply.location, F.FailedLocation)
+        const unbound = await fixture.SignIn(F.AppRoles(app, OperatorRoleClaims.Full), undefined, true, returnQuery)
+        assert.equal(unbound.reply.location, F.FailedLocation)
     })
 })
 
