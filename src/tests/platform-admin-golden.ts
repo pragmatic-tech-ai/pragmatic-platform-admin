@@ -8,6 +8,6 @@ import { fileURLToPath } from 'node:url'
 export class PlatformAdminGolden
 {
     public static readonly Fixture = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'pragmatic-platform-admin.component.json')
-    /** At 0.1.27 (Lane F2: the approvalEmail option, the SMTP settings group and the approval recipients). */
-    public static readonly Digest = 'sha256:241e2f6c9e99fcaeb56bd17e8e0105fc158dfab0f5c09e082012bcd78cf00831'
+    /** At 0.1.28 (only the version field changed since 0.1.27). */
+    public static readonly Digest = 'sha256:625e5e8dc67185f166dd1fd6d3d6b795170647063701340a468b9c0efe742817'
 }
