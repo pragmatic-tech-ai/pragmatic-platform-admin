@@ -86,6 +86,8 @@ export class TenantApiEndpoint
     private static readonly GrantsPath = '/tenant-api/environments/:name/admin/grants'
     private static readonly TokensPath = '/tenant-api/environments/:name/admin/tokens'
     private static readonly SecurityModelPath = '/tenant-api/environments/:name/admin/security-model'
+    private static readonly ConnectorCredentialsPath = '/tenant-api/environments/:name/admin/connector-credentials'
+    private static readonly ConnectorCredentialsStatusPath = '/tenant-api/environments/:name/admin/connector-credentials/:connector'
     private static readonly ConfigPath = '/tenant-api/environments/:name/admin/config'
     private static readonly TeamMembersPath = '/tenant-api/environments/:name/admin/team-members/:team'
     private static readonly MakerTokenPath = '/tenant-api/environments/:name/maker-token'
@@ -100,6 +102,7 @@ export class TenantApiEndpoint
     private static readonly NameParam = 'name'
     private static readonly PrincipalParam = 'principal'
     private static readonly TeamParam = 'team'
+    private static readonly ConnectorParam = 'connector'
     private static readonly GraphParam = 'graph'
     private static readonly LedgerLimit = 200
     private static readonly SettingsCapability = 'settings'
@@ -144,6 +147,7 @@ export class TenantApiEndpoint
     private static readonly TokenRefMessage = 'tokenRef (non-empty string) is required'
     private static readonly AccountFieldsMessage = 'email, principalId and password (non-empty strings) are required'
     private static readonly GrantFieldsMessage = 'subject and role (strings) are required'
+    private static readonly ConnectorCredentialsFieldsMessage = 'connectorId and credentials (non-empty strings) are required'
     private static readonly SecurityModelFieldMessage = 'securityModel (object) is required'
     private static readonly ConfigFieldsMessage = 'packId and delegationDepth (strings) are required'
     /** Fixed generic bodies for identity-admin engine failures: the inner error text (hosts, credentials) never reaches the wire. */
@@ -251,6 +255,9 @@ export class TenantApiEndpoint
         add(HttpMethod.Post, M.TokensPath, R.Admin, (ctx, s) => this.RouteAdmin(ctx.Response, ctx.Param(M.NameParam), s, name => this.AdminIssueToken(ctx.Request, ctx.Response, name)))
         add(HttpMethod.Delete, M.TokensPath, R.Admin, (ctx, s) => this.RouteAdmin(ctx.Response, ctx.Param(M.NameParam), s, name => this.AdminRevokeToken(ctx.Request, ctx.Response, name)))
         add(HttpMethod.Put, M.SecurityModelPath, R.Admin, (ctx, s) => this.RouteAdmin(ctx.Response, ctx.Param(M.NameParam), s, name => this.AdminSetSecurityModel(ctx.Request, ctx.Response, name)))
+        add(HttpMethod.Put, M.ConnectorCredentialsPath, R.Admin, (ctx, s) => this.RouteAdmin(ctx.Response, ctx.Param(M.NameParam), s, name => this.AdminSetConnectorCredentials(ctx.Request, ctx.Response, name)))
+        add(HttpMethod.Get, M.ConnectorCredentialsStatusPath, R.Admin, (ctx, s) => this.RouteAdmin(ctx.Response, ctx.Param(M.NameParam), s,
+            async name => this.WriteJson(ctx.Response, M.StatusOk, await this.service.AdminGetConnectorCredentials(name, ctx.Param(M.ConnectorParam)))))
         add(HttpMethod.Put, M.ConfigPath, R.Admin, (ctx, s) => this.RouteAdmin(ctx.Response, ctx.Param(M.NameParam), s, name => this.AdminSetConfig(ctx.Request, ctx.Response, name)))
         const graphs = this.graphs
         if (graphs !== undefined)
@@ -829,6 +836,23 @@ export class TenantApiEndpoint
             return
         }
         await this.service.AdminSetSecurityModel(name, body.securityModel as SecurityModelDto)
+        this.WriteJson(res, TenantApiEndpoint.StatusOk, { [TenantApiEndpoint.OkKey]: true })
+    }
+
+    /** The secret is passed straight through to the environment: it is never echoed, logged or placed in an error. */
+    private async AdminSetConnectorCredentials(req: IncomingMessage, res: ServerResponse, name: string): Promise<void>
+    {
+        const body = await this.ReadObject(req, res)
+        if (body === undefined)
+        {
+            return
+        }
+        if (typeof body.connectorId !== 'string' || body.connectorId.length === 0 || typeof body.credentials !== 'string' || body.credentials.length === 0)
+        {
+            this.WriteJson(res, TenantApiEndpoint.StatusBadRequest, { [TenantApiEndpoint.ErrorKey]: TenantApiEndpoint.ConnectorCredentialsFieldsMessage })
+            return
+        }
+        await this.service.AdminSetConnectorCredentials(name, body.connectorId, body.credentials)
         this.WriteJson(res, TenantApiEndpoint.StatusOk, { [TenantApiEndpoint.OkKey]: true })
     }
 

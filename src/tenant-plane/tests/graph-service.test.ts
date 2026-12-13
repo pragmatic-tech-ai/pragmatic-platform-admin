@@ -135,6 +135,16 @@ class FakeAdminProxy implements IAdminProxy
         throw new Error('unused')
     }
 
+    public async SetConnectorCredentials(_info: AdminConnectInfo, _connectorId: string, _credentials: string): Promise<void>
+    {
+        throw new Error('unused')
+    }
+
+    public async GetConnectorCredentials(_info: AdminConnectInfo, _connectorId: string): Promise<any>
+    {
+        throw new Error('unused')
+    }
+
     public async DeleteGraph(info: AdminConnectInfo, params: GraphRefParamsDto): Promise<void>
     {
         this.Track(info, `delete:${params.graphName}`)

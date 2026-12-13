@@ -282,6 +282,15 @@ class FakeService implements IEnvironmentService
         return {} as IdentityConfigDto
     }
 
+    public async AdminSetConnectorCredentials(_name: string, _connectorId: string, _credentials: string): Promise<void>
+    {
+    }
+
+    public async AdminGetConnectorCredentials(_name: string, connectorId: string): Promise<any>
+    {
+        return { connectorId, configured: false }
+    }
+
     public async AdminGetSecurityModel(name: string): Promise<any>
     {
         this.Calls.push(`adminGetSecurityModel:${name}`)

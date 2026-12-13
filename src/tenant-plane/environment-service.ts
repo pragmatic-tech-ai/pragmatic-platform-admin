@@ -10,6 +10,7 @@ import type { EnvironmentRegistry } from './environment-registry.js'
 import type { PortAllocator } from './port-allocator.js'
 import { TemplateCatalog } from './template-catalog.js'
 import { AdminProxyError, type AdminConnectInfo, type AdminSnapshot, type IAdminAccess, type IAdminProxy } from './admin-proxy.js'
+import type { ConnectorCredentialsStatusDto } from './connector-credentials-wire.js'
 import { TransportFailure } from './transport-failure.js'
 import type { CreateAccountParams, GrantMutationDto, IdentityConfigDto, SecurityCatalogDto, SecurityChangesDto, SecurityModelDto, TeamMemberDto, TokenIssuedDto, ServiceTokenSummaryDto, IssueTokenParams } from '@pragmatic-tech-ai/pragmatic-protocol'
 import type { ITenantDirectory } from './tenant-api/tenant-directory.js'
@@ -610,6 +611,16 @@ export class EnvironmentService implements IAdminAccess
         {
             await this.proxy.RevokeToken(info, { tokenRef })
         })
+    }
+
+    public async AdminSetConnectorCredentials(name: string, connectorId: string, credentials: string): Promise<void>
+    {
+        return this.WithAdmin(name, info => this.proxy.SetConnectorCredentials(info, connectorId, credentials))
+    }
+
+    public async AdminGetConnectorCredentials(name: string, connectorId: string): Promise<ConnectorCredentialsStatusDto>
+    {
+        return this.WithAdmin(name, info => this.proxy.GetConnectorCredentials(info, connectorId))
     }
 
     public async AdminIssueMakerToken(name: string): Promise<TokenIssuedDto>

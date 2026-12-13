@@ -99,6 +99,7 @@ class FakeLogProcess implements ILogProcess
 class FakeService
 {
     public LastLog: FakeLogProcess | undefined
+    public readonly CredentialCalls: Array<{ name: string, connectorId: string, credentials: string }> = []
     private readonly callbacks = new Set<(change: EnvironmentChange) => void>()
 
     public constructor(private readonly records: EnvironmentRecord[])
@@ -127,6 +128,16 @@ class FakeService
     public async ListReconciled(): Promise<readonly EnvironmentRecord[]>
     {
         return this.records
+    }
+
+    public async AdminSetConnectorCredentials(name: string, connectorId: string, credentials: string): Promise<void>
+    {
+        this.CredentialCalls.push({ name, connectorId, credentials })
+    }
+
+    public async AdminGetConnectorCredentials(_name: string, connectorId: string): Promise<{ connectorId: string, configured: boolean }>
+    {
+        return { connectorId, configured: this.CredentialCalls.some(call => call.connectorId === connectorId) }
     }
 
     public LogStream(_name: string, onData: (chunk: string) => void): ILogProcess
@@ -457,6 +468,29 @@ describe('TenantConsoleHost routing and isolation', () =>
         assert.equal(put.status, 403)
         const profile = JSON.parse((await kit.Raw('GET', '/tenant-api/profile', { host: ConsoleKit.TenantHost, cookie: member })).body) as TenantProfileDto
         assert.deepEqual(profile.capabilities, { envs: true, adopt: true, access: false, settings: false })
+    })
+
+    it('connector credentials: the tenant admin sets a secret that is never echoed; a member is 403; a bad body is 400', async () =>
+    {
+        kit.Directory.Tenants.set(ConsoleKit.TenantId, { ...kit.Directory.Tenants.get(ConsoleKit.TenantId)!, ownerPrincipalId: 'owner-1' })
+        const path = '/tenant-api/environments/acme-dev/admin/connector-credentials'
+        const secret = 'sk-live-do-not-leak-0123456789'
+        const body = JSON.stringify({ connectorId: 'crm', credentials: secret })
+        const headers = (cookie: string) => ({ host: ConsoleKit.TenantHost, cookie, origin: 'http://' + ConsoleKit.TenantHost })
+        const member = await kit.Cookie('member-1')
+        assert.equal((await kit.Raw('PUT', path, headers(member), body)).status, 403)
+        assert.deepEqual(kit.Service.CredentialCalls, [])
+        const owner = await kit.Cookie('owner-1')
+        assert.equal((await kit.Raw('PUT', path, headers(owner), JSON.stringify({ connectorId: 'crm' }))).status, 400)
+        const put = await kit.Raw('PUT', path, headers(owner), body)
+        assert.equal(put.status, 200)
+        assert.deepEqual(JSON.parse(put.body), { ok: true })
+        assert.ok(!put.body.includes(secret))
+        assert.deepEqual(kit.Service.CredentialCalls, [{ name: 'acme-dev', connectorId: 'crm', credentials: secret }])
+        const read = await kit.Raw('GET', path + '/crm', { host: ConsoleKit.TenantHost, cookie: owner })
+        assert.equal(read.status, 200)
+        assert.deepEqual(JSON.parse(read.body), { connectorId: 'crm', configured: true })
+        assert.ok(!read.body.includes(secret))
     })
 
     it('serves the portal bundle with its SPA fallback, and never outside its root', async () =>

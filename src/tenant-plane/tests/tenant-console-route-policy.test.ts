@@ -32,7 +32,7 @@ class TenantRoutePolicy
         [HttpMethod.Post, '/tenant-api/environments/e1/admin/accounts'], [HttpMethod.Delete, '/tenant-api/environments/e1/admin/accounts/p1'],
         [HttpMethod.Post, '/tenant-api/environments/e1/admin/grants'], [HttpMethod.Delete, '/tenant-api/environments/e1/admin/grants'],
         [HttpMethod.Post, '/tenant-api/environments/e1/admin/tokens'], [HttpMethod.Delete, '/tenant-api/environments/e1/admin/tokens'],
-        [HttpMethod.Put, '/tenant-api/environments/e1/admin/security-model'], [HttpMethod.Put, '/tenant-api/environments/e1/admin/config'],
+        [HttpMethod.Put, '/tenant-api/environments/e1/admin/security-model'], [HttpMethod.Put, '/tenant-api/environments/e1/admin/config'], [HttpMethod.Put, '/tenant-api/environments/e1/admin/connector-credentials'],
         [HttpMethod.Put, '/tenant-api/settings/email-domains'], [HttpMethod.Post, '/tenant-api/settings/email-domains/verify'],
         [HttpMethod.Post, '/tenant-api/configuration/components/pragmatic-env-server/versions'],
         [HttpMethod.Post, '/tenant-api/configuration/components/pragmatic-env-server/versions/1/apply'],

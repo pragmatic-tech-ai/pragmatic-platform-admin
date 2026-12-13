@@ -1,5 +1,6 @@
 import type { EnvType, Template, EnvironmentChange, EnvironmentRecord } from './environment-record.js'
 import type { AdminSnapshot } from './admin-proxy.js'
+import type { ConnectorCredentialsStatusDto } from './connector-credentials-wire.js'
 import type { CreateAccountParams, GraphLoadedDto, GrantMutationDto, IdentityConfigDto, SecurityCatalogDto, SecurityChangesDto, SecurityModelDto, TeamMemberDto, TokenIssuedDto, ServiceTokenSummaryDto, IssueTokenParams } from '@pragmatic-tech-ai/pragmatic-protocol'
 import type { ILogProcess } from './seed/log-process.js'
 
@@ -37,6 +38,8 @@ export interface IEnvironmentService
     AdminListTokens(name: string): Promise<ServiceTokenSummaryDto[]>
     AdminIssueToken(name: string, params: IssueTokenParams): Promise<TokenIssuedDto>
     AdminRevokeToken(name: string, tokenRef: string): Promise<void>
+    AdminSetConnectorCredentials(name: string, connectorId: string, credentials: string): Promise<void>
+    AdminGetConnectorCredentials(name: string, connectorId: string): Promise<ConnectorCredentialsStatusDto>
     AdminGrantAppReader(name: string): Promise<void>
 }
 

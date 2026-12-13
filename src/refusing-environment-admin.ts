@@ -1,4 +1,5 @@
 import type { AdminAckDto, CreateAccountParams, GraphCreateParamsDto, GraphDetailDto, GraphExportDto, GraphLoadParamsDto, GraphLoadedDto, GraphRefParamsDto, GraphSummaryDto, GrantMutationDto, IdentityConfigDto, IssueTokenParams, RevokeTokenParams, SecurityCatalogDto, SecurityChangesDto, SecurityModelDto, ServiceTokenSummaryDto, TeamMemberDto, TokenIssuedDto } from '@pragmatic-tech-ai/pragmatic-protocol'
+import type { ConnectorCredentialsStatusDto } from './tenant-plane/connector-credentials-wire.js'
 import type { AdminConnectInfo, AdminSnapshot, IAdminProxy } from './tenant-plane/index.js'
 import { NoInfraTargetError } from './no-infra-target.js'
 
@@ -115,6 +116,16 @@ export class RefusingEnvironmentAdmin implements IAdminProxy
     }
 
     public RevokeToken(_info: AdminConnectInfo, _params: RevokeTokenParams): Promise<AdminAckDto>
+    {
+        return RefusingEnvironmentAdmin.Refuse()
+    }
+
+    public SetConnectorCredentials(_info: AdminConnectInfo, _connectorId: string, _credentials: string): Promise<void>
+    {
+        return RefusingEnvironmentAdmin.Refuse()
+    }
+
+    public GetConnectorCredentials(_info: AdminConnectInfo, _connectorId: string): Promise<ConnectorCredentialsStatusDto>
     {
         return RefusingEnvironmentAdmin.Refuse()
     }

@@ -149,6 +149,17 @@ class FakeConnection implements IAdminConnection
         return { ok: true }
     }
 
+    public async SetConnectorCredentials(connectorId: string, _credentials: string): Promise<void>
+    {
+        this.Record('SetConnectorCredentials:' + connectorId)
+    }
+
+    public async GetConnectorCredentials(connectorId: string): Promise<any>
+    {
+        this.Record('GetConnectorCredentials:' + connectorId)
+        return { connectorId, configured: true }
+    }
+
     public Dispose(): void
     {
         this.Disposed++
@@ -210,6 +221,8 @@ describe('AdminProxy', () =>
             ['IssueToken', async p => { await p.IssueToken(Fixtures.Info, {} as any) }],
             ['ListTokens', async p => { await p.ListTokens(Fixtures.Info) }],
             ['RevokeToken', async p => { await p.RevokeToken(Fixtures.Info, {} as any) }],
+            ['SetConnectorCredentials:crm', p => p.SetConnectorCredentials(Fixtures.Info, 'crm', 'secret')],
+            ['GetConnectorCredentials:crm', async p => { await p.GetConnectorCredentials(Fixtures.Info, 'crm') }],
         ]
         for (const [call, run] of cases)
         {

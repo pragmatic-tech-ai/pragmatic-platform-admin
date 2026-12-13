@@ -1,4 +1,5 @@
 import { AdminProtocol, GraphProtocol, type AccountDto, type AdminAckDto, type CreateAccountParams, type GraphCreateParamsDto, type GraphDetailDto, type GraphExportDto, type GraphLoadParamsDto, type GraphLoadedDto, type GraphRefParamsDto, type GraphSummaryDto, type GrantDto, type GrantMutationDto, type IdentityConfigDto, type IssueTokenParams, type MessageConnection, type RevokeTokenParams, type SecurityCatalogDto, type SecurityChangesDto, type SecurityModelDto, type ServiceTokenSummaryDto, type TeamMemberDto, type TokenIssuedDto } from '@pragmatic-tech-ai/pragmatic-protocol'
+import { ConnectorCredentialsProtocol, type ConnectorCredentialsStatusDto } from './connector-credentials-wire.js'
 import { UserSeeder } from './seed/users.js'
 import { TransportFailure } from './transport-failure.js'
 import { GraphWireCodes } from './graph-error-code.js'
@@ -86,6 +87,8 @@ export interface IAdminConnection
     IssueToken(params: IssueTokenParams): Promise<TokenIssuedDto>
     ListTokens(): Promise<ServiceTokenSummaryDto[]>
     RevokeToken(params: RevokeTokenParams): Promise<AdminAckDto>
+    SetConnectorCredentials(connectorId: string, credentials: string): Promise<void>
+    GetConnectorCredentials(connectorId: string): Promise<ConnectorCredentialsStatusDto>
     Dispose(): void
 }
 
@@ -118,6 +121,8 @@ export interface IAdminProxy
     IssueToken(info: AdminConnectInfo, params: IssueTokenParams): Promise<TokenIssuedDto>
     ListTokens(info: AdminConnectInfo): Promise<ServiceTokenSummaryDto[]>
     RevokeToken(info: AdminConnectInfo, params: RevokeTokenParams): Promise<AdminAckDto>
+    SetConnectorCredentials(info: AdminConnectInfo, connectorId: string, credentials: string): Promise<void>
+    GetConnectorCredentials(info: AdminConnectInfo, connectorId: string): Promise<ConnectorCredentialsStatusDto>
 }
 
 /** Typed facade over the environment admin protocol; one short-lived authenticated connection per call. */
@@ -253,6 +258,16 @@ export class AdminProxy implements IAdminProxy
     public async RevokeToken(info: AdminConnectInfo, params: RevokeTokenParams): Promise<AdminAckDto>
     {
         return this.With(info, conn => conn.RevokeToken(params))
+    }
+
+    public async SetConnectorCredentials(info: AdminConnectInfo, connectorId: string, credentials: string): Promise<void>
+    {
+        await this.With(info, conn => conn.SetConnectorCredentials(connectorId, credentials))
+    }
+
+    public async GetConnectorCredentials(info: AdminConnectInfo, connectorId: string): Promise<ConnectorCredentialsStatusDto>
+    {
+        return this.With(info, conn => conn.GetConnectorCredentials(connectorId))
     }
 
     private async With<T>(info: AdminConnectInfo, body: (conn: IAdminConnection) => Promise<T>): Promise<T>
@@ -453,6 +468,16 @@ export class WsAdminConnection implements IAdminConnection
     public RevokeToken(params: RevokeTokenParams): Promise<AdminAckDto>
     {
         return this.conn.sendRequest(AdminProtocol.RevokeToken, params)
+    }
+
+    public async SetConnectorCredentials(connectorId: string, credentials: string): Promise<void>
+    {
+        await this.conn.sendRequest(ConnectorCredentialsProtocol.Set, { connectorId, credentials })
+    }
+
+    public GetConnectorCredentials(connectorId: string): Promise<ConnectorCredentialsStatusDto>
+    {
+        return this.conn.sendRequest(ConnectorCredentialsProtocol.Get, { connectorId })
     }
 
     public Dispose(): void
