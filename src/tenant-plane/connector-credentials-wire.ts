@@ -26,6 +26,7 @@ export interface ConnectorCredentialsAckDto
     ok: true
 }
 
+// TODO(promote): move ConnectorCredentialsProtocol into @pragmatic-tech-ai/pragmatic-protocol AdminProtocol and delete these copies
 /** The environment server's connector-credentials JSON-RPC methods (declared beside their server; the method strings must match it). */
 export class ConnectorCredentialsProtocol
 {
