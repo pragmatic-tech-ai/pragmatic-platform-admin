@@ -859,7 +859,11 @@ export class TenantApiEndpoint
         this.WriteJson(res, TenantApiEndpoint.StatusOk, { [TenantApiEndpoint.OkKey]: true })
     }
 
-    /** Injects an IdP-synced group's membership into the environment: group membership is not a secret, so the group id may be logged. */
+    /**
+     * Injects an IdP-synced group's membership into the environment: group membership is not a secret, so the group id may be logged.
+     * ENVIRONMENT-WIDE EFFECT: injected groups are only honoured on an authoritative directory, so once any group is injected the
+     * environment's directory is treated as authoritative and claim-based team membership stops applying to EVERY team in it.
+     */
     private async AdminInjectSyncedGroup(req: IncomingMessage, res: ServerResponse, name: string): Promise<void>
     {
         const body = await this.ReadObject(req, res)
