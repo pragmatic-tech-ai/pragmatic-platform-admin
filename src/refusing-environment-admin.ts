@@ -130,6 +130,11 @@ export class RefusingEnvironmentAdmin implements IAdminProxy
         return RefusingEnvironmentAdmin.Refuse()
     }
 
+    public InjectSyncedGroup(_info: AdminConnectInfo, _group: string, _members: string[]): Promise<void>
+    {
+        return RefusingEnvironmentAdmin.Refuse()
+    }
+
     private static Refuse(): Promise<never>
     {
         return Promise.reject(new NoInfraTargetError())

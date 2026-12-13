@@ -1,5 +1,6 @@
 import { AdminProtocol, GraphProtocol, type AccountDto, type AdminAckDto, type CreateAccountParams, type GraphCreateParamsDto, type GraphDetailDto, type GraphExportDto, type GraphLoadParamsDto, type GraphLoadedDto, type GraphRefParamsDto, type GraphSummaryDto, type GrantDto, type GrantMutationDto, type IdentityConfigDto, type IssueTokenParams, type MessageConnection, type RevokeTokenParams, type SecurityCatalogDto, type SecurityChangesDto, type SecurityModelDto, type ServiceTokenSummaryDto, type TeamMemberDto, type TokenIssuedDto } from '@pragmatic-tech-ai/pragmatic-protocol'
 import { ConnectorCredentialsProtocol, type ConnectorCredentialsStatusDto } from './connector-credentials-wire.js'
+import { SyncedGroupsProtocol } from './synced-groups-wire.js'
 import { UserSeeder } from './seed/users.js'
 import { TransportFailure } from './transport-failure.js'
 import { GraphWireCodes } from './graph-error-code.js'
@@ -89,6 +90,7 @@ export interface IAdminConnection
     RevokeToken(params: RevokeTokenParams): Promise<AdminAckDto>
     SetConnectorCredentials(connectorId: string, credentials: string): Promise<void>
     GetConnectorCredentials(connectorId: string): Promise<ConnectorCredentialsStatusDto>
+    InjectSyncedGroup(group: string, members: string[]): Promise<void>
     Dispose(): void
 }
 
@@ -123,6 +125,7 @@ export interface IAdminProxy
     RevokeToken(info: AdminConnectInfo, params: RevokeTokenParams): Promise<AdminAckDto>
     SetConnectorCredentials(info: AdminConnectInfo, connectorId: string, credentials: string): Promise<void>
     GetConnectorCredentials(info: AdminConnectInfo, connectorId: string): Promise<ConnectorCredentialsStatusDto>
+    InjectSyncedGroup(info: AdminConnectInfo, group: string, members: string[]): Promise<void>
 }
 
 /** Typed facade over the environment admin protocol; one short-lived authenticated connection per call. */
@@ -268,6 +271,11 @@ export class AdminProxy implements IAdminProxy
     public async GetConnectorCredentials(info: AdminConnectInfo, connectorId: string): Promise<ConnectorCredentialsStatusDto>
     {
         return this.With(info, conn => conn.GetConnectorCredentials(connectorId))
+    }
+
+    public async InjectSyncedGroup(info: AdminConnectInfo, group: string, members: string[]): Promise<void>
+    {
+        await this.With(info, conn => conn.InjectSyncedGroup(group, members))
     }
 
     private async With<T>(info: AdminConnectInfo, body: (conn: IAdminConnection) => Promise<T>): Promise<T>
@@ -478,6 +486,11 @@ export class WsAdminConnection implements IAdminConnection
     public GetConnectorCredentials(connectorId: string): Promise<ConnectorCredentialsStatusDto>
     {
         return this.conn.sendRequest(ConnectorCredentialsProtocol.Get, { connectorId })
+    }
+
+    public async InjectSyncedGroup(group: string, members: string[]): Promise<void>
+    {
+        await this.conn.sendRequest(SyncedGroupsProtocol.Inject, { group, members })
     }
 
     public Dispose(): void

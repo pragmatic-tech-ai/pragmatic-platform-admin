@@ -40,6 +40,7 @@ export interface IEnvironmentService
     AdminRevokeToken(name: string, tokenRef: string): Promise<void>
     AdminSetConnectorCredentials(name: string, connectorId: string, credentials: string): Promise<void>
     AdminGetConnectorCredentials(name: string, connectorId: string): Promise<ConnectorCredentialsStatusDto>
+    AdminInjectSyncedGroup(name: string, group: string, members: string[]): Promise<void>
     AdminGrantAppReader(name: string): Promise<void>
 }
 

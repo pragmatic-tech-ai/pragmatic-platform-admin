@@ -87,6 +87,7 @@ export class TenantApiEndpoint
     private static readonly TokensPath = '/tenant-api/environments/:name/admin/tokens'
     private static readonly SecurityModelPath = '/tenant-api/environments/:name/admin/security-model'
     private static readonly ConnectorCredentialsPath = '/tenant-api/environments/:name/admin/connector-credentials'
+    private static readonly SyncedGroupsPath = '/tenant-api/environments/:name/admin/synced-groups'
     private static readonly ConnectorCredentialsStatusPath = '/tenant-api/environments/:name/admin/connector-credentials/:connector'
     private static readonly ConfigPath = '/tenant-api/environments/:name/admin/config'
     private static readonly TeamMembersPath = '/tenant-api/environments/:name/admin/team-members/:team'
@@ -148,6 +149,7 @@ export class TenantApiEndpoint
     private static readonly AccountFieldsMessage = 'email, principalId and password (non-empty strings) are required'
     private static readonly GrantFieldsMessage = 'subject and role (strings) are required'
     private static readonly ConnectorCredentialsFieldsMessage = 'connectorId and credentials (non-empty strings) are required'
+    private static readonly SyncedGroupFieldsMessage = 'group (non-empty string) and members (array of non-empty strings) are required'
     private static readonly SecurityModelFieldMessage = 'securityModel (object) is required'
     private static readonly ConfigFieldsMessage = 'packId and delegationDepth (strings) are required'
     /** Fixed generic bodies for identity-admin engine failures: the inner error text (hosts, credentials) never reaches the wire. */
@@ -258,6 +260,7 @@ export class TenantApiEndpoint
         add(HttpMethod.Put, M.ConnectorCredentialsPath, R.Admin, (ctx, s) => this.RouteAdmin(ctx.Response, ctx.Param(M.NameParam), s, name => this.AdminSetConnectorCredentials(ctx.Request, ctx.Response, name)))
         add(HttpMethod.Get, M.ConnectorCredentialsStatusPath, R.Admin, (ctx, s) => this.RouteAdmin(ctx.Response, ctx.Param(M.NameParam), s,
             async name => this.WriteJson(ctx.Response, M.StatusOk, await this.service.AdminGetConnectorCredentials(name, ctx.Param(M.ConnectorParam)))))
+        add(HttpMethod.Put, M.SyncedGroupsPath, R.Admin, (ctx, s) => this.RouteAdmin(ctx.Response, ctx.Param(M.NameParam), s, name => this.AdminInjectSyncedGroup(ctx.Request, ctx.Response, name)))
         add(HttpMethod.Put, M.ConfigPath, R.Admin, (ctx, s) => this.RouteAdmin(ctx.Response, ctx.Param(M.NameParam), s, name => this.AdminSetConfig(ctx.Request, ctx.Response, name)))
         const graphs = this.graphs
         if (graphs !== undefined)
@@ -853,6 +856,24 @@ export class TenantApiEndpoint
             return
         }
         await this.service.AdminSetConnectorCredentials(name, body.connectorId, body.credentials)
+        this.WriteJson(res, TenantApiEndpoint.StatusOk, { [TenantApiEndpoint.OkKey]: true })
+    }
+
+    /** Injects an IdP-synced group's membership into the environment: group membership is not a secret, so the group id may be logged. */
+    private async AdminInjectSyncedGroup(req: IncomingMessage, res: ServerResponse, name: string): Promise<void>
+    {
+        const body = await this.ReadObject(req, res)
+        if (body === undefined)
+        {
+            return
+        }
+        const members = body.members
+        if (typeof body.group !== 'string' || body.group.length === 0 || !Array.isArray(members) || !members.every(member => typeof member === 'string' && member.length > 0))
+        {
+            this.WriteJson(res, TenantApiEndpoint.StatusBadRequest, { [TenantApiEndpoint.ErrorKey]: TenantApiEndpoint.SyncedGroupFieldsMessage })
+            return
+        }
+        await this.service.AdminInjectSyncedGroup(name, body.group, members as string[])
         this.WriteJson(res, TenantApiEndpoint.StatusOk, { [TenantApiEndpoint.OkKey]: true })
     }
 

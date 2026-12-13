@@ -623,6 +623,11 @@ export class EnvironmentService implements IAdminAccess
         return this.WithAdmin(name, info => this.proxy.GetConnectorCredentials(info, connectorId))
     }
 
+    public async AdminInjectSyncedGroup(name: string, group: string, members: string[]): Promise<void>
+    {
+        return this.WithAdmin(name, info => this.proxy.InjectSyncedGroup(info, group, members))
+    }
+
     public async AdminIssueMakerToken(name: string): Promise<TokenIssuedDto>
     {
         const rec = this.Require(name)

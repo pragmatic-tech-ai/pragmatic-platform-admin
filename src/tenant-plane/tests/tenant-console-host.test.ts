@@ -100,6 +100,7 @@ class FakeService
 {
     public LastLog: FakeLogProcess | undefined
     public readonly CredentialCalls: Array<{ name: string, connectorId: string, credentials: string }> = []
+    public readonly SyncedGroupCalls: Array<{ name: string, group: string, members: string[] }> = []
     private readonly callbacks = new Set<(change: EnvironmentChange) => void>()
 
     public constructor(private readonly records: EnvironmentRecord[])
@@ -133,6 +134,11 @@ class FakeService
     public async AdminSetConnectorCredentials(name: string, connectorId: string, credentials: string): Promise<void>
     {
         this.CredentialCalls.push({ name, connectorId, credentials })
+    }
+
+    public async AdminInjectSyncedGroup(name: string, group: string, members: string[]): Promise<void>
+    {
+        this.SyncedGroupCalls.push({ name, group, members })
     }
 
     public async AdminGetConnectorCredentials(_name: string, connectorId: string): Promise<{ connectorId: string, configured: boolean }>
@@ -491,6 +497,24 @@ describe('TenantConsoleHost routing and isolation', () =>
         assert.equal(read.status, 200)
         assert.deepEqual(JSON.parse(read.body), { connectorId: 'crm', configured: true })
         assert.ok(!read.body.includes(secret))
+    })
+
+    it('synced groups: the tenant admin injects a group; a member is 403; a bad body is 400', async () =>
+    {
+        kit.Directory.Tenants.set(ConsoleKit.TenantId, { ...kit.Directory.Tenants.get(ConsoleKit.TenantId)!, ownerPrincipalId: 'owner-1' })
+        const path = '/tenant-api/environments/acme-dev/admin/synced-groups'
+        const body = JSON.stringify({ group: 'idp-eng', members: ['dana'] })
+        const headers = (cookie: string) => ({ host: ConsoleKit.TenantHost, cookie, origin: 'http://' + ConsoleKit.TenantHost })
+        const member = await kit.Cookie('member-1')
+        assert.equal((await kit.Raw('PUT', path, headers(member), body)).status, 403)
+        assert.deepEqual(kit.Service.SyncedGroupCalls, [])
+        const owner = await kit.Cookie('owner-1')
+        assert.equal((await kit.Raw('PUT', path, headers(owner), JSON.stringify({ group: 'idp-eng' }))).status, 400)
+        assert.equal((await kit.Raw('PUT', path, headers(owner), JSON.stringify({ group: 'idp-eng', members: [''] }))).status, 400)
+        const put = await kit.Raw('PUT', path, headers(owner), body)
+        assert.equal(put.status, 200)
+        assert.deepEqual(JSON.parse(put.body), { ok: true })
+        assert.deepEqual(kit.Service.SyncedGroupCalls, [{ name: 'acme-dev', group: 'idp-eng', members: ['dana'] }])
     })
 
     it('serves the portal bundle with its SPA fallback, and never outside its root', async () =>

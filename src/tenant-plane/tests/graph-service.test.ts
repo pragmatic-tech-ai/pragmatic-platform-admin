@@ -140,6 +140,11 @@ class FakeAdminProxy implements IAdminProxy
         throw new Error('unused')
     }
 
+    public async InjectSyncedGroup(_info: AdminConnectInfo, _group: string, _members: string[]): Promise<void>
+    {
+        throw new Error('unused')
+    }
+
     public async GetConnectorCredentials(_info: AdminConnectInfo, _connectorId: string): Promise<any>
     {
         throw new Error('unused')

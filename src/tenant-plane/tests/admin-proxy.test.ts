@@ -154,6 +154,11 @@ class FakeConnection implements IAdminConnection
         this.Record('SetConnectorCredentials:' + connectorId)
     }
 
+    public async InjectSyncedGroup(group: string, _members: string[]): Promise<void>
+    {
+        this.Record('InjectSyncedGroup:' + group)
+    }
+
     public async GetConnectorCredentials(connectorId: string): Promise<any>
     {
         this.Record('GetConnectorCredentials:' + connectorId)
@@ -223,6 +228,7 @@ describe('AdminProxy', () =>
             ['RevokeToken', async p => { await p.RevokeToken(Fixtures.Info, {} as any) }],
             ['SetConnectorCredentials:crm', p => p.SetConnectorCredentials(Fixtures.Info, 'crm', 'secret')],
             ['GetConnectorCredentials:crm', async p => { await p.GetConnectorCredentials(Fixtures.Info, 'crm') }],
+            ['InjectSyncedGroup:eng', p => p.InjectSyncedGroup(Fixtures.Info, 'eng', ['dana'])],
         ]
         for (const [call, run] of cases)
         {

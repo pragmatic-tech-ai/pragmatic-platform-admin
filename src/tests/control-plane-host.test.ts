@@ -286,6 +286,10 @@ class FakeService implements IEnvironmentService
     {
     }
 
+    public async AdminInjectSyncedGroup(_name: string, _group: string, _members: string[]): Promise<void>
+    {
+    }
+
     public async AdminGetConnectorCredentials(_name: string, connectorId: string): Promise<any>
     {
         return { connectorId, configured: false }
