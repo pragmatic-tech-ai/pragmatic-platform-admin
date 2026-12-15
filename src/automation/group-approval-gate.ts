@@ -127,9 +127,10 @@ export interface GroupApprovalGateOptions
  *    as one Supervised approval does; an all-Autonomous group still waits for the human.
  *  - ONE-SHOT REDEEM: redemption verifies the group is this principal's, matches the frozen digest, is Approved and
  *    unexpired, then spends a single-use ticket (Consume); a second redeem loses the race and is a conflict.
- *  - PER-ITEM, NO ROLLBACK: each item is re-checked against the live policy at execution and skipped (never elevated)
- *    if it is no longer within its ceiling; executed items run once, in order, and a failure is reported per item
- *    without rolling back the ones that ran.
+ *  - PER-ITEM, NO ROLLBACK: each item is re-checked against the live policy AND its route's own claims guard at
+ *    execution and skipped (never elevated) if it is no longer within its ceiling or the redeeming session's roles
+ *    would be refused the route; executed items run once, in order, and a failure is reported per item without rolling
+ *    back the ones that ran.
  *
  * Execution and audit are the injected executor's; this gate holds no HTTP or audit logic.
  */
@@ -276,7 +277,9 @@ export class GroupApprovalGate
             const item = group.Items[index]
             const resolution = this.resolver.Resolve(item.Method, item.Path, item.Query, item.Body)
             const level = resolution === undefined ? AutomationCeiling.None : policy.EffectiveLevel(resolution.ActionId, resolution.Ceiling, group.Principal)
-            if (resolution === undefined || resolution.Ceiling === AutomationCeiling.None || level === AutomationCeiling.None || G.IsGovernanceAction(resolution.ActionId))
+            // Re-check, at execution, both the live ceiling AND the route's own claims guard for the redeeming session;
+            // either refusing skips the item (never elevates), never runs it.
+            if (resolution === undefined || resolution.Ceiling === AutomationCeiling.None || level === AutomationCeiling.None || G.IsGovernanceAction(resolution.ActionId) || !this.resolver.Permits(item.Method, item.Path, context.Session))
             {
                 results.push({ Index: index, ActionId: item.ActionId, Method: item.Method, Path: item.Path, Outcome: GroupItemOutcome.Skipped, Status: undefined, Error: undefined })
                 continue

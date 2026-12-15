@@ -437,6 +437,9 @@ export class ControlPlaneHost
     private static readonly NotFoundMessage = 'Not found'
 
     private appHost: AppHost | undefined
+    /** One authorizer shared by the HTTP pipeline and the group-redeem dispatcher, so a redeemed group item is checked
+     *  against its route's claims guard by exactly the same policy a direct call would apply. */
+    private readonly authorizer = new ClaimsAuthorizer()
     private readonly sessions: OperatorSessions
     private readonly gate: OperatorSessionGate
     private readonly audit: AuditTrail | undefined
@@ -487,7 +490,7 @@ export class ControlPlaneHost
         }), {
             Routes: this.Routes(),
             Sessions: this.gate,
-            Authorizer: new ClaimsAuthorizer(),
+            Authorizer: this.authorizer,
             Audit: this.audit,
             Bundle: this.Bundle(),
             Problems: new ControlPlaneProblems(),
@@ -669,7 +672,7 @@ export class ControlPlaneHost
             // actions, redeemed once to run each in order. The dispatcher runs each item through this same table, as the
             // service principal, auditing it as agent:<id> with the group id. Approve/refuse are None (human-only); queue
             // and redeem are the service principal's own, Autonomous — the governance is the group's single approval.
-            const dispatcher = new RouteGroupDispatcher(table, this.audit)
+            const dispatcher = new RouteGroupDispatcher(table, this.audit, this.authorizer)
             const groups = new GroupApprovalGate(
                 this.options.GroupApprovals ?? new InMemoryGroupApprovalRepository(),
                 dispatcher,

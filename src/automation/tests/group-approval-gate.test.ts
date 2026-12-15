@@ -14,16 +14,24 @@ import { InMemoryGroupApprovalRepository } from '../group-approval-repository.js
 import { GroupApprovalGate, GroupConflictReason, GroupDecisionKind, GroupRedeemKind, GroupRefuseReason, type GroupItemRequest } from '../group-approval-gate.js'
 import { GroupItemOutcome, type GroupExecutionContext, type GroupItemExecution, type GroupResolution, type IGroupActionExecutor, type IGroupActionResolver } from '../group-action-dispatch.js'
 
-/** A resolver backed by a fixed table of `METHOD path -> resolution`; an unlisted item resolves to undefined. */
+/** A resolver backed by a fixed table of `METHOD path -> resolution`; an unlisted item resolves to undefined. Items in
+ *  `refuse` (keyed `METHOD path`) model a route the redeeming session's roles are no longer allowed. */
 class FakeResolver implements IGroupActionResolver
 {
-    public constructor(private readonly table: ReadonlyMap<string, GroupResolution>)
+    public constructor(
+        private readonly table: ReadonlyMap<string, GroupResolution>,
+        private readonly refuse: ReadonlySet<string> = new Set())
     {
     }
 
     public Resolve(method: string, pathname: string): GroupResolution | undefined
     {
         return this.table.get(method + ' ' + pathname)
+    }
+
+    public Permits(method: string, pathname: string): boolean
+    {
+        return !this.refuse.has(method + ' ' + pathname)
     }
 }
 
@@ -77,13 +85,13 @@ interface Harness
     Clock: { Now: Date }
 }
 
-function harness(resolutions: ReadonlyMap<string, GroupResolution>, executor: FakeExecutor = new FakeExecutor()): Harness
+function harness(resolutions: ReadonlyMap<string, GroupResolution>, executor: FakeExecutor = new FakeExecutor(), refuse: ReadonlySet<string> = new Set()): Harness
 {
     const policies = new InMemoryAutomationPolicyRepository()
     const clock = { Now: new Date('2026-01-01T00:00:00.000Z') }
     const automation = new AutomationGate(policies, new InMemoryApprovalRepository(), () => clock.Now)
     const groups = new InMemoryGroupApprovalRepository()
-    const gate = new GroupApprovalGate(groups, new FakeResolver(resolutions), executor, automation, { Console })
+    const gate = new GroupApprovalGate(groups, new FakeResolver(resolutions, refuse), executor, automation, { Console })
     return { Gate: gate, Groups: groups, Policies: policies, Executor: executor, Clock: clock }
 }
 
@@ -296,6 +304,23 @@ test('an item that fell below its ceiling since approval is skipped at execution
         assert.equal(decision.Report.Skipped, 2)
     }
     assert.equal(h.Executor.Runs.length, 0)
+})
+
+test('an item whose route the redeeming session is no longer allowed is skipped, never run', async () =>
+{
+    // The second item's route authorizer refuses this session: it must be skipped (never elevated), not executed.
+    const h = harness(tenantTable(), new FakeExecutor(), new Set(['DELETE /api/tenants/b']))
+    const id = await queueAndApprove(h, [delTenantA, delTenantB])
+    const decision = await h.Gate.Redeem(Principal, context(), id, undefined)
+    assert.equal(decision.Kind, GroupRedeemKind.Report)
+    if (decision.Kind === GroupRedeemKind.Report)
+    {
+        assert.equal(decision.Report.Executed, 1)
+        assert.equal(decision.Report.Skipped, 1)
+        assert.equal(decision.Report.Items[0].Outcome, GroupItemOutcome.Executed)
+        assert.equal(decision.Report.Items[1].Outcome, GroupItemOutcome.Skipped)
+    }
+    assert.deepEqual(h.Executor.Runs.map(r => r.Path), ['/api/tenants/a'])
 })
 
 test('an expired (unredeemed) approval is a conflict', async () =>

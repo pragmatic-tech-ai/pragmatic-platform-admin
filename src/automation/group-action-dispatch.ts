@@ -28,6 +28,11 @@ export interface GroupResolution
 export interface IGroupActionResolver
 {
     Resolve(method: string, pathname: string, query: string, body: Buffer | undefined): GroupResolution | undefined
+    /** Whether `session` passes the governed route's own claims guard (tenant role / app-role) for (method, pathname) —
+     *  the per-route authorization the direct-call pipeline applies. Re-checked at execution so a group never runs an
+     *  item whose route the session's roles would be refused: defense in depth, since every catalogued groupable route
+     *  today shares the service principal's role, but a future one need not. False when no governed route matches. */
+    Permits(method: string, pathname: string, session: SessionRecord): boolean
 }
 
 /** The result of running one group item through its console handler. */

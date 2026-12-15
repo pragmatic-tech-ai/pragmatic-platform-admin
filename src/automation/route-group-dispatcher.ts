@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { JsonApi, RequestContext, RouteCatalogue, type AuditTrail, type Route, type RouteTable } from '@pragmatic-tech-ai/pragmatic-app-host'
+import { AuthorizationOutcome, ClaimsAuthorizer, JsonApi, RequestContext, RouteCatalogue, type AuditTrail, type Route, type RouteTable, type SessionRecord } from '@pragmatic-tech-ai/pragmatic-app-host'
 import type { GroupItem } from './group-approval.js'
 import type { GroupExecutionContext, GroupItemExecution, GroupResolution, IGroupActionExecutor, IGroupActionResolver } from './group-action-dispatch.js'
 
@@ -14,10 +14,13 @@ class CapturingResponse
 
     public Status = CapturingResponse.DefaultStatus
     public Payload: unknown
+    /** Whether the handler wrote a status; false lets Execute record a server error for a handler that threw first. */
+    public Wrote = false
 
     public writeHead(status: number): this
     {
         this.Status = status
+        this.Wrote = true
         return this
     }
 
@@ -60,10 +63,11 @@ export class RouteGroupDispatcher implements IGroupActionResolver, IGroupActionE
     private static readonly Utf8 = 'utf8'
     private static readonly ClientAddress = 'group-redeem'
     private static readonly NotFoundStatus = 404
+    private static readonly ServerErrorStatus = 500
     private static readonly RouteGoneMessage = 'RouteGroupDispatcher: the group item route is no longer declared: '
     private static readonly GroupNotePrefix = 'group '
 
-    public constructor(private readonly table: RouteTable, private readonly audit: AuditTrail | undefined)
+    public constructor(private readonly table: RouteTable, private readonly audit: AuditTrail | undefined, private readonly authorizer: ClaimsAuthorizer)
     {
     }
 
@@ -81,6 +85,16 @@ export class RouteGroupDispatcher implements IGroupActionResolver, IGroupActionE
             return undefined
         }
         return { ActionId: resolved.ActionId, Ceiling: resolved.Ceiling, Sensitive: route.Definition.Sensitive ?? [] }
+    }
+
+    public Permits(method: string, pathname: string, session: SessionRecord): boolean
+    {
+        const route = this.Governed(method, pathname)
+        if (route === undefined)
+        {
+            return false
+        }
+        return this.authorizer.Authorize(route.Definition, session) === AuthorizationOutcome.Allowed
     }
 
     public async Execute(item: GroupItem, context: GroupExecutionContext, groupId: string): Promise<GroupItemExecution>
@@ -105,9 +119,26 @@ export class RouteGroupDispatcher implements IGroupActionResolver, IGroupActionE
             D.ClientAddress,
             bodyLimit,
             item.Body)
-        await route.Definition.Handler(context_)
-        await this.Audit(context, item, response.Status, groupId, context_.AuditNote)
-        return { Status: response.Status, Body: response.Payload }
+        try
+        {
+            await route.Definition.Handler(context_)
+            return { Status: response.Status, Body: response.Payload }
+        }
+        catch (err)
+        {
+            // A handler that threw before writing a status is a server error; audit it as that, then let the gate record
+            // the item as a failure (no rollback). Auditing in `finally` matches the direct-call pipeline's own guarantee
+            // that every mutation reaches the audit trail, success or throw.
+            if (!response.Wrote)
+            {
+                response.Status = D.ServerErrorStatus
+            }
+            throw err
+        }
+        finally
+        {
+            await this.Audit(context, item, response.Status, groupId, context_.AuditNote)
+        }
     }
 
     private async Audit(context: GroupExecutionContext, item: GroupItem, status: number, groupId: string, handlerNote: string | undefined): Promise<void>
