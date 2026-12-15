@@ -53,6 +53,10 @@ import { ControlPlaneProblems } from './control-plane-problems.js'
 import { ClientRecords, type ClientRecord } from './platform-records.js'
 import { EntitledOperation } from '@pragmatic-tech-ai/pragmatic-entitlements-contract'
 import { OperatorEntitlementGate, type ClientEntitlementSummary } from './entitlements/operator-entitlement-gate.js'
+import { GroupApprovalGate } from './automation/group-approval-gate.js'
+import { GroupApprovalEndpoint } from './automation/group-approval-endpoint.js'
+import { RouteGroupDispatcher } from './automation/route-group-dispatcher.js'
+import { InMemoryGroupApprovalRepository, type IGroupApprovalRepository } from './automation/group-approval-repository.js'
 
 export type { EnvironmentDto }
 
@@ -202,6 +206,10 @@ export interface ControlPlaneHostOptions
      *  server always wires it; it is optional here only so existing unit tests construct the host unchanged. It never touches
      *  a human session. */
     Automation?: AutomationGate
+    /** Storage for group approvals (one human approval over a frozen, ordered set of catalogued actions). Used only when
+     *  Automation is set; defaults to an in-memory store so a single-process host and the tests work unchanged. Production
+     *  supplies a persistent (SQL) store so a queued group survives a restart, exactly as the single-approval queue does. */
+    GroupApprovals?: IGroupApprovalRepository
 }
 
 /**
@@ -657,6 +665,18 @@ export class ControlPlaneHost
         if (this.options.Automation !== undefined)
         {
             new AutomationEndpoint(this.options.Automation, { Console: CatalogueConsole.Platform, Resolver: { AppRole: full } }).Register(table)
+            // Group approvals (Lane C2): one human approval over a frozen, ordered set of this console's catalogued
+            // actions, redeemed once to run each in order. The dispatcher runs each item through this same table, as the
+            // service principal, auditing it as agent:<id> with the group id. Approve/refuse are None (human-only); queue
+            // and redeem are the service principal's own, Autonomous — the governance is the group's single approval.
+            const dispatcher = new RouteGroupDispatcher(table, this.audit)
+            const groups = new GroupApprovalGate(
+                this.options.GroupApprovals ?? new InMemoryGroupApprovalRepository(),
+                dispatcher,
+                dispatcher,
+                this.options.Automation,
+                { Console: CatalogueConsole.Platform })
+            new GroupApprovalEndpoint(groups, this.options.Automation, { Console: CatalogueConsole.Platform, Resolver: { AppRole: full } }).Register(table)
         }
         return table
     }
