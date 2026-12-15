@@ -11,10 +11,18 @@
 import ApprovalsPageViewModel from "./approvals-page-view-model.js"
 import ApprovalRowViewModel from "./approvals-page-view-model.js"
 import ApprovalDetailPageViewModel from "./approval-detail-page-view-model.js"
+import GroupRowViewModel from "./group-row-view-model.js"
+import GroupItemRowViewModel from "./group-item-row-view-model.js"
+import GroupApprovalDetailPageViewModel from "./group-approval-detail-page-view-model.js"
 import ApproveApprovalDialogViewModel from "./approve-approval-dialog-view-model.js"
 import RefuseApprovalDialogViewModel from "./refuse-approval-dialog-view-model.js"
 
 resources ApprovalsResources {
+    // The vertical panel the group's ordered actions stack in.
+    ItemsPanelTemplate x:key="GroupItemsPanel" {
+        StackPanel [ Orientation = Vertical ]
+    }
+
     DataTemplate [ DataType = ApprovalsPageViewModel ] {
         DockPanel [ Margin = (24,20,24,20) ] {
             StackPanel [ DockPanel.Dock = Top, Orientation = Vertical, Margin = (0,0,0,16) ] {
@@ -38,6 +46,21 @@ resources ApprovalsResources {
             TextBlock [ DockPanel.Dock = Top, Text = $ErrorText, Foreground = @StateDangerInk,
                         TextWrapping = Wrap, Visibility = $IsError << ToVisibility ]
 
+            // Pending group approvals: one human decision over an ordered set of actions (opened for its detail).
+            StackPanel [ DockPanel.Dock = Top, Orientation = Vertical, Margin = (0,0,0,16), Visibility = $HasGroups << ToVisibility ] {
+                TextBlock [ Text = "Group approvals", Style = @UiLabel, Foreground = @Fg0, Margin = (0,0,0,4) ]
+                TextBlock [ Text = "An agent queued these actions together. Open one to review its actions in order, then approve or refuse the whole group.",
+                            Style = @Body, Foreground = @Fg2, TextWrapping = Wrap, Margin = (0,0,0,8) ]
+                DataGrid [ HorizontalAlignment = Stretch, ItemsSource = $GroupRows ] {
+                    Columns {
+                        DataGridTemplateColumn [ Header = "Group",          MinWidth = 160, CellTemplate = @GroupTitleCell ]
+                        DataGridTextColumn     [ Header = "Submitted (UTC)", MinWidth = 140, BindingPath = "SubmittedLabel" ]
+                        DataGridTextColumn     [ Header = "Expires (UTC)",  MinWidth = 140, BindingPath = "ExpiresLabel" ]
+                        DataGridTextColumn     [ Header = "Status",         MinWidth = 90,  BindingPath = "StatusLabel" ]
+                    }
+                }
+            }
+
             ScrollViewer [ HorizontalScrollEnabled = false, Visibility = $IsPopulated << ToVisibility ] {
                 DataGrid [ HorizontalAlignment = Stretch, ItemsSource = $Rows ] {
                     Columns {
@@ -57,6 +80,89 @@ resources ApprovalsResources {
     DataTemplate x:key="ApprovalActionCell" [ DataType = ApprovalRowViewModel ] {
         Button [ Variant = Ghost, Command = $OpenCommand, HorizontalAlignment = Left ] {
             TextBlock [ Text = $ActionLabel, Style = @UiLabel ]
+        }
+    }
+
+    // The group title opens the group's detail.
+    DataTemplate x:key="GroupTitleCell" [ DataType = GroupRowViewModel ] {
+        Button [ Variant = Ghost, Command = $OpenCommand, HorizontalAlignment = Left ] {
+            TextBlock [ Text = $TitleLabel, Style = @UiLabel ]
+        }
+    }
+
+    // One action of a group, in order: position, console, action, method and path, and the compact target / body summary.
+    DataTemplate x:key="GroupItemRowTemplate" [ DataType = GroupItemRowViewModel ] {
+        Border [ Fill = @Bg1, Stroke = Pen [ Brush = @Border ], Padding = (12,8,12,8), Margin = (0,0,0,6) ] {
+            StackPanel [ Orientation = Vertical ] {
+                StackPanel [ Orientation = Horizontal ] {
+                    TextBlock [ Text = $PositionLabel, Style = @UiLabel, Foreground = @Fg2, Margin = (0,0,10,0) ]
+                    TextBlock [ Text = $ConsoleLabel, Style = @UiCaption, Foreground = @Fg2, Margin = (0,0,10,0), VerticalAlignment = Center ]
+                    TextBlock [ Text = $ActionLabel, Style = @UiLabel, Foreground = @Fg0 ]
+                }
+                TextBlock [ Text = $MethodPathLabel, Style = @Code, Foreground = @Fg0, TextWrapping = Wrap, Margin = (0,4,0,0) ]
+                TextBlock [ Text = $SummaryLabel, Style = @Code, Foreground = @Fg1, TextWrapping = Wrap, Margin = (0,4,0,0) ]
+            }
+        }
+    }
+
+    DataTemplate [ DataType = GroupApprovalDetailPageViewModel ] {
+        DockPanel [ Margin = (24,20,24,20) ] {
+            StackPanel [ DockPanel.Dock = Top, Orientation = Vertical, Margin = (0,0,0,16) ] {
+                Button [ Variant = Ghost, Command = $BackCommand, HorizontalAlignment = Left, Margin = (0,0,0,8) ] {
+                    TextBlock [ Text = "Back" ]
+                }
+                TextBlock [ Text = "Group approval", Style = @H3, Foreground = @Fg0 ]
+                TextBlock [ Text = $StatusLabel, Foreground = @Fg1, Margin = (0,4,0,0) ]
+            }
+
+            TextBlock [ DockPanel.Dock = Top, Text = "Loading the group...", Foreground = @Fg2,
+                        Visibility = $IsLoading << ToVisibility ]
+            TextBlock [ DockPanel.Dock = Top, Text = $ErrorText, Foreground = @StateDangerInk,
+                        TextWrapping = Wrap, Visibility = $IsError << ToVisibility ]
+            TextBlock [ DockPanel.Dock = Top, Text = $CommandErrorText, Foreground = @StateDangerInk, TextWrapping = Wrap,
+                        Margin = (0,0,0,8), Visibility = $CommandErrorText << ToVisibility ]
+
+            // Approve / Refuse the whole group while it is pending (resolvers only).
+            StackPanel [ DockPanel.Dock = Top, Orientation = Horizontal, Margin = (0,0,0,12), Visibility = $ShowsDecision << ToVisibility ] {
+                Button [ Variant = Primary, Command = $ApproveCommand, Margin = (0,0,8,0) ] {
+                    TextBlock [ Text = "Approve group" ]
+                }
+                Button [ Variant = Danger, Command = $RefuseCommand ] {
+                    TextBlock [ Text = "Refuse group" ]
+                }
+            }
+
+            Border [ DockPanel.Dock = Top, Fill = @Bg1, Stroke = Pen [ Brush = @Border ], Padding = (12,10,12,10), Margin = (0,0,0,12),
+                     Visibility = $IsPopulated << ToVisibility ] {
+                StackPanel [ Orientation = Vertical ] {
+                    TextBlock [ Text = "Group id", Style = @UiCaption, Foreground = @Fg2 ]
+                    TextBlock [ Text = $GroupId, Style = @Code, Foreground = @Fg0, TextWrapping = Wrap, Margin = (0,0,0,10) ]
+                    TextBlock [ Text = "Actions", Style = @UiCaption, Foreground = @Fg2 ]
+                    TextBlock [ Text = $ItemCountLabel, Foreground = @Fg0, Margin = (0,0,0,10) ]
+                    TextBlock [ Text = "Submitted (UTC)", Style = @UiCaption, Foreground = @Fg2 ]
+                    TextBlock [ Text = $SubmittedLabel, Style = @Code, Foreground = @Fg0, Margin = (0,0,0,10) ]
+                    TextBlock [ Text = "Expires (UTC)", Style = @UiCaption, Foreground = @Fg2 ]
+                    TextBlock [ Text = $ExpiresLabel, Style = @Code, Foreground = @Fg0 ]
+                }
+            }
+
+            Border [ DockPanel.Dock = Top, Fill = @Bg1, Stroke = Pen [ Brush = @Border ], Padding = (12,10,12,10), Margin = (0,0,0,12),
+                     Visibility = $IsResolved << ToVisibility ] {
+                StackPanel [ Orientation = Vertical ] {
+                    TextBlock [ Text = "Resolved by", Style = @UiCaption, Foreground = @Fg2 ]
+                    TextBlock [ Text = $ResolvedByLabel, Foreground = @Fg0, Margin = (0,0,0,10) ]
+                    TextBlock [ Text = "Resolved at (UTC)", Style = @UiCaption, Foreground = @Fg2 ]
+                    TextBlock [ Text = $ResolvedAtLabel, Style = @Code, Foreground = @Fg0 ]
+                    TextBlock [ Text = "Reason", Style = @UiCaption, Foreground = @Fg2, Margin = (0,10,0,0), Visibility = $HasReason << ToVisibility ]
+                    TextBlock [ Text = $ReasonLabel, Foreground = @Fg0, TextWrapping = Wrap, Visibility = $HasReason << ToVisibility ]
+                }
+            }
+
+            TextBlock [ DockPanel.Dock = Top, Text = "Actions, in the order they will run", Style = @UiCaption, Foreground = @Fg2, Margin = (0,0,0,6),
+                        Visibility = $IsPopulated << ToVisibility ]
+            ScrollViewer [ HorizontalScrollEnabled = false, Visibility = $IsPopulated << ToVisibility ] {
+                ItemsControl [ ItemsSource = $Items, ItemsPanel = @GroupItemsPanel, ItemTemplate = @GroupItemRowTemplate ]
+            }
         }
     }
 

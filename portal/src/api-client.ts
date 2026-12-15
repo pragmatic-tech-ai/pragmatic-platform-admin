@@ -1,7 +1,7 @@
 import { ApiError, AppSessionClient, type FetchFunction } from '@pragmatic-tech-ai/pragmatic-app-shell'
 import { BrowserEventSockets, type IEventSocket, type IEventSocketFactory } from './shell/event-sockets.js'
 import { PlatformShell } from './shell/platform-shell.js'
-import type { HostDto, HostCodeDto, StaffOperatorDto, ClientDto, CreatedTenantDto, EnvironmentDto, HiveDto, FleetHiveDto, ManifestDto, OperatorSummaryDto, GatingDto, SelectionDto, HiveRolloutDto, TenantDto, GraphDto, GraphLoadedDto, PromotionResultDto, ProvisionInputDto, ProvisionResultDto, PolicyDto, ActivityDto, ObservationDto, LedgerDto, HiveBootstrapDto, RolloutRegistrationDto, AgentInstallStatusDto, HiveDeleteOutcomeDto, OwnerPasswordResetDto, HiveConsoleSpecDto, ConsoleInstallStatusDto, ConsoleRemovalDto, InHiveOwnerPasswordDto, ReleaseRefreshDto, TenantEmailDomainsDto, ProvisionRollbackDto, IntentDto, AutomationActionDto, AutomationActionsDto, AutomationPolicyDto, ApprovalDto, ApprovalsDto } from './portal-types.js'
+import type { HostDto, HostCodeDto, StaffOperatorDto, ClientDto, CreatedTenantDto, EnvironmentDto, HiveDto, FleetHiveDto, ManifestDto, OperatorSummaryDto, GatingDto, SelectionDto, HiveRolloutDto, TenantDto, GraphDto, GraphLoadedDto, PromotionResultDto, ProvisionInputDto, ProvisionResultDto, PolicyDto, ActivityDto, ObservationDto, LedgerDto, HiveBootstrapDto, RolloutRegistrationDto, AgentInstallStatusDto, HiveDeleteOutcomeDto, OwnerPasswordResetDto, HiveConsoleSpecDto, ConsoleInstallStatusDto, ConsoleRemovalDto, InHiveOwnerPasswordDto, ReleaseRefreshDto, TenantEmailDomainsDto, ProvisionRollbackDto, IntentDto, AutomationActionDto, AutomationActionsDto, AutomationPolicyDto, ApprovalDto, ApprovalsDto, GroupApprovalDto, GroupApprovalsDto } from './portal-types.js'
 
 // The shell's error type: thrown for every non-2xx control-plane answer, its message the server's error text, its
 // Code the server's machine-readable code and its Body the whole error reply (a provision's rollback).
@@ -141,6 +141,7 @@ export class ControlPlaneClient extends AppSessionClient
     private static readonly AutomationActionsRoute = '/api/automation/actions'
     private static readonly AutomationPolicyRoute = '/api/automation/policy'
     private static readonly ApprovalsRoute = '/api/automation/approvals'
+    private static readonly GroupsRoute = '/api/automation/groups'
     private static readonly ApproveSuffix = '/approve'
     private static readonly RefuseSuffix = '/refuse'
     private static readonly StatusQuery = '?status='
@@ -779,6 +780,36 @@ export class ControlPlaneClient extends AppSessionClient
     public async RefuseApproval(id: string, reason: string): Promise<void>
     {
         await this.Post<unknown>(this.ApprovalRoute(id) + ControlPlaneClient.RefuseSuffix, { [ControlPlaneClient.ReasonKey]: reason })
+    }
+
+    // The group approvals; `status` filters on the derived status (pending | approved | refused | used | expired).
+    public async GroupApprovals(status?: string): Promise<GroupApprovalDto[]>
+    {
+        const route = status === undefined ? ControlPlaneClient.GroupsRoute : ControlPlaneClient.GroupsRoute + ControlPlaneClient.StatusQuery + encodeURIComponent(status)
+        return (await this.Get<GroupApprovalsDto>(route)).groups
+    }
+
+    // One group approval by id.
+    public async GroupApproval(id: string): Promise<GroupApprovalDto>
+    {
+        return await this.Get<GroupApprovalDto>(this.GroupRoute(id))
+    }
+
+    // Approves a pending group as a unit (the human resolver's action).
+    public async ApproveGroup(id: string): Promise<void>
+    {
+        await this.Post<unknown>(this.GroupRoute(id) + ControlPlaneClient.ApproveSuffix)
+    }
+
+    // Refuses a pending group as a unit with a reason (1-500 chars, validated in the dialog).
+    public async RefuseGroup(id: string, reason: string): Promise<void>
+    {
+        await this.Post<unknown>(this.GroupRoute(id) + ControlPlaneClient.RefuseSuffix, { [ControlPlaneClient.ReasonKey]: reason })
+    }
+
+    private GroupRoute(id: string): string
+    {
+        return ControlPlaneClient.GroupsRoute + ControlPlaneClient.PathSeparator + encodeURIComponent(id)
     }
 
     private ApprovalRoute(id: string): string

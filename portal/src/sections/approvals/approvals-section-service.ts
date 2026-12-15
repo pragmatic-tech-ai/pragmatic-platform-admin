@@ -1,12 +1,13 @@
 import { ServiceKey, type IServiceProvider } from '@pragmatic-tech-ai/mural/runtime'
 import { ApiError } from '@pragmatic-tech-ai/pragmatic-app-shell'
-import type { ApprovalDto } from '../../portal-types.js'
+import type { ApprovalDto, GroupApprovalDto } from '../../portal-types.js'
 import { PollScheduling, TimerPollScheduler, type IPollScheduler } from '../../shell/poll-scheduler.js'
 import { DocumentVisibility, PageVisibility, type IPageVisibility } from '../../shell/page-visibility.js'
 import { PortalSectionService } from '../../shell/portal-section-service.js'
 import type { PortalPageViewModel } from '../../shell/portal-page-view-model.js'
 import { ApprovalDetailPageViewModel } from './approval-detail-page-view-model.js'
 import { ApprovalsPageViewModel } from './approvals-page-view-model.js'
+import { GroupApprovalDetailPageViewModel } from './group-approval-detail-page-view-model.js'
 import { PendingApprovalsBadgeViewModel } from './pending-approvals-badge-view-model.js'
 
 // The Approvals rail section (operator.full only): the Supervised approval queue, then one approval's detail. Operators
@@ -58,6 +59,12 @@ export class ApprovalsSectionService extends PortalSectionService
     public OpenApproval(approval: ApprovalDto): void
     {
         this.Present(ApprovalDetailPageViewModel.ForApproval(this.Session, this, approval))
+    }
+
+    // Opens a pending group's detail (its ordered actions, approved or refused as a unit).
+    public OpenGroup(group: GroupApprovalDto): void
+    {
+        this.Present(GroupApprovalDetailPageViewModel.ForGroup(this.Session, this, group))
     }
 
     // An approval link: brings Approvals forward and shows that approval's detail over the list; resolves once the
