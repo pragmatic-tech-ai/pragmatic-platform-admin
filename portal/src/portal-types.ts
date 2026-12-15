@@ -460,3 +460,39 @@ export type ApprovalDto = {
     // The approval's console link (<publicUrl>/?approval=<id>), when the console names its public URL.
     link?: string
 }
+
+// The derived statuses a group approval shows (the single-approval statuses; Pending is the only one that awaits a decision).
+export enum GroupApprovalStatus {
+    Pending = 'pending',
+}
+
+// GET /api/automation/groups[?status=]: the group approvals, wrapped.
+export type GroupApprovalsDto = {
+    groups: GroupApprovalDto[]
+}
+
+// One action of a group approval, in its frozen order (the server's GroupApproval.ToView item: no query, body or digest).
+export type GroupApprovalItemDto = {
+    console: string
+    action: string
+    method: string
+    path: string
+    // Secret-free preview of the request.
+    preview: string
+}
+
+// One group approval, as GET /api/automation/groups[/:id] and the approve / refuse routes return it. `status` is the
+// derived status (pending | approved | refused | used | expired); `count` is items.length.
+export type GroupApprovalDto = {
+    id: string
+    status: string
+    count: number
+    items: GroupApprovalItemDto[]
+    submittedAt: string
+    expiresAt: string
+    resolvedBy?: string
+    resolvedAt?: string
+    reason?: string
+    ticketExpiresAt?: string
+    link?: string
+}

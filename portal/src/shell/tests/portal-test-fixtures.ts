@@ -12,7 +12,7 @@ import { PlatformShell } from '../platform-shell.js'
 import { OperatorContext } from '../../operator-context.js'
 import { AgentInstallState, AgentInstallStep, ConsoleInstallState, ConsoleInstallStep, DomainApprovalState, EmailDomainSource, type AgentInstallStatusDto, type ConsoleInstallStatusDto, type TenantEmailDomainsDto, type ClientEntitlementDto } from '../../portal-types.js'
 import type { IntentDto, ConsoleRemovalDto, HiveConsoleSpecDto, HiveDeleteOutcomeDto, InHiveOwnerPasswordDto, OwnerPasswordResetDto } from '../../portal-types.js'
-import type { ActivityDto, HostCodeDto, HostDto, ClientDto, CreatedTenantDto, FleetHiveDto, GatingDto, HiveBootstrapDto, HiveDto, HiveRolloutDto, LedgerDto, ManifestDto, ObservationDto, OperatorSummaryDto, StaffOperatorDto, PolicyDto, ProvisionInputDto, ProvisionResultDto, ReleaseRefreshDto, SelectionDto, TenantDto, ApprovalDto, AutomationActionDto, AutomationPolicyDto } from '../../portal-types.js'
+import type { ActivityDto, HostCodeDto, HostDto, ClientDto, CreatedTenantDto, FleetHiveDto, GatingDto, HiveBootstrapDto, HiveDto, HiveRolloutDto, LedgerDto, ManifestDto, ObservationDto, OperatorSummaryDto, StaffOperatorDto, PolicyDto, ProvisionInputDto, ProvisionResultDto, ReleaseRefreshDto, SelectionDto, TenantDto, ApprovalDto, GroupApprovalDto, AutomationActionDto, AutomationPolicyDto } from '../../portal-types.js'
 import { DownloadService } from '../download-service.js'
 import { PollScheduling, type IPollScheduler } from '../poll-scheduler.js'
 import { PortalSessionService } from '../portal-session-service.js'
@@ -1097,6 +1097,40 @@ export class FakeControlPlane
             throw this.RefuseFailure
         }
         this.Refused.push([id, reason])
+    }
+
+    public GroupsList: GroupApprovalDto[] = []
+    public readonly GroupApproved: string[] = []
+    public readonly GroupRefused: Array<[string, string]> = []
+    public GroupApproveFailure: Error | undefined
+
+    public async GroupApprovals(status?: string): Promise<GroupApprovalDto[]>
+    {
+        return status === undefined ? this.GroupsList : this.GroupsList.filter(g => g.status === status)
+    }
+
+    public async GroupApproval(id: string): Promise<GroupApprovalDto>
+    {
+        const found = this.GroupsList.find(g => g.id === id)
+        if (found === undefined)
+        {
+            throw new ApiError(ApiError.NotFoundStatus, 'not found')
+        }
+        return found
+    }
+
+    public async ApproveGroup(id: string): Promise<void>
+    {
+        if (this.GroupApproveFailure !== undefined)
+        {
+            throw this.GroupApproveFailure
+        }
+        this.GroupApproved.push(id)
+    }
+
+    public async RefuseGroup(id: string, reason: string): Promise<void>
+    {
+        this.GroupRefused.push([id, reason])
     }
 
     public async AutomationActions(): Promise<AutomationActionDto[]>

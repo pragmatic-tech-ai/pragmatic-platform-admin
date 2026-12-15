@@ -4,11 +4,18 @@ import type { PortalSessionService } from '../../shell/portal-session-service.js
 import { ApproveApprovalDialogViewModel } from './approve-approval-dialog-view-model.js'
 import { RefuseApprovalDialogViewModel } from './refuse-approval-dialog-view-model.js'
 
+// The two decisions an approval kind offers over the control plane (a single approval or a group).
 // Approving or refusing one approval, as the list rows and the detail page both offer it: Approve is one confirmed
 // click, Refuse asks for a reason; each runs the console's existing approve / refuse route under the signed-in
 // resolver's session. A 409 (already resolved or expired elsewhere) becomes the one friendly sentence, after `refresh`
 // re-reads what changed; any other failure is reported as-is. Once a decision was attempted (whatever its outcome;
 // not when the dialog was cancelled) `after` runs, e.g. the header badge's recount.
+export interface ApprovalCalls
+{
+    Approve(id: string): Promise<void>
+    Refuse(id: string, reason: string): Promise<void>
+}
+
 export class ApprovalResolution
 {
     public static readonly AlreadyResolvedMessage = 'This approval was already resolved or expired.'
@@ -16,12 +23,19 @@ export class ApprovalResolution
     private static readonly RefuseTitle = 'Refuse request'
     private static readonly DialogsUnavailableMessage = 'Dialogs are not available yet. Try again once the page has finished loading.'
 
+    private readonly calls: ApprovalCalls
+
     public constructor(
         private readonly session: PortalSessionService,
         private readonly dialogs: () => DialogService | undefined,
         private readonly refresh: () => Promise<void>,
-        private readonly after: () => Promise<void>)
+        private readonly after: () => Promise<void>,
+        calls?: ApprovalCalls)
     {
+        this.calls = calls ?? {
+            Approve: id => this.session.Client.ApproveApproval(id),
+            Refuse: (id, reason) => this.session.Client.RefuseApproval(id, reason),
+        }
     }
 
     // Approves `id` once the operator confirms; true when it was approved.
@@ -32,7 +46,7 @@ export class ApprovalResolution
         {
             return false
         }
-        await this.Decide(() => this.session.Client.ApproveApproval(id))
+        await this.Decide(() => this.calls.Approve(id))
         return true
     }
 
@@ -45,7 +59,7 @@ export class ApprovalResolution
         {
             return false
         }
-        await this.Decide(() => this.session.Client.RefuseApproval(id, reason))
+        await this.Decide(() => this.calls.Refuse(id, reason))
         return true
     }
 

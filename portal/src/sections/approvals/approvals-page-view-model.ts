@@ -3,11 +3,12 @@ import type { IDisposable } from '@pragmatic-tech-ai/todl-runtime'
 import { OptionViewModel } from '@pragmatic-tech-ai/pragmatic-app-shell'
 import { Observable } from '@pragmatic-tech-ai/todl-runtime'
 import { PortalDates } from '../../portal-dates.js'
-import type { ApprovalDto } from '../../portal-types.js'
+import { GroupApprovalStatus, type ApprovalDto, type GroupApprovalDto } from '../../portal-types.js'
 import { PortalPageViewModel } from '../../shell/portal-page-view-model.js'
 import type { PortalSessionService } from '../../shell/portal-session-service.js'
 import { ApprovalResolution } from './approval-resolution.js'
 import type { ApprovalsSectionService } from './approvals-section-service.js'
+import { GroupRowViewModel } from './group-row-view-model.js'
 
 // One approval in the queue: its action, the request it covers, when it was submitted and when it expires. Approve and
 // Refuse are offered only while it is pending and run the page's commands, so the page's lock (another resolve in
@@ -98,12 +99,15 @@ export class ApprovalsPageViewModel extends PortalPageViewModel
     private static readonly PendingStatus = 'pending'
     private static readonly AllValue = ''
     private static readonly AllLabel = 'All'
+    private static readonly HasGroupsProperty = 'HasGroups'
     private static readonly SelectedStatusProperty = 'SelectedStatus'
     private static readonly SelectedStatusOptionProperty = 'SelectedStatusOption'
     private static readonly PollIntervalMs = 5000
     private static readonly FilterStatuses: readonly string[] = ['pending', 'approved', 'refused', 'used', 'expired']
 
     private readonly rows = new ObservableCollection<ApprovalRowViewModel>()
+    private readonly groupRows = new ObservableCollection<GroupRowViewModel>()
+    private readonly openGroupCommand: RelayCommand
     private readonly statusOptions = new ObservableCollection<OptionViewModel<string>>()
     private readonly openCommand: RelayCommand
     private readonly approveCommand: RelayCommand
@@ -123,6 +127,7 @@ export class ApprovalsPageViewModel extends PortalPageViewModel
         }
         this.resolution = new ApprovalResolution(session, () => section.Dialogs, () => this.Refresh(), () => section.Badge.Recount())
         this.openCommand = new RelayCommand(row => this.Open(row))
+        this.openGroupCommand = new RelayCommand(row => this.OpenGroup(row))
         this.approveCommand = this.MutatingCommand(row => this.Approve(row))
         this.refuseCommand = this.MutatingCommand(row => this.Refuse(row))
     }
@@ -130,6 +135,18 @@ export class ApprovalsPageViewModel extends PortalPageViewModel
     public get Rows(): ObservableCollection<ApprovalRowViewModel>
     {
         return this.rows
+    }
+
+    // The pending group approvals (each approved or refused as a unit from its detail), shown above the single approvals.
+    public get GroupRows(): ObservableCollection<GroupRowViewModel>
+    {
+        return this.groupRows
+    }
+
+    // Whether any pending group is listed (shows the groups block).
+    public get HasGroups(): boolean
+    {
+        return this.groupRows.Count > 0
     }
 
     public get StatusOptions(): ObservableCollection<OptionViewModel<string>>
@@ -208,7 +225,37 @@ export class ApprovalsPageViewModel extends PortalPageViewModel
         {
             this.rows.Add(new ApprovalRowViewModel(approval, this.openCommand, this.approveCommand, this.refuseCommand))
         }
-        return this.rows.Count > 0
+        await this.LoadGroups(generation)
+        return this.rows.Count > 0 || this.groupRows.Count > 0
+    }
+
+    // Loads the pending groups beside the approvals. A console without the group routes (or a failed read) leaves the
+    // group list empty rather than failing the approvals list.
+    private async LoadGroups(generation: number): Promise<void>
+    {
+        let groups: readonly GroupApprovalDto[] = []
+        try
+        {
+            groups = await this.Session.Client.GroupApprovals(GroupApprovalStatus.Pending)
+        }
+        catch
+        {
+            groups = []
+        }
+        if (generation !== this.LoadGeneration)
+        {
+            return
+        }
+        const hadGroups = this.HasGroups
+        this.groupRows.Clear()
+        for (const group of groups)
+        {
+            this.groupRows.Add(new GroupRowViewModel(group, this.openGroupCommand))
+        }
+        if (hadGroups !== this.HasGroups)
+        {
+            this.RaisePropertyChanged(ApprovalsPageViewModel.HasGroupsProperty, hadGroups, this.HasGroups)
+        }
     }
 
     protected override OnShown(): void
@@ -231,6 +278,14 @@ export class ApprovalsPageViewModel extends PortalPageViewModel
         const pending = approvals.filter(a => a.status === ApprovalsPageViewModel.PendingStatus)
         const rest = approvals.filter(a => a.status !== ApprovalsPageViewModel.PendingStatus)
         return [...pending, ...rest]
+    }
+
+    private OpenGroup(row: unknown): void
+    {
+        if (row instanceof GroupRowViewModel)
+        {
+            this.section.OpenGroup(row.Group)
+        }
     }
 
     private Open(row: unknown): void
