@@ -422,6 +422,7 @@ export class ControlPlaneHost
     private static readonly NameRequiredMessage = 'name (string) is required'
     private static readonly BodyObjectMessage = 'Request body must be a JSON object'
     private static readonly BadJsonMessage = 'Request body must be valid JSON'
+    private static readonly Utf8: BufferEncoding = 'utf8'
     // Statuses.
     private static readonly StatusOk = 200
     private static readonly StatusCreated = 201
@@ -2001,7 +2002,10 @@ export class ControlPlaneHost
     private async ReadJsonObject(ctx: RequestContext): Promise<Record<string, unknown> | undefined>
     {
         const C = ControlPlaneHost
-        const raw = await JsonApi.ReadText(ctx.Request, ctx.BodyLimit)
+        // A service-principal (automation) request has its body pre-read into ctx.Body by the host to compute the approval
+        // digest, which drains ctx.Request; reading the drained stream again never ends and hangs to the caller's deadline.
+        // So read the pre-buffered body when it is present, and read the stream only when it was not buffered (a human session).
+        const raw = ctx.Body !== undefined ? ctx.Body.toString(C.Utf8) : await JsonApi.ReadText(ctx.Request, ctx.BodyLimit)
         let body: unknown
         try
         {

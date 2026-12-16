@@ -12,7 +12,13 @@ import type { IEnvironmentService, IGraphService } from '../tenant-plane/index.j
 import { ControlPlaneHost, type ControlPlaneHostOptions } from '../control-plane-host.js'
 import { OperatorRole, type IOperatorIdentity, type OperatorPrincipal, type OperatorSummary } from '../operator-identity.js'
 import { OperatorRoleClaims, OperatorSessions } from '../operator-sessions.js'
-import type { PlatformDirectory } from '../platform-directory.js'
+import { PlatformDirectory } from '../platform-directory.js'
+import { ClientRegistry } from '../client-registry.js'
+import { TenantRegistry } from '../tenant-registry.js'
+import { HiveRegistry } from '../hive-registry.js'
+import { FakeProvisioning } from './fake-provisioning.js'
+import { TestEntitlements } from './test-entitlements.js'
+import type { OperatorEntitlementGate } from '../entitlements/operator-entitlement-gate.js'
 import type { PlatformDeploymentRegistry } from '../platform-deployment-registry.js'
 import type { TenantProvisioningService } from '../tenant-provisioning-service.js'
 import type { HiveObservationRegistry } from '../hive-observation-record.js'
@@ -23,6 +29,14 @@ interface Reply
 {
     status: number
     body: string
+}
+
+/** Optional real wiring for the create path: a service-principal body round-trip needs a working directory, provisioning and gate. */
+interface FixtureWiring
+{
+    Directory?: PlatformDirectory
+    Provisioning?: TenantProvisioningService
+    Entitlements?: OperatorEntitlementGate
 }
 
 class StubOperator implements IOperatorIdentity
@@ -77,7 +91,7 @@ class Fixture
     public Host!: ControlPlaneHost
     private port = 0
 
-    public static async Start(gateOptions?: AutomationGateOptions): Promise<Fixture>
+    public static async Start(gateOptions?: AutomationGateOptions, wiring?: FixtureWiring): Promise<Fixture>
     {
         const F = new Fixture()
         F.Idp = await FakeOidcIdp.Create('https://login.dev.test/realms/staff')
@@ -88,8 +102,10 @@ class Fixture
         const releases = { Refresh: async () => ({ importedVersions: [], registry: 'stub' }) } as unknown as ControlPlaneHostOptions['Releases']
         F.Host = new ControlPlaneHost({
             Service: service, Graphs: {} as IGraphService, Operator: new StubOperator(), Sessions: F.Sessions,
-            Directory: {} as PlatformDirectory, Deployments: {} as PlatformDeploymentRegistry, Provisioning: {} as TenantProvisioningService, Observations: {} as HiveObservationRegistry,
+            Directory: wiring?.Directory ?? ({} as PlatformDirectory), Deployments: {} as PlatformDeploymentRegistry,
+            Provisioning: wiring?.Provisioning ?? ({} as TenantProvisioningService), Observations: {} as HiveObservationRegistry,
             Audit: F.Audit, ServiceBearer: bearer, Releases: releases,
+            ...(wiring?.Entitlements === undefined ? {} : { Entitlements: wiring.Entitlements }),
             Automation: new AutomationGate(new InMemoryAutomationPolicyRepository(), new InMemoryApprovalRepository(), undefined, gateOptions),
         })
         await F.Host.Listen(0, Fixture.Loopback)
@@ -285,6 +301,54 @@ describe('platform-admin automation model (service principal end-to-end)', () =>
         const preview = (JSON.parse(view.body) as { preview: string }).preview
         assert.doesNotMatch(preview, /super-secret-ref/, 'the nested credential reference is never in the preview')
         assert.match(preview, /\[sensitive\]/, 'the hive field is masked')
+    })
+})
+
+describe('platform-admin automation — a supervised, body-bearing action redeemed by the agent round-trips its body (regression: it must not hang on a drained request stream)', () =>
+{
+    const C = Fixture
+    const TenantsPath = '/api/tenants'
+    const ClientId = 'acme'
+    let F: Fixture
+    let parent: string
+
+    beforeEach(async () =>
+    {
+        parent = mkdtempSync(join(tmpdir(), 'cp-automation-create-'))
+        const directory = new PlatformDirectory(
+            new ClientRegistry(join(parent, 'clients.json')),
+            new TenantRegistry(join(parent, 'tenants.json')),
+            new HiveRegistry(join(parent, 'hives.json')),
+            { List: () => [] })
+        await directory.Load()
+        await directory.RecordClient({ id: ClientId, displayName: 'Acme' })
+        F = await Fixture.Start(undefined, { Directory: directory, Provisioning: new FakeProvisioning(directory).AsService(), Entitlements: TestEntitlements.Gate(directory) })
+    })
+
+    afterEach(async () =>
+    {
+        await F.Stop()
+        rmSync(parent, { recursive: true, force: true })
+    })
+
+    it('redeems the create and echoes the posted body instead of hanging', { timeout: 10000 }, async () =>
+    {
+        // The agent queues a supervised create carrying a body; the gate buffers that body (to compute the approval digest),
+        // which drains the request stream. On redeem the handler must read the buffered body — before the fix it re-read the
+        // already-drained stream, which never ends, so the request hung to the caller's ~300s deadline (this test's timeout).
+        const body = { id: 'acme-prod', clientId: ClientId, displayName: 'Acme Prod', ownerEmail: 'owner@acme.test' }
+        const queued = await F.Send('POST', TenantsPath, await F.Bearer(), body)
+        assert.equal(queued.status, 202, 'a supervised create queues for approval')
+        const approval = (JSON.parse(queued.body) as { approval: { id: string } }).approval
+
+        const approved = await F.Send('POST', C.ApprovalsPath + approval.id + C.ApproveSuffix, await F.Cookie())
+        assert.ok(approved.status >= 200 && approved.status < 300, 'the human approves the queued create')
+
+        const redeemed = await F.Send('POST', TenantsPath, { ...await F.Bearer(), [C.ApprovalHeader]: approval.id }, body)
+        assert.equal(redeemed.status, 201, 'the redeemed create runs to completion instead of hanging')
+        const created = JSON.parse(redeemed.body) as { id: string, displayName: string }
+        assert.equal(created.id, 'acme-prod', 'the created tenant id comes from the posted body')
+        assert.equal(created.displayName, 'Acme Prod', 'the display name comes from the posted body')
     })
 })
 
