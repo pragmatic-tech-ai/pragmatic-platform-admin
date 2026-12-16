@@ -71,6 +71,15 @@ export class PlatformAdminDatabase
 {
     public static readonly UrlFileEnvVar = 'PRAGMATIC_ADMIN_DATABASE_URL_FILE'
     private static readonly ApplicationName = 'pragmatic-platform-admin'
+    /** Bounds any single admin query (server- and client-side): a stalled or silently-dropped Postgres connection fails
+     *  fast with a real error instead of hanging until the caller's ~300s timeout (which is what silently burned tenant
+     *  creates). Generous — well above any admin query or boot migration at this scale, well under the edge/client
+     *  deadline. */
+    private static readonly StatementTimeoutMs = 30000
+    /** Bounds establishing a new connection to Postgres. */
+    private static readonly ConnectionTimeoutMs = 10000
+    /** First TCP keepalive probe delay, so a dropped connection is detected rather than reused for a hanging query. */
+    private static readonly KeepAliveInitialDelayMs = 10000
     /** The sealed-secret scope of the co-hosted tenant plane (the operator identity seals under `control-plane`). */
     public static readonly TenantPlaneSecretScope = 'tenant-admin'
     private static readonly SecretKeyId = 'master'
@@ -87,7 +96,14 @@ export class PlatformAdminDatabase
         {
             throw new PlatformAdminDatabaseMissingError()
         }
-        const pool = await new PostgresPoolFactory({ UrlFile: urlFile, ApplicationName: PlatformAdminDatabase.ApplicationName }).Create()
+        const pool = await new PostgresPoolFactory({
+            UrlFile: urlFile,
+            ApplicationName: PlatformAdminDatabase.ApplicationName,
+            StatementTimeoutMs: PlatformAdminDatabase.StatementTimeoutMs,
+            ConnectionTimeoutMs: PlatformAdminDatabase.ConnectionTimeoutMs,
+            KeepAlive: true,
+            KeepAliveInitialDelayMs: PlatformAdminDatabase.KeepAliveInitialDelayMs,
+        }).Create()
         const session = new PgSession(pool)
         return new PlatformAdminDatabase(session, session)
     }
