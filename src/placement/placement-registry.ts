@@ -107,6 +107,16 @@ export class PlacementRegistry implements IHiveReservations
         return this.store.List().filter(record => record.tenantId === tenantId && record.hiveId === undefined && PlacementRegistry.Reserving.has(record.state)).length
     }
 
+    /**
+     * The tenant's live placements (requested, scheduled or placed — whether or not a hive has enrolled from them yet),
+     * of any of the tenant's clients. An operator placement reuses one of these rather than minting a duplicate; a
+     * failed, cancelled or removed placement is not live and does not count.
+     */
+    public LiveFor(tenantId: string): readonly PlacementRecord[]
+    {
+        return this.store.List().filter(record => record.tenantId === tenantId && PlacementRegistry.Reserving.has(record.state))
+    }
+
     /** The placements waiting for a host. */
     public Requested(): readonly PlacementRecord[]
     {
