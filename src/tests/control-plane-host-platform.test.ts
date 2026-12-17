@@ -231,6 +231,23 @@ describe('ControlPlaneHost platform routes', () =>
         assert.equal(JSON.parse((await Harness.Send(host, 'GET', '/api/clients/acme')).body).entitlement, undefined)
     })
 
+    it('the tenant view shows the tenant plan, its own state and its hives/verified-domains budget, never a price', async () =>
+    {
+        statements.State('acme', { Limits: { 'tenants': 5 } })
+        assert.equal((await Harness.Send(host, 'POST', '/api/tenants', { id: 't1', clientId: 'acme', displayName: 'T', ownerEmail: 'o@x.test' })).status, 201)
+        statements.TenantState('t1', { State: EntitlementState.Suspended, Limits: { 'hives': 2, 'verified-domains': 4 } })
+        const one = JSON.parse((await Harness.Send(host, 'GET', '/api/tenants/t1')).body)
+        // The tenant summary carries its plan, its own state and its budget; a plan belongs to the tenant, not the client.
+        assert.deepEqual(Object.keys(one.entitlement).sort(), ['issuedAt', 'limits', 'planId', 'state', 'version'])
+        assert.equal(one.entitlement.planId, EntitlementSamples.PlanId)
+        assert.equal(one.entitlement.state, EntitlementState.Suspended)
+        assert.deepEqual(one.entitlement.limits, { 'hives': 2, 'verified-domains': 4 })
+        assert.ok(!/price|amount|currency|paddle|subscription/i.test(JSON.stringify(one)))
+        assert.deepEqual(JSON.parse((await Harness.Send(host, 'GET', '/api/tenants')).body).find((t: { id: string }) => t.id === 't1').entitlement, one.entitlement)
+        statements.TenantState('t1', undefined)
+        assert.equal(JSON.parse((await Harness.Send(host, 'GET', '/api/tenants/t1')).body).entitlement, undefined)
+    })
+
     it('an operator creating a tenant or a hive for a client at its limit is refused with not-entitled limit-reached', async () =>
     {
         statements.State('acme', { Limits: { 'tenants': 1, 'hives': 0 } })

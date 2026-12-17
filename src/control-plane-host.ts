@@ -54,7 +54,7 @@ import type { ReleaseRefreshResult } from './release/release-catalog.js'
 import { ControlPlaneProblems } from './control-plane-problems.js'
 import { ClientRecords, type ClientRecord } from './platform-records.js'
 import { EntitledOperation } from '@pragmatic-tech-ai/pragmatic-entitlements-contract'
-import { OperatorEntitlementGate, type ClientEntitlementSummary } from './entitlements/operator-entitlement-gate.js'
+import { OperatorEntitlementGate, type ClientEntitlementSummary, type TenantEntitlementSummary } from './entitlements/operator-entitlement-gate.js'
 import { GroupApprovalGate } from './automation/group-approval-gate.js'
 import { GroupApprovalEndpoint } from './automation/group-approval-endpoint.js'
 import { RouteGroupDispatcher } from './automation/route-group-dispatcher.js'
@@ -75,6 +75,8 @@ export type TenantDto =
     createdAt: string
     ownerEmail?: string
     ownerPrincipalId?: string
+    /** The tenant's statement summary (its plan, state and budget); absent until a tenant-scope statement arrives. */
+    entitlement?: TenantEntitlementSummary
 }
 export type HiveDto = HiveRecord
 
@@ -1538,7 +1540,7 @@ export class ControlPlaneHost
             case PlatformResource.Clients:
                 return await Promise.all(directory.ListClients().map(client => this.ClientDtoOf(client)))
             case PlatformResource.Tenants:
-                return directory.ListTenants().map(t => ControlPlaneHost.ToTenantDto(t))
+                return await Promise.all(directory.ListTenants().map(t => this.TenantDtoOf(t)))
             default:
                 return directory.ListHives()
         }
@@ -1566,6 +1568,15 @@ export class ControlPlaneHost
     private static ToTenantDto(record: TenantRecord): TenantDto
     {
         return { id: record.id, clientId: record.clientId, displayName: record.displayName, createdAt: record.createdAt, ownerEmail: record.ownerEmail, ownerPrincipalId: record.ownerPrincipalId }
+    }
+
+    /** The tenant's HTTP shape with its statement's summary (its plan, state and budget), absent until a tenant-scope
+     *  statement arrives. */
+    private async TenantDtoOf(record: TenantRecord): Promise<TenantDto>
+    {
+        const dto = ControlPlaneHost.ToTenantDto(record)
+        const summary = await this.entitlements.TenantSummary(record.id)
+        return summary === undefined ? dto : { ...dto, entitlement: summary }
     }
 
     /** The client record with its statement's summary. */
@@ -1600,7 +1611,7 @@ export class ControlPlaneHost
             case PlatformResource.Tenants:
             {
                 const tenant = directory.GetTenant(id)
-                return tenant === undefined ? undefined : ControlPlaneHost.ToTenantDto(tenant)
+                return tenant === undefined ? undefined : await this.TenantDtoOf(tenant)
             }
             default:
                 return directory.GetHive(id)

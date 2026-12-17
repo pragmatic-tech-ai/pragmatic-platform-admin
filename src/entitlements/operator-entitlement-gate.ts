@@ -1,4 +1,4 @@
-import { EntitledOperations, EntitlementDecision, EntitlementScope, EntitlementState } from '@pragmatic-tech-ai/pragmatic-entitlements-contract'
+import { EntitledOperations, EntitlementDecision, EntitlementScope, EntitlementState, TenantEntitlementStatement } from '@pragmatic-tech-ai/pragmatic-entitlements-contract'
 import type { EntitledOperation, EntitlementStatement } from '@pragmatic-tech-ai/pragmatic-entitlements-contract'
 import { CustomerApiError, CustomerErrorCode, CustomerErrorCodes } from '@pragmatic-tech-ai/pragmatic-customer-api-contract'
 import { ClientLock } from '../customer/client-lock.js'
@@ -14,6 +14,16 @@ export type ClientEntitlementSummary = {
     version: number
     issuedAt: string
     admins: Array<{ issuer: string; subject: string; email: string }>
+}
+
+/** What the operator's tenant view shows of a tenant's statement: its plan, its own state and its
+ *  `hives`/`verified-domains` budget (never a price). */
+export type TenantEntitlementSummary = {
+    planId: string
+    state: string
+    limits: Record<string, number>
+    version: number
+    issuedAt: string
 }
 
 /** Which client and, for tenant-scope operations, which tenant an operator's gated work is for. */
@@ -97,6 +107,14 @@ export class OperatorEntitlementGate
     {
         const statement = await this.clientStatements?.Current(clientId)
         return statement === undefined ? undefined : OperatorEntitlementGate.SummaryOf(statement)
+    }
+
+    /** The tenant's statement summary for the operator (its plan, state and budget), or undefined when the console
+     *  holds none (an unentitled tenant). */
+    public async TenantSummary(tenantId: string): Promise<TenantEntitlementSummary | undefined>
+    {
+        const statement = await this.tenantStatements?.CurrentTenant(tenantId)
+        return statement === undefined ? undefined : OperatorEntitlementGate.TenantSummaryOf(statement)
     }
 
     /** The tenant id a tenant-scope operation needs, or undefined when none of the operations is tenant-scope. */
@@ -186,6 +204,17 @@ export class OperatorEntitlementGate
             version: statement.Version,
             issuedAt: statement.IssuedAt.toISOString(),
             admins: statement.Admins.map(admin => ({ issuer: admin.Issuer, subject: admin.Subject, email: admin.Email })),
+        }
+    }
+
+    private static TenantSummaryOf(statement: EntitlementStatement): TenantEntitlementSummary
+    {
+        return {
+            planId: statement instanceof TenantEntitlementStatement ? statement.PlanId : '',
+            state: statement.State,
+            limits: statement.Limits.ToJson(),
+            version: statement.Version,
+            issuedAt: statement.IssuedAt.toISOString(),
         }
     }
 }

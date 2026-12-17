@@ -105,16 +105,16 @@ describe('Clients section', () =>
         assert.match(detail.ErrorText, /nobody/)
     })
 
-    it('ClientsViewModel shows Suspended for a suspended statement, its plan, limits and version, and No statement without one', async () =>
+    it('ClientsViewModel shows Suspended for a suspended statement, its tenant cap, limits and version, and No statement without one', async () =>
     {
         const api = new FakeControlPlane()
             .WithClient('acme', 'Acme', ClientsCases.Statement(ClientEntitlementState.Suspended))
             .WithClient('globex', 'Globex', ClientsCases.Statement(ClientEntitlementState.Active))
             .WithClient('initech', 'Initech')
         const rows = new ClientsViewModel(await api.ListClients(), [], []).Rows
-        assert.deepEqual(rows.map(r => [r.id, r.planLabel, r.stateLabel, r.limitsLabel, r.versionLabel]), [
-            ['acme', 'starter', ClientsViewModel.SuspendedLabel, 'tenants 1, hives 2', 'v3'],
-            ['globex', 'starter', ClientsViewModel.ActiveLabel, 'tenants 1, hives 2', 'v3'],
+        assert.deepEqual(rows.map(r => [r.id, r.capLabel, r.stateLabel, r.limitsLabel, r.versionLabel]), [
+            ['acme', '2', ClientsViewModel.SuspendedLabel, 'tenants 2', 'v3'],
+            ['globex', '2', ClientsViewModel.ActiveLabel, 'tenants 2', 'v3'],
             ['initech', ClientsViewModel.NoneLabel, ClientsViewModel.NoStatementLabel, ClientsViewModel.NoneLabel, ClientsViewModel.NoneLabel],
         ])
     })
@@ -124,22 +124,22 @@ describe('Clients section', () =>
         const fx = new ClientsFixture(new FakeControlPlane().WithClient('acme', 'Acme', ClientsCases.Statement(ClientEntitlementState.Suspended)))
         const list = await fx.List()
         const row = list.Rows.Get(0)
-        assert.deepEqual([row?.PlanLabel, row?.StateLabel, row?.LimitsLabel, row?.VersionLabel], ['starter', ClientsViewModel.SuspendedLabel, 'tenants 1, hives 2', 'v3'])
+        assert.deepEqual([row?.CapLabel, row?.StateLabel, row?.LimitsLabel, row?.VersionLabel], ['2', ClientsViewModel.SuspendedLabel, 'tenants 2', 'v3'])
         assert.equal('NewCommand' in list, false)
         const detail = await fx.Detail('acme')
-        assert.deepEqual([detail.PlanLabel, detail.StateLabel, detail.LimitsLabel, detail.VersionLabel, detail.AdminsLabel],
-            ['starter', ClientsViewModel.SuspendedLabel, 'tenants 1, hives 2', 'v3', 'admin@acme.test'])
+        assert.deepEqual([detail.CapLabel, detail.StateLabel, detail.LimitsLabel, detail.VersionLabel, detail.AdminsLabel],
+            ['2', ClientsViewModel.SuspendedLabel, 'tenants 2', 'v3', 'admin@acme.test'])
         assert.equal('DeleteCommand' in detail, false)
     })
 })
 
-// Statements for the clients views.
+// Statements for the clients views. A client statement carries the client-wide tenant cap (never a plan).
 class ClientsCases
 {
     public static Statement(state: ClientEntitlementState): ClientEntitlementDto
     {
         return {
-            planId: 'starter', state, limits: { 'tenants': 1, 'hives': 2 }, version: 3, issuedAt: '2026-11-20T10:00:00.000Z',
+            state, limits: { 'tenants': 2 }, version: 3, issuedAt: '2026-11-20T10:00:00.000Z',
             admins: [{ issuer: 'https://login.example.test/realms/central', subject: 'sub-1', email: 'admin@acme.test' }],
         }
     }

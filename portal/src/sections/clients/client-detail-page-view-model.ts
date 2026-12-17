@@ -49,6 +49,18 @@ export class ClientTenantRowViewModel extends Observable
     {
         return String(this.hive?.environments.length ?? 0)
     }
+
+    /** The tenant's plan, from its own tenant-scope statement (a client has no plan). */
+    public get PlanLabel(): string
+    {
+        return this.tenant.entitlement?.planId ?? ClientTenantRowViewModel.NoneLabel
+    }
+
+    /** The tenant's own entitlement state (a client-level suspend cascades to every tenant). */
+    public get StateLabel(): string
+    {
+        return ClientsViewModel.StateLabel(this.tenant.entitlement)
+    }
 }
 
 // A client's detail: what the clients ledger states of it (plan, state, limits, statement version, customer admins;
@@ -61,7 +73,7 @@ export class ClientDetailPageViewModel extends PortalPageViewModel
     private static readonly VersionPrefix = 'v'
     private static readonly ClientProperty = 'Client'
     private static readonly DisplayNameProperty = 'DisplayName'
-    private static readonly PlanLabelProperty = 'PlanLabel'
+    private static readonly CapLabelProperty = 'CapLabel'
     private static readonly StateLabelProperty = 'StateLabel'
     private static readonly LimitsLabelProperty = 'LimitsLabel'
     private static readonly VersionLabelProperty = 'VersionLabel'
@@ -83,9 +95,10 @@ export class ClientDetailPageViewModel extends PortalPageViewModel
         return this.client?.displayName ?? this.Id
     }
 
-    public get PlanLabel(): string
+    /** The client-wide `tenants` cap (a client has no plan; its plan lives on each tenant). */
+    public get CapLabel(): string
     {
-        return this.client?.entitlement?.planId ?? ClientsViewModel.NoneLabel
+        return ClientsViewModel.CapLabel(this.client?.entitlement)
     }
 
     public get StateLabel(): string
@@ -158,7 +171,7 @@ export class ClientDetailPageViewModel extends PortalPageViewModel
     {
         const D = ClientDetailPageViewModel
         const oldName = this.DisplayName
-        const oldPlan = this.PlanLabel
+        const oldCap = this.CapLabel
         const oldState = this.StateLabel
         const oldLimits = this.LimitsLabel
         const oldVersion = this.VersionLabel
@@ -180,7 +193,7 @@ export class ClientDetailPageViewModel extends PortalPageViewModel
         }
         this.RaisePropertyChanged(ClientDetailPageViewModel.ClientProperty, old, client)
         this.RaisePropertyChanged(ClientDetailPageViewModel.DisplayNameProperty, oldName, this.DisplayName)
-        this.RaisePropertyChanged(D.PlanLabelProperty, oldPlan, this.PlanLabel)
+        this.RaisePropertyChanged(D.CapLabelProperty, oldCap, this.CapLabel)
         this.RaisePropertyChanged(D.StateLabelProperty, oldState, this.StateLabel)
         this.RaisePropertyChanged(D.LimitsLabelProperty, oldLimits, this.LimitsLabel)
         this.RaisePropertyChanged(D.VersionLabelProperty, oldVersion, this.VersionLabel)

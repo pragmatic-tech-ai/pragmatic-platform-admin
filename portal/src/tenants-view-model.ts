@@ -1,5 +1,6 @@
 import { Observable } from '@pragmatic-tech-ai/todl-runtime'
 import type { ClientDto, FleetHiveDto, TenantDto } from './portal-types.js'
+import { ClientsViewModel } from './clients-view-model.js'
 import { FleetConnection, FleetViewModel } from './fleet-view-model.js'
 import type { FleetRow } from './fleet-view-model.js'
 
@@ -9,6 +10,8 @@ export interface TenantListRow
     displayName: string
     clientId: string
     clientName: string
+    planLabel: string
+    stateLabel: string
     hiveName: string
     connection: FleetConnection
     lastSeenLabel: string
@@ -80,6 +83,8 @@ export class TenantsViewModel extends Observable
             displayName: t.displayName,
             clientId: t.clientId,
             clientName: clientNames.get(t.clientId) ?? TenantsViewModel.UnknownClientLabel,
+            planLabel: t.entitlement?.planId ?? ClientsViewModel.NoneLabel,
+            stateLabel: ClientsViewModel.StateLabel(t.entitlement),
             hiveName: hive === undefined ? TenantsViewModel.NoHiveLabel : hive.displayName,
             connection: fleetRow === undefined ? FleetConnection.Awaiting : fleetRow.connection,
             lastSeenLabel: fleetRow === undefined ? TenantsViewModel.NoHiveConnectionLabel : fleetRow.lastSeenLabel,

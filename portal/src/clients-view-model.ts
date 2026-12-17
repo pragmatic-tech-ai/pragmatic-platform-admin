@@ -1,12 +1,12 @@
 import { Observable } from '@pragmatic-tech-ai/todl-runtime'
-import { ClientEntitlementState, type ClientDto, type ClientEntitlementDto, type FleetHiveDto, type TenantDto } from './portal-types.js'
+import { ClientEntitlementState, type ClientDto, type FleetHiveDto, type TenantDto } from './portal-types.js'
 import { FleetConnection, FleetViewModel } from './fleet-view-model.js'
 
 export interface ClientListRow
 {
     id: string
     displayName: string
-    planLabel: string
+    capLabel: string
     stateLabel: string
     limitsLabel: string
     versionLabel: string
@@ -28,6 +28,7 @@ export class ClientsViewModel extends Observable
     private static readonly LimitSeparator = ', '
     private static readonly LimitNameSeparator = ' '
     private static readonly VersionPrefix = 'v'
+    private static readonly TenantsLimitName = 'tenants'
 
     private static readonly NoHivesLabel = 'No hives'
     private static readonly SummarySeparator = ', '
@@ -83,7 +84,7 @@ export class ClientsViewModel extends Observable
         return {
             id: c.id,
             displayName: c.displayName,
-            planLabel: c.entitlement?.planId ?? ClientsViewModel.NoneLabel,
+            capLabel: ClientsViewModel.CapLabel(c.entitlement),
             stateLabel: ClientsViewModel.StateLabel(c.entitlement),
             limitsLabel: ClientsViewModel.LimitsLabel(c.entitlement),
             versionLabel: c.entitlement === undefined ? ClientsViewModel.NoneLabel : ClientsViewModel.VersionPrefix + String(c.entitlement.version),
@@ -94,8 +95,18 @@ export class ClientsViewModel extends Observable
         }
     }
 
-    /** Active or Suspended; a client the console holds no statement for allows nothing. */
-    public static StateLabel(entitlement: ClientEntitlementDto | undefined): string
+    /** The client-wide `tenants` cap; a client the console holds no statement for, or whose statement names no cap,
+     *  allows no tenants. Reused for both the list row and the client detail page. */
+    public static CapLabel(entitlement: { limits: Record<string, number> } | undefined): string
+    {
+        const C = ClientsViewModel
+        const cap = entitlement?.limits[C.TenantsLimitName]
+        return cap === undefined ? C.NoneLabel : String(cap)
+    }
+
+    /** Active or Suspended; a subject the console holds no statement for allows nothing. Reused for client and tenant
+     *  statements (both carry a state field). */
+    public static StateLabel(entitlement: { state: ClientEntitlementState | string } | undefined): string
     {
         const C = ClientsViewModel
         if (entitlement === undefined)
@@ -109,8 +120,9 @@ export class ClientsViewModel extends Observable
         return entitlement.state === ClientEntitlementState.Suspended ? C.SuspendedLabel : entitlement.state
     }
 
-    /** `tenants 1, hives 3`: the plan's named limits (an absent limit allows nothing). */
-    public static LimitsLabel(entitlement: ClientEntitlementDto | undefined): string
+    /** `tenants 1, hives 3`: the statement's named limits (an absent limit allows nothing). Reused for client and
+     *  tenant statements. */
+    public static LimitsLabel(entitlement: { limits: Record<string, number> } | undefined): string
     {
         const C = ClientsViewModel
         const entries = Object.entries(entitlement?.limits ?? {})
