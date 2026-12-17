@@ -1768,7 +1768,7 @@ export class ControlPlaneHost
                 return
             }
             const clientId = body.clientId as string
-            const { record, ownerPassword } = await this.entitlements.Run(clientId, [EntitledOperation.CreateTenant],
+            const { record, ownerPassword } = await this.entitlements.Run({ ClientId: clientId }, [EntitledOperation.CreateTenant],
                 () => this.options.Provisioning.Provision({ id, clientId, displayName, ownerEmail: body.ownerEmail as string, createdBy: ControlPlaneHost.OperatorKeyOf(ctx) }))
             // The one-time Owner password is revealed exactly once here; never logged or stored.
             CacheControl.NoStore(ctx.Response)
@@ -1806,8 +1806,9 @@ export class ControlPlaneHost
             const tenantId = body.tenantId as string
             const create = (): Promise<HiveDto> => directory.CreateHive({ id, tenantId, displayName, cluster, registry, trustRootRef: body.trustRootRef as string | undefined })
             const tenant = directory.GetTenant(tenantId)
-            // An unknown tenant is the directory's own refusal (404); a known one's client must be entitled to another hive.
-            created = tenant === undefined ? await create() : await this.entitlements.Run(tenant.clientId, [EntitledOperation.EnrolHive], create)
+            // An unknown tenant is the directory's own refusal (404); a known one's own plan must allow another hive, and
+            // its client must not be suspended (the client-level hold cascades).
+            created = tenant === undefined ? await create() : await this.entitlements.Run({ ClientId: tenant.clientId, TenantId: tenantId }, [EntitledOperation.EnrolHive], create)
         }
         ctx.WriteJson(C.StatusCreated, created)
     }

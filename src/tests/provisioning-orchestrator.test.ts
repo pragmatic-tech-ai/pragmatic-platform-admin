@@ -269,16 +269,19 @@ test('a failing DeleteTenant during rollback is reported in residue (with idp-re
 
 test('a client at its tenant or hive limit, or without a statement, is refused not-entitled with zero writes', async () =>
 {
-    const cases: ReadonlyArray<readonly [Record<string, number> | undefined, NotEntitledReason]> = [
-        [{ 'tenants': 0, 'hives': 5 }, NotEntitledReason.LimitReached],
-        [{ 'tenants': 5, 'hives': 0 }, NotEntitledReason.LimitReached],
-        [{ 'tenants': 5 }, NotEntitledReason.NotInPlan],
-        [undefined, NotEntitledReason.NotInPlan],
+    // create-tenant is gated against the client cap (client scope); enrol-hive against the new tenant own plan (tenant
+    // scope). Each case states the client statement and, where the refusal is the tenant's, the tenant statement for t1.
+    const cases: ReadonlyArray<{ client?: Record<string, number>; tenant?: Record<string, number>; reason: NotEntitledReason }> = [
+        { client: { 'tenants': 0, 'hives': 5 }, reason: NotEntitledReason.LimitReached },
+        { client: undefined, reason: NotEntitledReason.NotInPlan },
+        { client: { 'tenants': 5 }, tenant: { 'hives': 0 }, reason: NotEntitledReason.LimitReached },
+        { client: { 'tenants': 5 }, tenant: { 'tenants': 5 }, reason: NotEntitledReason.NotInPlan },
     ]
-    for (const [limits, reason] of cases)
+    for (const { client, tenant, reason } of cases)
     {
         const f = await OrchestratorFixture.Create()
-        f.statements.State('c1', limits === undefined ? undefined : { Limits: limits })
+        f.statements.State('c1', client === undefined ? undefined : { Limits: client })
+        f.statements.TenantState('t1', tenant === undefined ? undefined : { Limits: tenant })
         await assert.rejects(() => f.orchestrator.Provision(OrchestratorFixture.Input()), (e: unknown) => e instanceof CustomerApiError && e.Reason === reason)
         f.AssertStoresEmpty()
         assert.equal(f.provisioning.Calls.length, 0)

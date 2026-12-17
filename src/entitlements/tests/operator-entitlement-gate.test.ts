@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { EntitledOperation } from '@pragmatic-tech-ai/pragmatic-entitlements-contract'
+import { EntitledOperation, EntitlementState } from '@pragmatic-tech-ai/pragmatic-entitlements-contract'
 import { CustomerApiError, CustomerErrorCode, NotEntitledReason } from '@pragmatic-tech-ai/pragmatic-customer-api-contract'
 import { ClientLock } from '../../customer/client-lock.js'
 import { ClientUsage } from '../../customer/client-usage.js'
@@ -11,6 +11,7 @@ import { ClientRegistry } from '../../client-registry.js'
 import { HiveRegistry } from '../../hive-registry.js'
 import { PlatformDirectory } from '../../platform-directory.js'
 import { TenantRegistry } from '../../tenant-registry.js'
+import { HiveBackend, InfraMode } from '../../tenant-plane/index.js'
 import { TestEntitlements } from '../../tests/test-entitlements.js'
 import { OperatorEntitlementGate } from '../operator-entitlement-gate.js'
 
@@ -86,12 +87,12 @@ describe('OperatorEntitlementGate', () =>
             statements.State(F.ClientId, { Limits: F.OneTenant })
             const lock = new ClientLock()
             const usage = new ClientUsage(directory, { HeldCount: () => 0 })
-            const gate = new OperatorEntitlementGate(statements, usage, lock)
+            const gate = new OperatorEntitlementGate(statements, statements, usage, lock)
             const held = new HeldWork()
-            const provisioning = gate.Run(F.ClientId, [EntitledOperation.CreateTenant], () => held.Run())
+            const provisioning = gate.Run({ ClientId: F.ClientId }, [EntitledOperation.CreateTenant], () => held.Run())
             await F.Within(F.PromptMs, lock.Run(F.ClientId, async () => undefined))
             assert.equal(await usage.Of(F.ClientId, EntitledOperation.CreateTenant), 1, 'the running provisioning holds the tenant slot')
-            await assert.rejects(F.Within(F.PromptMs, gate.Run(F.ClientId, [EntitledOperation.CreateTenant], async () => undefined)),
+            await assert.rejects(F.Within(F.PromptMs, gate.Run({ ClientId: F.ClientId }, [EntitledOperation.CreateTenant], async () => undefined)),
                 (err: unknown) => err instanceof CustomerApiError && err.CustomerCode === CustomerErrorCode.NotEntitled && err.Reason === NotEntitledReason.LimitReached)
             held.Finish()
             await provisioning
@@ -112,12 +113,90 @@ describe('OperatorEntitlementGate', () =>
             const statements = new TestEntitlements()
             statements.State(F.ClientId, { Limits: F.OneTenant })
             const usage = new ClientUsage(directory, { HeldCount: () => 0 })
-            const gate = new OperatorEntitlementGate(statements, usage, new ClientLock())
-            await assert.rejects(gate.Run(F.ClientId, [EntitledOperation.CreateTenant], async () =>
+            const gate = new OperatorEntitlementGate(statements, statements, usage, new ClientLock())
+            await assert.rejects(gate.Run({ ClientId: F.ClientId }, [EntitledOperation.CreateTenant], async () =>
             {
                 throw new RangeError(F.ClientId)
             }), RangeError)
             assert.equal(await usage.Of(F.ClientId, EntitledOperation.CreateTenant), 0)
+        }
+        finally
+        {
+            rmSync(parent, { recursive: true, force: true })
+        }
+    })
+})
+
+describe('OperatorEntitlementGate tenant scope', () =>
+{
+    const F = GateFixture
+    const TenantA = 'tenant-a'
+    const TenantB = 'tenant-b'
+    const OneHive = { 'hives': 1 }
+    const Cluster = { backend: HiveBackend.Local, mode: InfraMode.Attach }
+    const Registry = { mode: InfraMode.Attach }
+
+    async function World(): Promise<{ parent: string; directory: PlatformDirectory }>
+    {
+        const parent = mkdtempSync(join(tmpdir(), F.DirPrefix))
+        const directory = await F.Directory(parent)
+        await directory.CreateTenant({ id: TenantA, clientId: F.ClientId, displayName: TenantA })
+        await directory.CreateTenant({ id: TenantB, clientId: F.ClientId, displayName: TenantB })
+        return { parent, directory }
+    }
+
+    it('decides enrol-hive against the tenant own plan, independent of a sibling', async () =>
+    {
+        const { parent, directory } = await World()
+        try
+        {
+            // Tenant B already holds its one hive; tenant A holds none. Each tenant's budget is its own.
+            await directory.CreateHive({ id: 'hive-b', tenantId: TenantB, displayName: 'B', cluster: Cluster, registry: Registry })
+            const statements = new TestEntitlements()
+            statements.TenantState(TenantA, { Limits: OneHive })
+            statements.TenantState(TenantB, { Limits: OneHive })
+            const usage = new ClientUsage(directory, { HeldCount: () => 0 })
+            const gate = new OperatorEntitlementGate(statements, statements, usage, new ClientLock())
+            let ran = false
+            await gate.Run({ ClientId: F.ClientId, TenantId: TenantA }, [EntitledOperation.EnrolHive], async () => { ran = true })
+            assert.equal(ran, true, 'tenant A may enrol a hive though its sibling is full')
+            await assert.rejects(gate.Run({ ClientId: F.ClientId, TenantId: TenantB }, [EntitledOperation.EnrolHive], async () => undefined),
+                (err: unknown) => err instanceof CustomerApiError && err.CustomerCode === CustomerErrorCode.NotEntitled && err.Reason === NotEntitledReason.LimitReached)
+        }
+        finally
+        {
+            rmSync(parent, { recursive: true, force: true })
+        }
+    })
+
+    it('a client suspend cascades to deny a tenant enrol-hive', async () =>
+    {
+        const { parent, directory } = await World()
+        try
+        {
+            const statements = new TestEntitlements()
+            statements.State(F.ClientId, { State: EntitlementState.Suspended })
+            statements.TenantState(TenantA, { Limits: OneHive })
+            const gate = new OperatorEntitlementGate(statements, statements, new ClientUsage(directory, { HeldCount: () => 0 }), new ClientLock())
+            await assert.rejects(gate.Run({ ClientId: F.ClientId, TenantId: TenantA }, [EntitledOperation.EnrolHive], async () => undefined),
+                (err: unknown) => err instanceof CustomerApiError && err.CustomerCode === CustomerErrorCode.NotEntitled && err.Reason === NotEntitledReason.Suspended)
+        }
+        finally
+        {
+            rmSync(parent, { recursive: true, force: true })
+        }
+    })
+
+    it('a tenant the console holds no statement for is unentitled', async () =>
+    {
+        const { parent, directory } = await World()
+        try
+        {
+            const statements = new TestEntitlements()
+            statements.TenantState(TenantA, undefined)
+            const gate = new OperatorEntitlementGate(statements, statements, new ClientUsage(directory, { HeldCount: () => 0 }), new ClientLock())
+            await assert.rejects(gate.Run({ ClientId: F.ClientId, TenantId: TenantA }, [EntitledOperation.EnrolHive], async () => undefined),
+                (err: unknown) => err instanceof CustomerApiError && err.CustomerCode === CustomerErrorCode.NotEntitled && err.Reason === NotEntitledReason.NotInPlan)
         }
         finally
         {

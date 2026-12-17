@@ -31,8 +31,11 @@ class HiveCases
 
     public static async Ready(f: CustomerFixture, limits?: Record<string, number>): Promise<void>
     {
-        await f.State(EntitlementSamples.Statement(1, limits === undefined ? {} : { Limits: limits }))
+        const scoped = limits === undefined ? {} : { Limits: limits }
+        await f.State(EntitlementSamples.Statement(1, scoped))
         await f.Service().CreateTenant(EntitlementSamples.Admin(), new CreateTenantRequest(EntitlementSamples.ClientId, HiveCases.TenantId, HiveCases.TenantId))
+        // The tenant's own plan gates enrol-hive (a tenant-scope op); the console holds it once the ledger states it.
+        await f.State(EntitlementSamples.TenantStatement(1, { TenantId: HiveCases.TenantId, ...scoped }))
     }
 
     public static Start(level: HiveLevel): StartEnrolmentRequest
@@ -220,6 +223,7 @@ describe('PlatformCustomerApiService: enrolment, hives, leave', () =>
             await C.Ready(f)
             await f.State(S.Statement(1, { ClientId: C.OtherClient }))
             await f.Service().CreateTenant(S.Admin(), new CreateTenantRequest(C.OtherClient, C.OtherTenant, C.OtherTenant))
+            await f.State(S.TenantStatement(1, { ClientId: C.OtherClient, TenantId: C.OtherTenant }))
             // Labels are global; the section that checks a label and issues its code is one at a time across clients (this console is one process).
             // The short gap while a code is being spent and the hive recorded stays covered by the enrolment-time name check.
             // Issuing a code is slowed down so both requests pass their label check before either code exists, were they not serialised.

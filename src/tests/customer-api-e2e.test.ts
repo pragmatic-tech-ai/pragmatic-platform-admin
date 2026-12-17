@@ -146,6 +146,8 @@ SqlTestSessions.Describe(E2e.Label, (makeSession, backend) => describe(backend, 
         otherAudience = await idp.MintIdToken({ sub: C.Subject, aud: C.OtherAudience, email: C.Email, email_verified: true })
         f = await CustomerFixture.Open(await makeSession())
         await f.State(S.Statement(1, { Admins: [C.Admin()], Limits: C.Limits }))
+        // The tenant's own plan gates enrol-hive and verify-email-domain (tenant-scope ops).
+        await f.State(S.TenantStatement(1, { Admins: [C.Admin()], TenantId: C.TenantId, Limits: C.Limits }))
         const central = new CentralLoginSettings(C.Issuer, C.Audience, undefined)
         const settings = new InternalSettings(0, C.Loopback, internalFile, undefined, customerFile, central)
         host = new InternalHost(settings, {

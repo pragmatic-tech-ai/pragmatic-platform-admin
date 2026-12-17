@@ -2,10 +2,10 @@ import { EntitledOperation } from '@pragmatic-tech-ai/pragmatic-entitlements-con
 import type { PlatformDirectory } from '../platform-directory.js'
 import { PlatformHiveRecords, type PlatformHiveRecord } from '../platform-records.js'
 
-/** Hives a client holds before they exist: unexpired unredeemed enrolment codes, open placements. */
+/** Hives a tenant holds before they exist: unexpired unredeemed enrolment codes, open placements of that tenant. */
 export interface IHiveReservations
 {
-    OutstandingFor(clientId: string, now: Date): number
+    OutstandingFor(tenantId: string, now: Date): number
 }
 
 /** The email domains a set of tenants holds (claimed and not revoked: pending or verified). */
@@ -14,16 +14,24 @@ export interface IDomainUsage
     HeldCount(tenantIds: readonly string[]): number
 }
 
+/** One held operation: the operation and the id of the scope it is counted against (a client for `create-tenant`, a
+ *  tenant for `enrol-hive`/`verify-email-domain`). */
+export interface ReservationEntry
+{
+    Operation: EntitledOperation
+    ScopeId: string
+}
+
 /**
  * Usage an operator's allowed operation holds while its slow work (an IdP set-up, a provisioning) runs outside the
- * client's lock: decided and taken inside the section, so a concurrent decision sees it, and released once the work
- * ended (by then a successful work's own record counts instead).
+ * lock: decided and taken inside the section, so a concurrent decision sees it, and released once the work ended (by
+ * then a successful work's own record counts instead). Each held operation names the scope id it is counted against.
  */
 export class UsageReservation
 {
     private released = false
 
-    public constructor(private readonly usage: ClientUsage, public readonly ClientId: string, public readonly Operations: readonly EntitledOperation[])
+    public constructor(private readonly usage: ClientUsage, public readonly Entries: readonly ReservationEntry[])
     {
     }
 
@@ -38,11 +46,12 @@ export class UsageReservation
 }
 
 /**
- * How much of each gated operation's limit a client uses now, counted at the moment of the decision (callers run it
- * inside the client's ClientLock section): `create-tenant` = its tenants; `enrol-hive` = its tenants' hives that are
- * not gone, plus every reservation (an unexpired unredeemed enrolment code, an open placement), so a client cannot
- * hold more pending hives than its plan; `verify-email-domain` = its tenants' domains pending or verified. Every count
- * adds the operations reserved for the client and not yet released (Reserve).
+ * How much of each gated operation's limit the scope it is counted against uses now, counted at the moment of the
+ * decision (callers run it inside the scope's ClientLock section): `create-tenant` = the client's tenants (scope =
+ * client); `enrol-hive` = the tenant's hives that are not gone, plus every reservation of that tenant (an unexpired
+ * unredeemed enrolment code, an open placement), so a tenant cannot hold more pending hives than its plan;
+ * `verify-email-domain` = the tenant's domains pending or verified. Each count adds the operations reserved for the
+ * same scope id and not yet released (Reserve). A tenant's hive/domain usage is thus independent of its siblings.
  */
 export class ClientUsage
 {
@@ -58,28 +67,29 @@ export class ClientUsage
     {
     }
 
-    public async Of(clientId: string, operation: EntitledOperation): Promise<number>
+    /** `scopeId`: the client id for `create-tenant`, the tenant id for `enrol-hive`/`verify-email-domain`. */
+    public async Of(scopeId: string, operation: EntitledOperation): Promise<number>
     {
-        return this.Recorded(clientId, operation) + (this.reserved.get(ClientUsage.KeyOf(clientId, operation)) ?? 0)
+        return this.Recorded(scopeId, operation) + (this.reserved.get(ClientUsage.KeyOf(scopeId, operation)) ?? 0)
     }
 
-    /** Holds one of each operation for the client until the reservation is released; take it inside the client's lock. */
-    public Reserve(clientId: string, operations: readonly EntitledOperation[]): UsageReservation
+    /** Holds each entry's operation against its scope id until the reservation is released; take it inside the lock. */
+    public Reserve(entries: readonly ReservationEntry[]): UsageReservation
     {
-        for (const operation of operations)
+        for (const entry of entries)
         {
-            const key = ClientUsage.KeyOf(clientId, operation)
+            const key = ClientUsage.KeyOf(entry.ScopeId, entry.Operation)
             this.reserved.set(key, (this.reserved.get(key) ?? 0) + 1)
         }
-        return new UsageReservation(this, clientId, operations)
+        return new UsageReservation(this, entries)
     }
 
     /** Called by UsageReservation.Release. */
     public Release(reservation: UsageReservation): void
     {
-        for (const operation of reservation.Operations)
+        for (const entry of reservation.Entries)
         {
-            const key = ClientUsage.KeyOf(reservation.ClientId, operation)
+            const key = ClientUsage.KeyOf(entry.ScopeId, entry.Operation)
             const left = (this.reserved.get(key) ?? 0) - 1
             if (left > 0)
             {
@@ -92,36 +102,34 @@ export class ClientUsage
         }
     }
 
-    private Recorded(clientId: string, operation: EntitledOperation): number
+    private Recorded(scopeId: string, operation: EntitledOperation): number
     {
-        const tenantIds = this.directory.ListTenants(clientId).map(tenant => tenant.id)
         switch (operation)
         {
             case EntitledOperation.CreateTenant:
-                return tenantIds.length
+                return this.directory.ListTenants(scopeId).length
             case EntitledOperation.EnrolHive:
-                return this.HivesOf(tenantIds) + this.ReservedFor(clientId)
+                return this.HivesOf(scopeId) + this.ReservedFor(scopeId)
             case EntitledOperation.VerifyEmailDomain:
-                return this.domains.HeldCount(tenantIds)
+                return this.domains.HeldCount([scopeId])
         }
     }
 
-    private static KeyOf(clientId: string, operation: EntitledOperation): string
+    private static KeyOf(scopeId: string, operation: EntitledOperation): string
     {
-        return clientId + ClientUsage.KeySeparator + operation
+        return scopeId + ClientUsage.KeySeparator + operation
     }
 
-    private HivesOf(tenantIds: readonly string[]): number
+    private HivesOf(tenantId: string): number
     {
-        return tenantIds
-            .flatMap(tenantId => this.directory.ListHives(tenantId) as readonly PlatformHiveRecord[])
+        return (this.directory.ListHives(tenantId) as readonly PlatformHiveRecord[])
             .filter(hive => !PlatformHiveRecords.HasLeft(hive))
             .length
     }
 
-    private ReservedFor(clientId: string): number
+    private ReservedFor(tenantId: string): number
     {
         const now = this.now()
-        return this.reservations.reduce((sum, reservation) => sum + reservation.OutstandingFor(clientId, now), 0)
+        return this.reservations.reduce((sum, reservation) => sum + reservation.OutstandingFor(tenantId, now), 0)
     }
 }

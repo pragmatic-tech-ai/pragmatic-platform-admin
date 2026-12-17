@@ -43,8 +43,13 @@ export enum PlatformAdminRegistry
     ServiceAccountIssuers = 'service_account_issuers',
     /** The ledger's entitlement statements: SqlEntitlementSink's own rows (an EntitlementRecord per client, written
      *  version-conditionally through SqlRecordStore, not the record-map row form); listed here so the importer refuses a
-     *  database that already holds statements. */
+     *  database that already holds statements. This is the client-scope store (keyed by client id: account state and
+     *  the `tenants` cap). */
     Entitlements = 'entitlements',
+    /** The ledger's tenant-scope entitlement statements: SqlEntitlementSink's tenant store (an EntitlementRecord per
+     *  tenant, keyed by tenant id: the tenant's plan, state and `hives`/`verified-domains` budget), written the same
+     *  version-conditional way as the client-scope store. */
+    TenantEntitlements = 'tenant_entitlements',
 }
 
 /** The database URL setting is missing or blank (the console stores everything in its own Postgres). */

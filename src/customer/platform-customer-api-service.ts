@@ -1,12 +1,13 @@
-import { EntitledOperation } from '@pragmatic-tech-ai/pragmatic-entitlements-contract'
+import { EntitledOperation, EntitlementDecision, EntitlementState } from '@pragmatic-tech-ai/pragmatic-entitlements-contract'
 import type { CentralLoginSubject, EntitlementStatement } from '@pragmatic-tech-ai/pragmatic-entitlements-contract'
-import { ConsoleAddressChoice, CustomerIds, RelayedLabels, CustomerApiError, CustomerApiGate, CustomerErrorCode, EnrolmentStart, EnvironmentRequest, HiveLevel, SuggestedRelayedLabel, TenantView } from '@pragmatic-tech-ai/pragmatic-customer-api-contract'
+import { ConsoleAddressChoice, CustomerIds, RelayedLabels, CustomerApiError, CustomerApiGate, CustomerErrorCode, CustomerErrorCodes, EnrolmentStart, EnvironmentRequest, HiveLevel, SuggestedRelayedLabel, TenantView } from '@pragmatic-tech-ai/pragmatic-customer-api-contract'
 import type { CreateTenantRequest, DomainVerification, DomainVerificationRequest, HiveView, ICustomerApiService, LeaveHiveRequest, ListHivesRequest, ListTenantsRequest, RequestEnvironmentRequest, StartEnrolmentRequest, SuggestRelayedLabelRequest } from '@pragmatic-tech-ai/pragmatic-customer-api-contract'
 import { ConsoleAddress, CreateEnvironment, type EnvironmentPurpose, type IntentAction } from '@pragmatic-tech-ai/pragmatic-hive-protocol'
 import { IntentRefusal, IntentRefusedError } from '../intents/intent-publisher.js'
 import type { IntentRecord } from '../intents/intent-record.js'
 import { DomainNotClaimedError, DomainVerificationUnavailableError, DomainVerifyThrottledError, EmailDomainsNotEditableError, InvalidEmailDomainError, InvalidRecordIdError, type TenantRecord } from '../tenant-plane/index.js'
 import type { IClientStatements } from '../entitlements/client-statements.js'
+import type { ITenantStatements } from '../entitlements/tenant-statements.js'
 import { RecordExistsError, UnknownClientError, UnknownTenantError, type PlatformDirectory } from '../platform-directory.js'
 import { DomainTakenError, type PlatformEmailDomains } from '../platform-email-domains.js'
 import { ClientLock, ClientLockTimeoutError } from './client-lock.js'
@@ -68,11 +69,14 @@ export interface IOperatorActivity
 /** What the customer API service works over. */
 export interface CustomerApiServiceParts
 {
-    Statements: IClientStatements
+    /** The client-scope statements (admins, account state, `tenants` cap) and the tenant-scope statements (each
+     *  tenant's plan, state and `hives`/`verified-domains` budget): the sink implements both. */
+    Statements: IClientStatements & ITenantStatements
     Directory: PlatformDirectory
     Domains: PlatformEmailDomains
     Usage: ClientUsage
-    /** Shared with the operator side, so an operator's create and a customer's are decided one at a time per client. */
+    /** Shared with the operator side, so an operator's create and a customer's are decided one at a time per scope (a
+     *  client for `create-tenant`, a tenant for `enrol-hive`/`verify-email-domain`). */
     Lock: ClientLock
     Codes: EnrolmentCodeIssuer
     Placements: PlacementRegistry
@@ -140,6 +144,11 @@ export class PlatformCustomerApiService implements ICustomerApiService
             try
             {
                 const record = await this.parts.Directory.CreateTenant({ id: request.TenantId, clientId: request.ClientId, displayName: request.DisplayName, createdBy: customer.Key })
+                // D1 seam: the console opens the tenant's operational record here; it should also open the tenant's
+                // commercial record in the clients ledger (RegisterTenant), so the ledger can issue the tenant's
+                // statement once a plan is set. That ledger call is not wired yet — the ledger exposes no operator
+                // register-tenant API (ledger-contract has only RegisterClient) and the console has no ledger client.
+                // A freshly created tenant is therefore unentitled until the ledger states a plan for it.
                 return PlatformCustomerApiService.TenantViewOf(record)
             }
             catch (err)
@@ -157,15 +166,13 @@ export class PlatformCustomerApiService implements ICustomerApiService
 
     public StartDomainVerification(customer: CentralLoginSubject, request: DomainVerificationRequest): Promise<DomainVerification>
     {
-        return this.Locked(request.ClientId, async () =>
+        return this.Locked(request.TenantId, async () =>
         {
-            const statement = await this.RequireAdmin(customer, request.ClientId)
-            this.TenantOf(request.ClientId, request.TenantId)
-            // Restarting a domain the tenant already holds adds nothing, so it does not count against the limit; a suspended
-            // client is refused either way.
+            // Restarting a domain the tenant already holds adds nothing, so it does not count against the tenant's
+            // limit; a suspended tenant or a suspended client is refused either way.
             const held = this.parts.Domains.Holds(request.TenantId, request.Domain) ? 1 : 0
-            const usage = await this.parts.Usage.Of(request.ClientId, EntitledOperation.VerifyEmailDomain) - held
-            CustomerApiGate.RequireEntitled(request.ClientId, statement, customer, EntitledOperation.VerifyEmailDomain, usage)
+            const usage = await this.parts.Usage.Of(request.TenantId, EntitledOperation.VerifyEmailDomain) - held
+            await this.RequireTenantEntitled(customer, request.ClientId, request.TenantId, EntitledOperation.VerifyEmailDomain, usage)
             try
             {
                 return await this.parts.Domains.StartForCustomer(request.TenantId, request.Domain)
@@ -205,11 +212,9 @@ export class PlatformCustomerApiService implements ICustomerApiService
             PlatformCustomerApiService.RequireOwnDomain(request)
             return EnrolmentStart.Standalone(this.InstallCommandFor(request.TenantId, request.Level))
         }
-        return await this.Locked(request.ClientId, async () =>
+        return await this.Locked(request.TenantId, async () =>
         {
-            const statement = await this.RequireAdmin(customer, request.ClientId)
-            this.TenantOf(request.ClientId, request.TenantId)
-            CustomerApiGate.RequireEntitled(request.ClientId, statement, customer, EntitledOperation.EnrolHive, await this.parts.Usage.Of(request.ClientId, EntitledOperation.EnrolHive))
+            await this.RequireTenantEntitled(customer, request.ClientId, request.TenantId, EntitledOperation.EnrolHive, await this.parts.Usage.Of(request.TenantId, EntitledOperation.EnrolHive))
             if (request.Level === HiveLevel.Hosted)
             {
                 PlatformCustomerApiService.RequireOwnDomain(request)
@@ -364,11 +369,35 @@ export class PlatformCustomerApiService implements ICustomerApiService
         return CustomerApiGate.RequireAdmin(clientId, await this.parts.Statements.Current(clientId), customer)
     }
 
-    /** RequireAdmin, then the entitlement's decision at the client's current usage; run inside the client's lock. */
+    /** RequireAdmin, then the entitlement's decision at the client's current usage; run inside the client's lock. For a
+     *  client-scope operation (`create-tenant`). */
     protected async RequireEntitled(customer: CentralLoginSubject, clientId: string, operation: EntitledOperation): Promise<EntitlementStatement>
     {
         const statement = await this.RequireAdmin(customer, clientId)
         return CustomerApiGate.RequireEntitled(clientId, statement, customer, operation, await this.parts.Usage.Of(clientId, operation))
+    }
+
+    /**
+     * A tenant-scope operation (`enrol-hive`/`verify-email-domain`): the caller administers the client, the tenant
+     * belongs to the client, the client is not suspended (the client-level hold cascades), and the tenant's own plan
+     * allows the operation at `usage` (the tenant's current usage, counted by the caller). A tenant the console holds
+     * no statement for is unentitled (`not-in-plan`). Run inside the tenant's lock.
+     */
+    protected async RequireTenantEntitled(customer: CentralLoginSubject, clientId: string, tenantId: string, operation: EntitledOperation, usage: number): Promise<EntitlementStatement>
+    {
+        const client = await this.RequireAdmin(customer, clientId)
+        this.TenantOf(clientId, tenantId)
+        if (client.State === EntitlementState.Suspended)
+        {
+            throw new CustomerApiError(CustomerErrorCode.NotEntitled, CustomerErrorCodes.ReasonOf(EntitlementDecision.Suspended))
+        }
+        const tenant = await this.parts.Statements.CurrentTenant(tenantId)
+        const decision = tenant === undefined ? EntitlementDecision.NotInPlan : tenant.Entitlement.Decide(operation, usage)
+        if (decision !== EntitlementDecision.Allowed)
+        {
+            throw new CustomerApiError(CustomerErrorCode.NotEntitled, CustomerErrorCodes.ReasonOf(decision))
+        }
+        return tenant as EntitlementStatement
     }
 
     /** A label is a single DNS label that leaves room for its sign-in name (`<label>-idp`). */

@@ -391,7 +391,7 @@ export class ControlPlaneServer
             Adverts: adverts, Approvals: approvals, EmailDomains: emailDomains, Releases: releases?.Refresher,
             OperatorSignIn: staffSignIn?.SignIn, StaffOperators: staffSignIn?.Directory,
             ServiceBearer: serviceBearer, Automation: automation,
-            Entitlements: new OperatorEntitlementGate(entitlements, usage, clientLock),
+            Entitlements: new OperatorEntitlementGate(entitlements, entitlements, usage, clientLock),
             Hosts: new HostRoutes(hostRegistry, hostedPlacements, codes),
             Intents: new OperatorIntentRoutes(intentPublisher, intents, deployments), Registry: new RegistryOperatorRoutes(directory),
         })

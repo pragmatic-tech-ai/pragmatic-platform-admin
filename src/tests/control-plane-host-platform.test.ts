@@ -208,11 +208,12 @@ describe('ControlPlaneHost platform routes', () =>
         assert.deepEqual(list.map((c: { id: string, displayName: string }) => [c.id, c.displayName]), [[R.AcmeId, R.AcmeName]])
     })
 
-    it('the client view shows plan, state, limits and version, never a price', async () =>
+    it('the client view shows state, the client cap and version, never a plan or a price', async () =>
     {
         statements.State('acme', { State: EntitlementState.Suspended, Limits: { 'tenants': 2, 'hives': 3 } })
         const one = JSON.parse((await Harness.Send(host, 'GET', '/api/clients/acme')).body)
-        assert.deepEqual(Object.keys(one.entitlement).sort(), ['admins', 'issuedAt', 'limits', 'planId', 'state', 'version'])
+        // The client summary carries account state and the client-wide cap; a plan belongs to each tenant, not the client.
+        assert.deepEqual(Object.keys(one.entitlement).sort(), ['admins', 'issuedAt', 'limits', 'state', 'version'])
         assert.equal(one.entitlement.state, EntitlementState.Suspended)
         assert.deepEqual(one.entitlement.limits, { 'tenants': 2, 'hives': 3 })
         assert.equal(one.entitlement.version, 1)
@@ -230,6 +231,8 @@ describe('ControlPlaneHost platform routes', () =>
         const tenant = await Harness.Send(host, 'POST', '/api/tenants', { id: 't2', clientId: 'acme', displayName: 'T', ownerEmail: 'o@x.test' })
         assert.equal(tenant.status, 403)
         assert.deepEqual([JSON.parse(tenant.body).code, JSON.parse(tenant.body).reason], ['not-entitled', 'limit-reached'])
+        // enrol-hive is gated against the tenant own plan now: t1 has no hive budget.
+        statements.TenantState('t1', { Limits: { 'hives': 0 } })
         const hive = await Harness.Send(host, 'POST', '/api/hives', { id: 'h1', tenantId: 't1', displayName: 'H', cluster: { backend: 'local', mode: 'provision' }, registry: { mode: 'provision' } })
         assert.equal(hive.status, 403)
         assert.deepEqual([JSON.parse(hive.body).code, JSON.parse(hive.body).reason], ['not-entitled', 'limit-reached'])
