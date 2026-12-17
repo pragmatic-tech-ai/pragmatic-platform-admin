@@ -1,10 +1,13 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { SqlTestSessions } from '@pragmatic-tech-ai/pragmatic-realm-adapters/testing'
-import { EntitlementState } from '@pragmatic-tech-ai/pragmatic-entitlements-contract'
+import { SqlRecordStore } from '@pragmatic-tech-ai/pragmatic-realm-adapters'
+import { ClientKind, EntitlementScope, EntitlementState } from '@pragmatic-tech-ai/pragmatic-entitlements-contract'
 import type { EntitlementStatement } from '@pragmatic-tech-ai/pragmatic-entitlements-contract'
 import { SqlEntitlementSink } from '../sql-entitlement-sink.js'
 import { ClientProjection } from '../client-projection.js'
+import { PlatformAdminRegistry } from '../../platform-admin-database.js'
+import type { EntitlementRecord } from '../entitlement-record.js'
 import { EntitlementSamples } from './entitlement-samples.js'
 
 class SinkFixture
@@ -130,6 +133,46 @@ describe('SqlEntitlementSink', () =>
             assert.deepEqual(await sink.All(), [])
             await sink.Apply(S.TenantStatement(2, { State: EntitlementState.Suspended }))
             assert.equal((await sink.CurrentTenant(S.TenantId))?.State, EntitlementState.Suspended)
+        })
+
+        it(`${backend}: Open upgrades a legacy pre-Scope client statement in place and projects it`, async () =>
+        {
+            const session = await makeSession()
+            const { Database, Clients } = await S.Open(session)
+            // A client-scope statement in the schema that predated the `Scope` discriminator: no `Scope`, and `PlanId`
+            // still on the client statement. The strict current codec rejects it, so opening the sink would throw
+            // unless the stored row is upgraded first.
+            const legacy = {
+                Schema: 1,
+                ClientId: S.ClientId,
+                ClientKind: ClientKind.Organisation,
+                ClientName: S.ClientName,
+                Admins: [S.Admin().ToJson()],
+                Limits: S.DefaultLimits,
+                PlanId: S.PlanId,
+                State: EntitlementState.Active,
+                Version: 4,
+                IssuedAt: S.IssuedAt.toISOString(),
+            }
+            const store = await SqlRecordStore.Open<EntitlementRecord>(session, PlatformAdminRegistry.Entitlements)
+            await store.Put({ id: S.ClientId, statement: legacy, version: 4, receivedAt: S.IssuedAt.toISOString() })
+
+            // Opening must not throw and must project the client from the upgraded statement.
+            const sink = await SqlEntitlementSink.Open(Database, new ClientProjection(Clients))
+            const current = await sink.Current(S.ClientId)
+            assert.equal(current?.Scope, EntitlementScope.Client)
+            assert.equal(current?.ClientId, S.ClientId)
+            assert.equal(current?.Version, 4)
+            assert.equal(Clients.Get(S.ClientId)?.entitlementVersion, 4)
+
+            // The stored row was rewritten: `Scope` stamped, `Schema` bumped, legacy `PlanId` dropped.
+            const upgraded = (await store.Get(S.ClientId))?.statement as Record<string, unknown>
+            assert.equal(upgraded.Scope, EntitlementScope.Client)
+            assert.equal(upgraded.Schema, 2)
+            assert.equal(upgraded.PlanId, undefined)
+
+            // Idempotent: a second open over the already-upgraded store still succeeds.
+            await SqlEntitlementSink.Open(Database, new ClientProjection(Clients))
         })
     })
 })

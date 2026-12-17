@@ -1,6 +1,6 @@
 import { SqlRecordStore, SqlRecordVersionConflictError } from '@pragmatic-tech-ai/pragmatic-realm-adapters'
-import { EntitlementScope, EntitlementStatements, TenantEntitlementStatement } from '@pragmatic-tech-ai/pragmatic-entitlements-contract'
-import type { EntitlementStatement, IEntitlementSink } from '@pragmatic-tech-ai/pragmatic-entitlements-contract'
+import { EntitlementScope, EntitlementStatement, EntitlementStatements, TenantEntitlementStatement } from '@pragmatic-tech-ai/pragmatic-entitlements-contract'
+import type { IEntitlementSink } from '@pragmatic-tech-ai/pragmatic-entitlements-contract'
 import type { PlatformAdminDatabase } from '../platform-admin-database.js'
 import { PlatformAdminRegistry } from '../platform-admin-database.js'
 import type { ClientProjection } from './client-projection.js'
@@ -38,6 +38,10 @@ export class SqlEntitlementSink implements IEntitlementSink, IClientStatements, 
 {
     private static readonly MaxAttempts = 8
     private static readonly SubjectSeparator = ':'
+    /** The statement wire keys the legacy upgrade reads and rewrites (the contract keeps its own copies non-public). */
+    private static readonly SchemaField = 'Schema'
+    private static readonly ScopeField = 'Scope'
+    private static readonly PlanIdField = 'PlanId'
 
     private constructor(
         private readonly clientStore: SqlRecordStore<EntitlementRecord>,
@@ -52,6 +56,7 @@ export class SqlEntitlementSink implements IEntitlementSink, IClientStatements, 
         const clientStore = await SqlRecordStore.Open<EntitlementRecord>(database.Session, PlatformAdminRegistry.Entitlements)
         const tenantStore = await SqlRecordStore.Open<EntitlementRecord>(database.Session, PlatformAdminRegistry.TenantEntitlements)
         const sink = new SqlEntitlementSink(clientStore, tenantStore, projection, now)
+        await sink.UpgradeLegacyClientStatements()
         await sink.ProjectAll()
         return sink
     }
@@ -142,5 +147,40 @@ export class SqlEntitlementSink implements IEntitlementSink, IClientStatements, 
         {
             await this.projection.Project(statement)
         }
+    }
+
+    /** Upgrades any client-scope statement stored under the pre-Scope schema (written by an earlier console) to the
+     *  current schema in place, before the stored statements are parsed. That schema named no `Scope` and still carried
+     *  the tenant's `PlanId` on the client statement, where the current strict client codec requires `Scope` and admits
+     *  no `PlanId`; such a stored statement therefore fails {@link EntitlementStatements.Parse}, which would stop the
+     *  sink from opening. Each legacy row is rewritten to `Scope: client`, the current `Schema`, and without `PlanId` —
+     *  the shape the client codec accepts — so {@link ProjectAll} can read every stored statement. A row already at the
+     *  current schema is left untouched, so this heals the store once and is a no-op on every later start. The tenant
+     *  store needs none: its statements only ever existed under the current schema. */
+    private async UpgradeLegacyClientStatements(): Promise<void>
+    {
+        for (const record of await this.clientStore.List())
+        {
+            if (SqlEntitlementSink.IsLegacyClientStatement(record.statement))
+            {
+                await this.clientStore.Update(record.id, current => current === undefined ? undefined : SqlEntitlementSink.UpgradedClientRecord(current))
+            }
+        }
+    }
+
+    /** A statement stored before the `Scope` discriminator existed: an object that names no `Scope`. */
+    private static IsLegacyClientStatement(statement: unknown): boolean
+    {
+        return typeof statement === 'object' && statement !== null && !(SqlEntitlementSink.ScopeField in statement)
+    }
+
+    /** `record` with its statement rewritten to the current client-scope shape: `Scope: client` and the current
+     *  `Schema`, with the legacy `PlanId` dropped. The statement's own version and receipt time are kept. */
+    private static UpgradedClientRecord(record: EntitlementRecord): EntitlementRecord
+    {
+        const statement = record.statement as Record<string, unknown>
+        const upgraded: Record<string, unknown> = { ...statement, [SqlEntitlementSink.SchemaField]: EntitlementStatement.Schema, [SqlEntitlementSink.ScopeField]: EntitlementScope.Client }
+        delete upgraded[SqlEntitlementSink.PlanIdField]
+        return { ...record, statement: upgraded }
     }
 }
