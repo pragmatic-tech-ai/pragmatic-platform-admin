@@ -205,10 +205,10 @@ export class EnrolmentCodeIssuer implements IHiveReservations
             && record.tenantId === expect.TenantId && record.level === expect.Level && record.agentKind === expect.AgentKind
     }
 
-    /** The client's unexpired, unredeemed hive codes; a placement's code is not counted (its placement is). */
-    public OutstandingFor(clientId: string, now: Date): number
+    /** The tenant's unexpired, unredeemed hive codes; a placement's code is not counted (its placement is). */
+    public OutstandingFor(tenantId: string, now: Date): number
     {
-        return this.codes.List().filter(record => record.clientId === clientId && record.agentKind === EnrolmentAgentKind.Hive && record.placementId === undefined
+        return this.codes.List().filter(record => record.tenantId === tenantId && record.agentKind === EnrolmentAgentKind.Hive && record.placementId === undefined
             && record.redeemedAt === undefined && Date.parse(record.expiresAt) > now.getTime()).length
     }
 

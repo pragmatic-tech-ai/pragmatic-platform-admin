@@ -107,10 +107,10 @@ describe('EnrolmentCodeIssuer', () =>
         const { Issuer, Clock } = await C.Issuer()
         const first = await C.Issue(Issuer)
         await C.Issue(Issuer)
-        assert.equal(Issuer.OutstandingFor(C.ClientId, Clock.now), 2)
+        assert.equal(Issuer.OutstandingFor(C.TenantA, Clock.now), 2)
         await Issuer.Redeem(first.Code, C.Expect)
-        assert.equal(Issuer.OutstandingFor(C.ClientId, Clock.now), 1)
-        assert.equal(Issuer.OutstandingFor(C.ClientId, new Date(C.Start.getTime() + EnrolmentCodeIssuer.LifetimeMs)), 0)
+        assert.equal(Issuer.OutstandingFor(C.TenantA, Clock.now), 1)
+        assert.equal(Issuer.OutstandingFor(C.TenantA, new Date(C.Start.getTime() + EnrolmentCodeIssuer.LifetimeMs)), 0)
     })
 
     it('a code this process does not hold is one row looked up, never the whole table', async () =>

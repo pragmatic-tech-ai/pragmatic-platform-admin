@@ -81,6 +81,14 @@ export class PlatformAdminComponent
                 ],
             },
             {
+                name: 'ledger',
+                description: 'The clients ledger\'s internal API, which the console calls to open a tenant\'s commercial record when it creates the tenant (off unless enabled).',
+                settings: [
+                    { name: 'baseUrl', type: SettingType.Url, source: 'PRAGMATIC_ADMIN_LEDGER_BASE_URL', description: 'The base URL of the clients ledger\'s internal API; unset, a created tenant is not registered in the ledger.' },
+                    { name: 'secret', type: SettingType.String, source: 'PRAGMATIC_ADMIN_LEDGER_SECRET_FILE', secret: true, description: 'The shared secret of the console to ledger register-tenant link (a mounted secret file, at least 32 bytes).' },
+                ],
+            },
+            {
                 name: 'hiveDns',
                 description: 'The hive subdomains\' DNS (C5.2): the platform publishes the records of <label>.hives.pragmatic-tech.ai and <label>-idp.hives.pragmatic-tech.ai in Cloudflare and answers the ACME DNS-01 challenges of the hives\' own names (off unless enabled).',
                 settings: [

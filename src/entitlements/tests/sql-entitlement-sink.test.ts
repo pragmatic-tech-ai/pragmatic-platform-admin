@@ -45,12 +45,12 @@ describe('SqlEntitlementSink', () =>
         {
             const { Database, Clients } = await S.Open(await makeSession())
             const sink = await SqlEntitlementSink.Open(Database, new ClientProjection(Clients))
-            assert.equal(await sink.CurrentVersion(S.ClientId), undefined)
+            assert.equal(await sink.CurrentVersion(S.ClientSubject()), undefined)
             assert.equal(await sink.Current(S.ClientId), undefined)
             await sink.Apply(S.Statement(1))
-            assert.equal(await sink.CurrentVersion(S.ClientId), 1)
+            assert.equal(await sink.CurrentVersion(S.ClientSubject()), 1)
             await sink.Apply(S.Statement(2, { State: EntitlementState.Suspended }))
-            assert.equal(await sink.CurrentVersion(S.ClientId), 2)
+            assert.equal(await sink.CurrentVersion(S.ClientSubject()), 2)
             assert.equal((await sink.Current(S.ClientId))?.State, EntitlementState.Suspended)
         })
 
@@ -61,7 +61,7 @@ describe('SqlEntitlementSink', () =>
             await sink.Apply(S.Statement(5, { ClientName: F.Five }))
             await sink.Apply(S.Statement(5, { ClientName: F.Again }))
             await sink.Apply(S.Statement(3, { ClientName: F.Three }))
-            assert.equal(await sink.CurrentVersion(S.ClientId), 5)
+            assert.equal(await sink.CurrentVersion(S.ClientSubject()), 5)
             assert.equal((await sink.Current(S.ClientId))?.ClientName, F.Five)
             assert.equal(Clients.Get(S.ClientId)?.displayName, F.Five)
         })
@@ -75,7 +75,7 @@ describe('SqlEntitlementSink', () =>
                 // client): only the SQL version condition orders them, even within one process.
                 const sink = await SqlEntitlementSink.Open(Database, new ClientProjection(Clients))
                 await Promise.all([sink.Apply(S.Statement(first, { ClientName: F.NamePrefix + first })), sink.Apply(S.Statement(second, { ClientName: F.NamePrefix + second }))])
-                assert.equal(await sink.CurrentVersion(S.ClientId), 8)
+                assert.equal(await sink.CurrentVersion(S.ClientSubject()), 8)
                 assert.equal((await sink.Current(S.ClientId))?.ClientName, F.NamePrefix + 8)
                 assert.equal(Clients.Get(S.ClientId)?.displayName, F.NamePrefix + 8)
             }
@@ -88,10 +88,10 @@ describe('SqlEntitlementSink', () =>
             const sink = await SqlEntitlementSink.Open(Database, projection)
             await assert.rejects(sink.Apply(S.Statement(3, { ClientName: F.Three })), FailingOnceProjection.Failure)
             assert.equal(Clients.Get(S.ClientId), undefined)
-            assert.equal(await sink.CurrentVersion(S.ClientId), undefined, 'the retry is not answered as a duplicate')
+            assert.equal(await sink.CurrentVersion(S.ClientSubject()), undefined, 'the retry is not answered as a duplicate')
             await sink.Apply(S.Statement(3, { ClientName: F.Three }))
             assert.equal(Clients.Get(S.ClientId)?.displayName, F.Three)
-            assert.equal(await sink.CurrentVersion(S.ClientId), 3)
+            assert.equal(await sink.CurrentVersion(S.ClientSubject()), 3)
         })
 
         it(`${backend}: opening the sink re-projects the stored statements`, async () =>
@@ -113,6 +113,23 @@ describe('SqlEntitlementSink', () =>
             await sink.Apply(S.Statement(1))
             await sink.Apply(S.Statement(1, { ClientId: F.OtherClient }))
             assert.deepEqual((await sink.All()).map(statement => statement.ClientId).sort(), [S.ClientId, F.OtherClient])
+        })
+
+        it(`${backend}: a tenant-scope statement lands in the tenant store, not the client record`, async () =>
+        {
+            const { Database, Clients } = await S.Open(await makeSession())
+            const sink = await SqlEntitlementSink.Open(Database, new ClientProjection(Clients))
+            await sink.Apply(S.TenantStatement(1))
+            // Kept for the per-tenant gate, keyed and versioned by the tenant subject.
+            assert.equal(await sink.CurrentVersion(S.TenantSubject()), 1)
+            assert.equal((await sink.CurrentTenant(S.TenantId))?.Version, 1)
+            // The client record is untouched and the client-scope reads stay empty.
+            assert.equal(Clients.Get(S.ClientId), undefined, 'a tenant statement does not project onto the client record')
+            assert.equal(await sink.Current(S.ClientId), undefined)
+            assert.equal(await sink.CurrentVersion(S.ClientSubject()), undefined)
+            assert.deepEqual(await sink.All(), [])
+            await sink.Apply(S.TenantStatement(2, { State: EntitlementState.Suspended }))
+            assert.equal((await sink.CurrentTenant(S.TenantId))?.State, EntitlementState.Suspended)
         })
     })
 })

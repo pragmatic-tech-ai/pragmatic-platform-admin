@@ -71,7 +71,7 @@ export class ProvisioningOrchestrator
     {
         this.PreValidate(input)
         const operations = input.tenant.existing === true ? [EntitledOperation.EnrolHive] : [EntitledOperation.CreateTenant, EntitledOperation.EnrolHive]
-        return await this.entitlements.Run(input.client.id, operations, () => this.ProvisionAllowed(input))
+        return await this.entitlements.Run({ ClientId: input.client.id, TenantId: input.tenant.id }, operations, () => this.ProvisionAllowed(input))
     }
 
     private async ProvisionAllowed(input: ProvisionInput): Promise<ProvisionResult>

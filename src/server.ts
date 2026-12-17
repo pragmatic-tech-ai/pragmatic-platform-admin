@@ -1,6 +1,8 @@
 import { HiveNameBook } from './hive-names/hive-names.js'
 import { TunnelAdmission } from './hive-names/tunnel-admission.js'
 import { CloudflareDnsClient } from './dns/cloudflare-dns-client.js'
+import { LedgerSettings } from './customer/ledger-settings.js'
+import { LedgerTenantClient } from './customer/ledger-tenant-client.js'
 import { HiveDnsPublisher } from './dns/hive-dns-publisher.js'
 import { HiveDnsSettings } from './dns/hive-dns-settings.js'
 import { DnsChallenges } from './dns/dns-challenge-handler.js'
@@ -344,10 +346,18 @@ export class ControlPlaneServer
         const clientLock = new ClientLock()
         // Who holds which hive names (C5.2): the customer API suggests and checks relayed labels against it.
         const hiveNames = new HiveNameBook(directory, hostedPlacements)
+        // D1: the console registers each created tenant's commercial record in the clients ledger. Off (no link
+        // configured) a created tenant is not registered, as before; a start warning says so.
+        const ledgerSettings = LedgerSettings.Of(process.env)
+        const ledgerTenants = ledgerSettings === undefined ? undefined : LedgerTenantClient.Of(ledgerSettings.BaseUrl, ledgerSettings.SecretFile)
+        if (ledgerSettings === undefined)
+        {
+            console.warn(LedgerTenantClient.OffWarning)
+        }
         const customerApi = new PlatformCustomerApiService({
             Statements: entitlements, Directory: directory, Domains: emailDomains, Usage: usage, Lock: clientLock, Codes: codes, Placements: hostedPlacements,
             Releases: deployments, Registrations: deployments, Reports: observations, Adverts: adverts, Intents: intentPublisher, Names: hiveNames,
-            Activity: new AuditTrail(audit, { MaxTargetLength: ControlPlaneHost.MaxAuditTargetLength }),
+            Activity: new AuditTrail(audit, { MaxTargetLength: ControlPlaneHost.MaxAuditTargetLength }), Ledger: ledgerTenants,
         })
         // One tenant session layer for the Owner password reset (which ends the Owner's sessions), over the console's own session tables.
         const tenantSessions = new TenantSessions(await database.SessionRepositories(), opts.secureCookie)
@@ -391,7 +401,7 @@ export class ControlPlaneServer
             Adverts: adverts, Approvals: approvals, EmailDomains: emailDomains, Releases: releases?.Refresher,
             OperatorSignIn: staffSignIn?.SignIn, StaffOperators: staffSignIn?.Directory,
             ServiceBearer: serviceBearer, Automation: automation,
-            Entitlements: new OperatorEntitlementGate(entitlements, usage, clientLock),
+            Entitlements: new OperatorEntitlementGate(entitlements, entitlements, usage, clientLock),
             Hosts: new HostRoutes(hostRegistry, hostedPlacements, codes),
             Intents: new OperatorIntentRoutes(intentPublisher, intents, deployments), Registry: new RegistryOperatorRoutes(directory),
         })

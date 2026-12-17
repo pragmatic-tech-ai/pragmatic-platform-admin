@@ -12,6 +12,7 @@ class PlacementCases
     public static readonly OtherClient = 'globex'
     public static readonly TenantA = 'acme-main'
     public static readonly TenantB = 'acme-second'
+    public static readonly OtherTenant = 'globex-main'
     public static readonly RequestedBy = 'subject-key'
 }
 
@@ -54,21 +55,23 @@ describe('PlacementRegistry', () =>
         assert.equal(registry.HoldingSlotOn('hsaaaaaaaaaa').length, 0)
     })
 
-    it('open placements count per client and filter per tenant', async () =>
+    it('open placements count per tenant, independent of a sibling tenant', async () =>
     {
         const store = new PlacementStore(new MemoryRecordMap<PlacementRecord>())
         await store.Load()
         const registry = new PlacementRegistry(store)
         await registry.Request(C.ClientId, C.TenantA, C.RequestedBy)
         const placed = await registry.Request(C.ClientId, C.TenantB, C.RequestedBy)
-        await registry.Request(C.OtherClient, C.TenantA, C.RequestedBy)
-        assert.equal(registry.OutstandingFor(C.ClientId, new Date()), 2)
+        await registry.Request(C.OtherClient, C.OtherTenant, C.RequestedBy)
+        assert.equal(registry.OutstandingFor(C.TenantA, new Date()), 1)
+        assert.equal(registry.OutstandingFor(C.TenantB, new Date()), 1)
         assert.equal(registry.OpenFor(C.ClientId, C.TenantB).length, 1)
         await store.Put({ ...placed, state: PlacementState.Placed })
-        assert.equal(registry.OutstandingFor(C.ClientId, new Date()), 2, 'placed, no hive enrolled from it yet: still reserved')
+        assert.equal(registry.OutstandingFor(C.TenantB, new Date()), 1, 'placed, no hive enrolled from it yet: still reserved')
+        assert.equal(registry.OutstandingFor(C.TenantA, new Date()), 1, 'the sibling tenant is unaffected')
         await store.Put({ ...placed, state: PlacementState.Placed, hiveId: 'hvaaaaaaaaaa' })
-        assert.equal(registry.OutstandingFor(C.ClientId, new Date()), 1, 'its hive counts instead')
+        assert.equal(registry.OutstandingFor(C.TenantB, new Date()), 0, 'its hive counts instead')
         await store.Put({ ...placed, state: PlacementState.Failed })
-        assert.equal(registry.OutstandingFor(C.ClientId, new Date()), 1, 'a failed placement holds nothing')
+        assert.equal(registry.OutstandingFor(C.TenantB, new Date()), 0, 'a failed placement holds nothing')
     })
 })

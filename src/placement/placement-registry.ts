@@ -102,9 +102,9 @@ export class PlacementRegistry implements IHiveReservations
         return this.store.List().filter(record => record.clientId === clientId && PlacementRegistry.IsShown(record) && (tenantId === undefined || record.tenantId === tenantId))
     }
 
-    public OutstandingFor(clientId: string, _now: Date): number
+    public OutstandingFor(tenantId: string, _now: Date): number
     {
-        return this.store.List().filter(record => record.clientId === clientId && record.hiveId === undefined && PlacementRegistry.Reserving.has(record.state)).length
+        return this.store.List().filter(record => record.tenantId === tenantId && record.hiveId === undefined && PlacementRegistry.Reserving.has(record.state)).length
     }
 
     /** The placements waiting for a host. */

@@ -7,6 +7,7 @@ import { DomainVerificationRecord, DomainVerifyThrottledError } from '../../tena
 import { TxtLookupStatus } from '../../txt-resolver.js'
 import { EntitlementSamples } from '../../entitlements/tests/entitlement-samples.js'
 import { CustomerFixture } from './customer-fixture.js'
+import type { ILedgerTenants } from '../ledger-tenant-client.js'
 import { ClientLock } from '../client-lock.js'
 import { PlatformCustomerApiService } from '../platform-customer-api-service.js'
 import type { PlatformEmailDomains } from '../../platform-email-domains.js'
@@ -56,6 +57,22 @@ class ThrottledDomains
     public async CheckForCustomer(): Promise<never>
     {
         throw new DomainVerifyThrottledError(ThrottledDomains.Message)
+    }
+}
+
+/** Records each register call and, when armed, refuses it with a customer error (as the real ledger client would). */
+class RecordingLedger implements ILedgerTenants
+{
+    public readonly Calls: Array<readonly [string, string, string]> = []
+    public Fail: CustomerErrorCode | undefined
+
+    public async Register(clientId: string, tenantId: string, displayName: string): Promise<void>
+    {
+        this.Calls.push([clientId, tenantId, displayName])
+        if (this.Fail !== undefined)
+        {
+            throw new CustomerApiError(this.Fail)
+        }
     }
 }
 
@@ -116,6 +133,7 @@ describe('PlatformCustomerApiService: tenants and domains', () =>
         {
             const f = await CustomerFixture.Open(await makeSession())
             await f.State(S.Statement(1))
+            await f.State(S.TenantStatement(1, { TenantId: C.TenantId }))
             assert.equal((await C.Refusal(f.Service().ListTenants(CustomerFixture.Stranger, new ListTenantsRequest(S.ClientId)))).code, CustomerErrorCode.NotAdminOfClient)
             assert.equal((await C.Refusal(f.Service().CreateTenant(CustomerFixture.Stranger, C.Create()))).code, CustomerErrorCode.NotAdminOfClient)
         })
@@ -124,6 +142,7 @@ describe('PlatformCustomerApiService: tenants and domains', () =>
         {
             const f = await CustomerFixture.Open(await makeSession())
             await f.State(S.Statement(1))
+            await f.State(S.TenantStatement(1, { TenantId: C.TenantId }))
             const view = await f.Service().CreateTenant(S.Admin(), C.Create())
             assert.equal(view.TenantId, C.TenantId)
             assert.equal(view.ClientId, S.ClientId)
@@ -131,10 +150,35 @@ describe('PlatformCustomerApiService: tenants and domains', () =>
             assert.equal((f.Directory.GetTenant(C.TenantId) as { createdBy?: string }).createdBy, S.Admin().Key)
         })
 
+        it(`${backend}: registers each created tenant in the ledger`, async () =>
+        {
+            const f = await CustomerFixture.Open(await makeSession())
+            await f.State(S.Statement(1))
+            await f.State(S.TenantStatement(1, { TenantId: C.TenantId }))
+            const ledger = new RecordingLedger()
+            const view = await new PlatformCustomerApiService({ ...f.Parts, Ledger: ledger }).CreateTenant(S.Admin(), C.Create())
+            assert.equal(view.TenantId, C.TenantId)
+            assert.deepEqual(ledger.Calls, [[S.ClientId, C.TenantId, C.DisplayName]])
+        })
+
+        it(`${backend}: a ledger register failure refuses the create before the operational record is written`, async () =>
+        {
+            const f = await CustomerFixture.Open(await makeSession())
+            await f.State(S.Statement(1))
+            await f.State(S.TenantStatement(1, { TenantId: C.TenantId }))
+            const ledger = new RecordingLedger()
+            ledger.Fail = CustomerErrorCode.TenantTaken
+            const service = new PlatformCustomerApiService({ ...f.Parts, Ledger: ledger })
+            assert.equal((await C.Refusal(service.CreateTenant(S.Admin(), C.Create()))).code, CustomerErrorCode.TenantTaken)
+            assert.equal(f.Directory.GetTenant(C.TenantId), undefined)
+            assert.deepEqual(ledger.Calls, [[S.ClientId, C.TenantId, C.DisplayName]])
+        })
+
         it(`${backend}: suspended refuses create-tenant and start-domain-verification; list and check pass`, async () =>
         {
             const f = await CustomerFixture.Open(await makeSession())
             await f.State(S.Statement(1))
+            await f.State(S.TenantStatement(1, { TenantId: C.TenantId }))
             await f.Service().CreateTenant(S.Admin(), C.Create())
             await f.Service().StartDomainVerification(S.Admin(), C.Domains())
             await f.State(S.Statement(2, { State: EntitlementState.Suspended, Limits: { 'tenants': 5, 'hives': 5, 'verified-domains': 5 } }))
@@ -148,6 +192,7 @@ describe('PlatformCustomerApiService: tenants and domains', () =>
         {
             const f = await CustomerFixture.Open(await makeSession())
             await f.State(S.Statement(1, { Limits: C.NoDomains }))
+            await f.State(S.TenantStatement(1, { TenantId: C.TenantId, Limits: C.NoDomains }))
             await f.Service().CreateTenant(S.Admin(), C.Create())
             assert.deepEqual(await C.Refusal(f.Service().StartDomainVerification(S.Admin(), C.Domains())), { code: CustomerErrorCode.NotEntitled, reason: NotEntitledReason.NotInPlan })
         })
@@ -156,6 +201,7 @@ describe('PlatformCustomerApiService: tenants and domains', () =>
         {
             const f = await CustomerFixture.Open(await makeSession())
             await f.State(S.Statement(1))
+            await f.State(S.TenantStatement(1, { TenantId: C.TenantId }))
             await f.Service().CreateTenant(S.Admin(), C.Create())
             assert.deepEqual(await C.Refusal(f.Service().CreateTenant(S.Admin(), C.Create(C.OtherTenantId))), { code: CustomerErrorCode.NotEntitled, reason: NotEntitledReason.LimitReached })
             await f.Service().StartDomainVerification(S.Admin(), C.Domains())
@@ -168,6 +214,7 @@ describe('PlatformCustomerApiService: tenants and domains', () =>
         {
             const f = await CustomerFixture.Open(await makeSession())
             await f.State(S.Statement(1))
+            await f.State(S.TenantStatement(1, { TenantId: C.TenantId }))
             const service = f.Service()
             const outcomes = await Promise.allSettled(Array.from({ length: C.Concurrent }, (_, i) => service.CreateTenant(S.Admin(), C.Create(C.TenantId + i))))
             assert.equal(outcomes.filter(outcome => outcome.status === 'fulfilled').length, 1)
@@ -184,6 +231,7 @@ describe('PlatformCustomerApiService: tenants and domains', () =>
             await f.State(S.Statement(1, { Limits: C.TwoTenants }))
             await f.State(S.Statement(1, { ClientId: C.OtherClient }))
             await f.Service().CreateTenant(S.Admin(), C.Create(C.OtherClientTenant, C.OtherClient))
+            await f.State(S.TenantStatement(1, { ClientId: C.OtherClient, TenantId: C.OtherClientTenant }))
             assert.equal((await C.Refusal(f.Service().CreateTenant(S.Admin(), C.Create(C.OtherClientTenant)))).code, CustomerErrorCode.TenantTaken)
         })
 
@@ -191,6 +239,7 @@ describe('PlatformCustomerApiService: tenants and domains', () =>
         {
             const f = await CustomerFixture.Open(await makeSession())
             await f.State(S.Statement(1))
+            await f.State(S.TenantStatement(1, { TenantId: C.TenantId }))
             for (const reserved of C.Reserved)
             {
                 assert.equal((await C.Refusal(f.Service().CreateTenant(S.Admin(), C.Create(reserved)))).code, CustomerErrorCode.InvalidRequest)
@@ -202,6 +251,7 @@ describe('PlatformCustomerApiService: tenants and domains', () =>
         {
             const f = await CustomerFixture.Open(await makeSession())
             await f.State(S.Statement(1))
+            await f.State(S.TenantStatement(1, { TenantId: C.TenantId }))
             await f.Service().CreateTenant(S.Admin(), C.Create())
             await f.Service().StartDomainVerification(S.Admin(), C.Domains())
             const throttled = new PlatformCustomerApiService({ ...f.Parts, Domains: new ThrottledDomains(f.Domains) as unknown as PlatformEmailDomains })
@@ -212,6 +262,7 @@ describe('PlatformCustomerApiService: tenants and domains', () =>
         {
             const f = await CustomerFixture.Open(await makeSession())
             await f.State(S.Statement(1))
+            await f.State(S.TenantStatement(1, { TenantId: C.TenantId }))
             const lock = new ObservedClientLock(C.ShortWaitMs)
             const service = new PlatformCustomerApiService({ ...f.Parts, Lock: lock })
             // The blocker holds the section until the service's section has queued behind it AND the wait limit has
@@ -232,8 +283,10 @@ describe('PlatformCustomerApiService: tenants and domains', () =>
         {
             const f = await CustomerFixture.Open(await makeSession())
             await f.State(S.Statement(1))
+            await f.State(S.TenantStatement(1, { TenantId: C.TenantId }))
             await f.State(S.Statement(1, { ClientId: C.OtherClient }))
             await f.Service().CreateTenant(S.Admin(), C.Create(C.OtherClientTenant, C.OtherClient))
+            await f.State(S.TenantStatement(1, { ClientId: C.OtherClient, TenantId: C.OtherClientTenant }))
             assert.equal((await C.Refusal(f.Service().StartDomainVerification(S.Admin(), C.Domains(C.Domain, C.OtherClientTenant)))).code, CustomerErrorCode.UnknownTenant)
             assert.equal((await C.Refusal(f.Service().CheckDomainVerification(S.Admin(), C.Domains(C.Domain, C.OtherClientTenant)))).code, CustomerErrorCode.UnknownTenant)
         })
@@ -242,9 +295,11 @@ describe('PlatformCustomerApiService: tenants and domains', () =>
         {
             const f = await CustomerFixture.Open(await makeSession())
             await f.State(S.Statement(1))
+            await f.State(S.TenantStatement(1, { TenantId: C.TenantId }))
             await f.State(S.Statement(1, { ClientId: C.OtherClient }))
             await f.Service().CreateTenant(S.Admin(), C.Create())
             await f.Service().CreateTenant(S.Admin(), C.Create(C.OtherClientTenant, C.OtherClient))
+            await f.State(S.TenantStatement(1, { ClientId: C.OtherClient, TenantId: C.OtherClientTenant }))
             const other = await f.Service().StartDomainVerification(S.Admin(), new DomainVerificationRequest(C.OtherClient, C.OtherClientTenant, C.Domain))
             f.Txt.Answer = { status: TxtLookupStatus.Found, records: [[other.RecordValue]] }
             assert.equal((await f.Service().CheckDomainVerification(S.Admin(), new DomainVerificationRequest(C.OtherClient, C.OtherClientTenant, C.Domain))).State, DomainVerificationState.Verified)
@@ -255,9 +310,11 @@ describe('PlatformCustomerApiService: tenants and domains', () =>
         {
             const f = await CustomerFixture.Open(await makeSession())
             await f.State(S.Statement(1))
+            await f.State(S.TenantStatement(1, { TenantId: C.TenantId }))
             await f.State(S.Statement(1, { ClientId: C.OtherClient }))
             await f.Service().CreateTenant(S.Admin(), C.Create())
             await f.Service().CreateTenant(S.Admin(), C.Create(C.OtherClientTenant, C.OtherClient))
+            await f.State(S.TenantStatement(1, { ClientId: C.OtherClient, TenantId: C.OtherClientTenant }))
             await f.Service().StartDomainVerification(S.Admin(), new DomainVerificationRequest(C.OtherClient, C.OtherClientTenant, C.Domain))
             const owner = await f.Service().StartDomainVerification(S.Admin(), C.Domains())
             f.Txt.Answer = { status: TxtLookupStatus.Found, records: [[owner.RecordValue]] }
@@ -269,6 +326,7 @@ describe('PlatformCustomerApiService: tenants and domains', () =>
         {
             const f = await CustomerFixture.Open(await makeSession())
             await f.State(S.Statement(1))
+            await f.State(S.TenantStatement(1, { TenantId: C.TenantId }))
             await f.Service().CreateTenant(S.Admin(), C.Create())
             const started = await f.Service().StartDomainVerification(S.Admin(), C.Domains())
             assert.equal(started.State, DomainVerificationState.Pending)
