@@ -645,10 +645,11 @@ export class ControlPlaneHost
         if (placements !== undefined)
         {
             // An operator or governed automation requests a hosted hive for the tenant (the capability the customer
-            // enrolment flow has always had). Supervised, like every other create: an agent's call is queued for a human
-            // go-ahead. A runtime policy can only lower a route below its ceiling, never above it, so unattended placement
-            // would need an Autonomous ceiling here — a deliberate security decision, not taken by this route.
-            write(HttpMethod.Post, C.TenantPlacementPath, C.ActionPlacementRequest, AutomationCeiling.Supervised, ctx => this.HandleRequestPlacement(placements, ctx))
+            // enrolment flow has always had). Autonomous, by the owner's ruling (2026-12-17): the e2e program places and
+            // enrols its hive unattended in nightly builds. The call is still audited and entitlement-bounded (enrol-hive
+            // against the tenant's own plan, the client hold cascading), and a runtime policy can lower it (globally or
+            // per client) if a tighter default is ever wanted.
+            write(HttpMethod.Post, C.TenantPlacementPath, C.ActionPlacementRequest, AutomationCeiling.Autonomous, ctx => this.HandleRequestPlacement(placements, ctx))
         }
         this.AddPolicyRoutes(write, C.TenantPolicyPrefix, C.TenantPolicyArea, false)
         this.AddPolicyRoutes(write, C.HivePolicyPrefix, C.HivePolicyArea, true)
