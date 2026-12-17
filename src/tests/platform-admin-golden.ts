@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url'
 export class PlatformAdminGolden
 {
     public static readonly Fixture = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'pragmatic-platform-admin.component.json')
-    /** At 0.1.33 (added the `ledger` component option for the D1 register-tenant link since 0.1.32). */
-    public static readonly Digest = 'sha256:e930ba8ecc9bd481b07ea2ea0adf996812ad72ac11024b31a8ee6a1be49df1c8'
+    /** At 0.1.34 (the register-ledger operator reconcile action since 0.1.33; descriptor changes only in its version,
+     *  the catalogue is not part of the signed descriptor). */
+    public static readonly Digest = 'sha256:d18bcafbebc6efdc84dcc56af4e033908f4f14d2465d8c1329d0103a5ea604a3'
 }
