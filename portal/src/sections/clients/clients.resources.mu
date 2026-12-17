@@ -3,8 +3,9 @@
 // ClientsPageViewModel (the list) and ClientDetailPageViewModel are presented
 // full-width in the shell's content region; their templates are matched
 // implicitly by type. Both are read-only: clients come from the clients
-// ledger's entitlement statements (plan, state, limits, version; never a
-// price), so there is nothing to create, edit or delete here.
+// ledger's entitlement statements (the client-wide tenant cap, state, limits,
+// version; never a price — a plan belongs to each tenant, not the client), so
+// there is nothing to create, edit or delete here.
 //
 // Tables are DataGrids (resizable columns). Plain text columns bind by field;
 // richer cells use keyed cell templates typed to the row view-model.
@@ -21,7 +22,7 @@ resources ClientsResources {
             DockPanel [ DockPanel.Dock = Top, Margin = (0,0,0,16) ] {
                 StackPanel [ Orientation = Vertical ] {
                     TextBlock [ Text = "Clients", Style = @H3, Foreground = @Fg0 ]
-                    TextBlock [ Text = "Organisations and people the clients ledger states, with their plan and limits. Each has tenants; each tenant runs in exactly one hive.",
+                    TextBlock [ Text = "Organisations and people the clients ledger states, with their tenant cap and limits. Each has tenants, each on its own plan; each tenant runs in exactly one hive.",
                                 Style = @Body, Foreground = @Fg2, TextWrapping = Wrap, Margin = (0,4,0,0) ]
                     TextBlock [ Text = $DeniedReason, Style = @UiCaption, Foreground = @StateWarningInk, Margin = (0,4,0,0),
                                 Visibility = $DeniedReason << ToVisibility ]
@@ -46,7 +47,7 @@ resources ClientsResources {
                 DataGrid [ HorizontalAlignment = Stretch, ItemsSource = $Rows ] {
                     Columns {
                         DataGridTemplateColumn [ Header = "Client",       MinWidth = 120, CellTemplate = @ClientNameCell ]
-                        DataGridTextColumn     [ Header = "Plan",         MinWidth = 80,  BindingPath = "PlanLabel" ]
+                        DataGridTextColumn     [ Header = "Tenant cap",   MinWidth = 80,  BindingPath = "CapLabel" ]
                         DataGridTextColumn     [ Header = "State",        MinWidth = 80,  BindingPath = "StateLabel" ]
                         DataGridTemplateColumn [ Header = "Limits",       MinWidth = 120, CellTemplate = @ClientLimitsCell ]
                         DataGridTemplateColumn [ Header = "Statement",    MinWidth = 100, CellTemplate = @ClientStatementCell ]
@@ -61,7 +62,7 @@ resources ClientsResources {
     }
 
     // Cell templates for the clients DataGrid's template columns. The plain
-    // @Fg1 text columns (Plan, State, Tenants, Hives, Connection) are
+    // @Fg1 text columns (Tenant cap, State, Tenants, Hives, Connection) are
     // DataGridTextColumns bound by field; these carry a command button, a
     // wrapping cell or a muted foreground, so they render through a template.
     // The cell's DataContext is the ClientRowViewModel.
@@ -128,8 +129,8 @@ resources ClientsResources {
                                     TextBlock [ Text = $Id, Style = @Code, Foreground = @Fg0 ]
                                 }
                                 StackPanel [ Grid.Column = 1, Orientation = Vertical ] {
-                                    TextBlock [ Text = "Plan", Style = @UiCaption, Foreground = @Fg2 ]
-                                    TextBlock [ Text = $PlanLabel, Foreground = @Fg0 ]
+                                    TextBlock [ Text = "Tenant cap", Style = @UiCaption, Foreground = @Fg2 ]
+                                    TextBlock [ Text = $CapLabel, Foreground = @Fg0 ]
                                 }
                                 StackPanel [ Grid.Column = 2, Orientation = Vertical ] {
                                     TextBlock [ Text = "State", Style = @UiCaption, Foreground = @Fg2 ]
@@ -159,6 +160,8 @@ resources ClientsResources {
                         DataGrid [ HorizontalAlignment = Stretch, ItemsSource = $Tenants ] {
                             Columns {
                                 DataGridTemplateColumn [ Header = "Tenant",                  MinWidth = 120, CellTemplate = @ClientTenantNameCell ]
+                                DataGridTextColumn     [ Header = "Plan",                    MinWidth = 90,  BindingPath = "PlanLabel" ]
+                                DataGridTextColumn     [ Header = "State",                   MinWidth = 90,  BindingPath = "StateLabel" ]
                                 DataGridTextColumn     [ Header = "Hive",                    MinWidth = 100, BindingPath = "HiveName" ]
                                 DataGridTextColumn     [ Header = "Connection",              MinWidth = 100, BindingPath = "ConnectionLabel" ]
                                 DataGridTemplateColumn [ Header = "Last check-in",           MinWidth = 100, CellTemplate = @ClientTenantLastSeenCell ]

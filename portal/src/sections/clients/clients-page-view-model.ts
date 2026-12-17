@@ -27,9 +27,9 @@ export class ClientRowViewModel extends Observable
         return this.row.displayName
     }
 
-    public get PlanLabel(): string
+    public get CapLabel(): string
     {
-        return this.row.planLabel
+        return this.row.capLabel
     }
 
     public get StateLabel(): string
@@ -74,8 +74,8 @@ export class ClientRowViewModel extends Observable
     }
 }
 
-// The Clients list: every client the clients ledger states, with its plan, state, limits and statement version, and
-// its tenant and hive counts. Read-only: clients come from the ledger, never typed in here.
+// The Clients list: every client the clients ledger states, with its tenant cap, state, limits and statement version,
+// and its tenant and hive counts. Read-only: clients come from the ledger, never typed in here.
 export class ClientsPageViewModel extends PortalPageViewModel
 {
     private readonly rows = new ObservableCollection<ClientRowViewModel>()

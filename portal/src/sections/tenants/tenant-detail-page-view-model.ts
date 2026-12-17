@@ -1,4 +1,5 @@
 import { RelayCommand } from '@pragmatic-tech-ai/mural/runtime'
+import { ClientsViewModel } from '../../clients-view-model.js'
 import { PortalDates } from '../../portal-dates.js'
 import type { OwnerPasswordResetDto, TenantDto } from '../../portal-types.js'
 import { ObservedEnvironmentsViewModel } from '../../shell/observed-environments-view-model.js'
@@ -22,9 +23,14 @@ export class TenantDetailPageViewModel extends PortalPageViewModel
     private static readonly ResetTitle = "Reset the Owner's password?"
     private static readonly ResetMessage = "A new one-time password is generated for the tenant's Owner and shown once. The old password stops working immediately; the Owner signs in to the Tenant Admin console with the new one."
     private static readonly ResetLabel = 'Reset'
+    private static readonly VersionPrefix = 'v'
     private static readonly DisplayNameProperty = 'DisplayName'
     private static readonly ClientNameProperty = 'ClientName'
     private static readonly CreatedLabelProperty = 'CreatedLabel'
+    private static readonly PlanLabelProperty = 'PlanLabel'
+    private static readonly StateLabelProperty = 'StateLabel'
+    private static readonly LimitsLabelProperty = 'LimitsLabel'
+    private static readonly VersionLabelProperty = 'VersionLabel'
     private static readonly HasHiveProperty = 'HasHive'
     private static readonly HasNoHiveProperty = 'HasNoHive'
     private static readonly HiveNameProperty = 'HiveName'
@@ -70,6 +76,30 @@ export class TenantDetailPageViewModel extends PortalPageViewModel
     public get CreatedLabel(): string
     {
         return PortalDates.Label(this.tenant?.createdAt)
+    }
+
+    // The tenant's plan, from its own tenant-scope statement (a client carries no plan).
+    public get PlanLabel(): string
+    {
+        return this.tenant?.entitlement?.planId ?? ClientsViewModel.NoneLabel
+    }
+
+    // The tenant's own entitlement state (a client-level suspend cascades to every tenant).
+    public get StateLabel(): string
+    {
+        return ClientsViewModel.StateLabel(this.tenant?.entitlement)
+    }
+
+    // The tenant's `hives` / `verified-domains` budget.
+    public get LimitsLabel(): string
+    {
+        return ClientsViewModel.LimitsLabel(this.tenant?.entitlement)
+    }
+
+    public get VersionLabel(): string
+    {
+        const entitlement = this.tenant?.entitlement
+        return entitlement === undefined ? ClientsViewModel.NoneLabel : TenantDetailPageViewModel.VersionPrefix + String(entitlement.version)
     }
 
     public get HasHive(): boolean
@@ -163,6 +193,10 @@ export class TenantDetailPageViewModel extends PortalPageViewModel
             DisplayName: this.DisplayName,
             ClientName: this.ClientName,
             CreatedLabel: this.CreatedLabel,
+            PlanLabel: this.PlanLabel,
+            StateLabel: this.StateLabel,
+            LimitsLabel: this.LimitsLabel,
+            VersionLabel: this.VersionLabel,
             HasHive: this.HasHive,
             HiveName: this.HiveName,
             ConnectionLabel: this.ConnectionLabel,
@@ -178,6 +212,10 @@ export class TenantDetailPageViewModel extends PortalPageViewModel
         this.RaisePropertyChanged(P.DisplayNameProperty, b.DisplayName, this.DisplayName)
         this.RaisePropertyChanged(P.ClientNameProperty, b.ClientName, this.ClientName)
         this.RaisePropertyChanged(P.CreatedLabelProperty, b.CreatedLabel, this.CreatedLabel)
+        this.RaisePropertyChanged(P.PlanLabelProperty, b.PlanLabel, this.PlanLabel)
+        this.RaisePropertyChanged(P.StateLabelProperty, b.StateLabel, this.StateLabel)
+        this.RaisePropertyChanged(P.LimitsLabelProperty, b.LimitsLabel, this.LimitsLabel)
+        this.RaisePropertyChanged(P.VersionLabelProperty, b.VersionLabel, this.VersionLabel)
         this.RaisePropertyChanged(P.HasHiveProperty, b.HasHive, this.HasHive)
         this.RaisePropertyChanged(P.HasNoHiveProperty, !b.HasHive, this.HasNoHive)
         this.RaisePropertyChanged(P.HiveNameProperty, b.HiveName, this.HiveName)
@@ -239,6 +277,10 @@ interface TenantDetailSnapshot
     readonly DisplayName: string
     readonly ClientName: string
     readonly CreatedLabel: string
+    readonly PlanLabel: string
+    readonly StateLabel: string
+    readonly LimitsLabel: string
+    readonly VersionLabel: string
     readonly HasHive: boolean
     readonly HiveName: string
     readonly ConnectionLabel: string

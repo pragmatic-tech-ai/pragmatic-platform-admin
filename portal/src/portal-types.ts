@@ -26,15 +26,26 @@ export enum ClientEntitlementState
     Suspended = 'suspended',
 }
 
-// What the clients ledger's newest statement says of a client (never a price).
+// What the clients ledger's newest statement says of a client (never a price). A client has no plan in the
+// two-scope model — it carries the account state and the client-wide `tenants` cap (its plan lives on each tenant).
 export type ClientEntitlementDto =
+{
+    state: ClientEntitlementState | string
+    limits: Record<string, number>
+    version: number
+    issuedAt: string
+    admins: Array<{ issuer: string; subject: string; email: string }>
+}
+
+// What the ledger's newest tenant-scope statement says of a tenant: its plan, its own state and its
+// `hives`/`verified-domains` budget (never a price). state reuses ClientEntitlementState's values (active/suspended).
+export type TenantEntitlementDto =
 {
     planId: string
     state: ClientEntitlementState | string
     limits: Record<string, number>
     version: number
     issuedAt: string
-    admins: Array<{ issuer: string; subject: string; email: string }>
 }
 
 // A client as the console derives it from the ledger's statements: read-only for operators.
@@ -54,6 +65,7 @@ export type TenantDto =
     clientId: string
     displayName: string
     createdAt?: string
+    entitlement?: TenantEntitlementDto
 }
 
 // POST /api/tenants provisions the tenant's Owner and reveals its password exactly once in the response. There is no

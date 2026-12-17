@@ -34,6 +34,16 @@ export class TenantRowViewModel extends Observable
         return this.row.clientName
     }
 
+    public get PlanLabel(): string
+    {
+        return this.row.planLabel
+    }
+
+    public get StateLabel(): string
+    {
+        return this.row.stateLabel
+    }
+
     public get HiveName(): string
     {
         return this.row.hiveName

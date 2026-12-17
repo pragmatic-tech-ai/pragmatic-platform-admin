@@ -1,5 +1,7 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
+import { ClientEntitlementState, type TenantEntitlementDto } from '../../../portal-types.js'
+import { ClientsViewModel } from '../../../clients-view-model.js'
 import { OperatorContext } from '../../../operator-context.js'
 import { PortalNameConfirmDialogViewModel } from '../../../shell/portal-name-confirm-dialog-view-model.js'
 import { PageState } from '../../../shell/portal-page-view-model.js'
@@ -26,7 +28,7 @@ class TenantsFixture
     {
         this.Api = new FakeControlPlane()
             .WithClient('acme', 'Acme')
-            .WithTenant('acme-prod', 'acme', 'Acme Production')
+            .WithTenant('acme-prod', 'acme', 'Acme Production', TenantBilling.Team)
             .WithHive('acme-hive', 'acme-prod', [true, false])
             .WithTenant('acme-dev', 'acme', 'Acme Dev')
         this.Host = new PortalTestHost(this.Api.AsClient(), wireRole)
@@ -313,6 +315,9 @@ describe('Tenants section', () =>
         assert.equal(detail.HiveName, 'Hive acme-hive')
         assert.equal(detail.ConnectionLabel, 'Connected')
         assert.equal(detail.ClusterLabel, 'local / attach')
+        // Billing: the tenant's own plan, state and budget from the ledger's tenant-scope statement.
+        assert.deepEqual([detail.PlanLabel, detail.StateLabel, detail.LimitsLabel, detail.VersionLabel],
+            ['team', ClientsViewModel.ActiveLabel, 'hives 3, verified-domains 5', 'v4'])
         assert.equal(detail.Observed.Rows.Count, 2)
         assert.equal(detail.Observed.Rows.Get(0)?.StatusLabel, 'Ready')
         assert.equal(detail.Observed.Rows.Get(1)?.StatusLabel, 'Not ready')
@@ -328,6 +333,9 @@ describe('Tenants section', () =>
         assert.equal(detail.HiveName, 'No hive yet')
         assert.equal(detail.Observed.IsEmpty, true)
         assert.equal(detail.OpenHiveCommand.CanExecute(), false)
+        // A tenant the ledger holds no statement for shows no plan and no state.
+        assert.deepEqual([detail.PlanLabel, detail.StateLabel, detail.VersionLabel],
+            [ClientsViewModel.NoneLabel, ClientsViewModel.NoStatementLabel, ClientsViewModel.NoneLabel])
     })
 
     it('rail round-trip keeps the tenant detail', async () =>
@@ -387,4 +395,24 @@ describe('Tenants section', () =>
         await Tick.Settle()
         assert.equal(fx.Dialogs.Shown.length, 0)
     })
+
+    it('the tenant list shows each tenant its own plan and state (a client has none)', async () =>
+    {
+        const fx = new TenantsFixture()
+        const list = await fx.List()
+        const rows = new Map(list.Rows.ToArray().map(r => [r.Id, r]))
+        assert.deepEqual([rows.get('acme-prod')?.PlanLabel, rows.get('acme-prod')?.StateLabel], ['team', ClientsViewModel.ActiveLabel])
+        assert.deepEqual([rows.get('acme-dev')?.PlanLabel, rows.get('acme-dev')?.StateLabel],
+            [ClientsViewModel.NoneLabel, ClientsViewModel.NoStatementLabel])
+    })
 })
+
+// A tenant-scope entitlement statement for the Tenants views: a plan, the tenant's own state and its
+// hives / verified-domains budget (never the client's `tenants` cap).
+class TenantBilling
+{
+    public static get Team(): TenantEntitlementDto
+    {
+        return { planId: 'team', state: ClientEntitlementState.Active, limits: { 'hives': 3, 'verified-domains': 5 }, version: 4, issuedAt: '2026-11-20T10:00:00.000Z' }
+    }
+}

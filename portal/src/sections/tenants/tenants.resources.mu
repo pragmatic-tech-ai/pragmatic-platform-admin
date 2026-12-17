@@ -59,6 +59,8 @@ resources TenantsResources {
                     Columns {
                         DataGridTemplateColumn [ Header = "Tenant",                 MinWidth = 120, CellTemplate = @TenantNameCell ]
                         DataGridTextColumn     [ Header = "Client",                 MinWidth = 100, BindingPath = "ClientName" ]
+                        DataGridTextColumn     [ Header = "Plan",                   MinWidth = 90,  BindingPath = "PlanLabel" ]
+                        DataGridTextColumn     [ Header = "State",                  MinWidth = 90,  BindingPath = "StateLabel" ]
                         DataGridTextColumn     [ Header = "Hive (1:1)",             MinWidth = 100, BindingPath = "HiveName" ]
                         DataGridTemplateColumn [ Header = "Hive connection",        MinWidth = 120, CellTemplate = @TenantConnectionCell ]
                         DataGridTextColumn     [ Header = "Environments (observed)", MinWidth = 120, BindingPath = "EnvCountText" ]
@@ -158,6 +160,35 @@ resources TenantsResources {
                                     TextBlock [ Text = "Cluster", Style = @UiCaption, Foreground = @Fg2 ]
                                     TextBlock [ Text = $ClusterLabel, Foreground = @Fg0 ]
                                 }
+                            }
+                        }
+                    }
+
+                    // Billing: the tenant's plan, its own entitlement state and its hives / verified-domains
+                    // budget, from the ledger's tenant-scope statement (read-only; the ledger owns it. A client-level
+                    // suspend cascades here).
+                    TextBlock [ Text = "Billing", Style = @UiLabel, Foreground = @Fg1, Margin = (0,0,0,4) ]
+                    TextBlock [ Text = "The tenant's plan, state and budget as the clients ledger states them. A client has no plan of its own; each tenant does.",
+                                Style = @UiCaption, Foreground = @Fg2, TextWrapping = Wrap, Margin = (0,0,0,6) ]
+                    Border [ Fill = @Bg1, Stroke = Pen [ Brush = @Border ], Padding = (12,10,12,10), Margin = (0,0,0,16) ] {
+                        Grid {
+                            ColumnDefinitions {
+                                ColumnDefinition [ Width = GridLength.Star ]
+                                ColumnDefinition [ Width = GridLength.Star ]
+                                ColumnDefinition [ Width = GridLength.Star ]
+                            }
+                            StackPanel [ Grid.Column = 0, Orientation = Vertical ] {
+                                TextBlock [ Text = "Plan", Style = @UiCaption, Foreground = @Fg2 ]
+                                TextBlock [ Text = $PlanLabel, Foreground = @Fg0 ]
+                            }
+                            StackPanel [ Grid.Column = 1, Orientation = Vertical ] {
+                                TextBlock [ Text = "State", Style = @UiCaption, Foreground = @Fg2 ]
+                                TextBlock [ Text = $StateLabel, Foreground = @Fg0 ]
+                                TextBlock [ Text = $VersionLabel, Style = @UiCaption, Foreground = @Fg2 ]
+                            }
+                            StackPanel [ Grid.Column = 2, Orientation = Vertical ] {
+                                TextBlock [ Text = "Budget", Style = @UiCaption, Foreground = @Fg2 ]
+                                TextBlock [ Text = $LimitsLabel, Foreground = @Fg0 ]
                             }
                         }
                     }

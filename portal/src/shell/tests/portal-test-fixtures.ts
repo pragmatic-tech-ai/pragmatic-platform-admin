@@ -10,7 +10,7 @@ import { Signal } from '@pragmatic-tech-ai/todl-runtime'
 import { ApiError, AutomationPolicyRejected, type ControlPlaneClient } from '../../api-client.js'
 import { PlatformShell } from '../platform-shell.js'
 import { OperatorContext } from '../../operator-context.js'
-import { AgentInstallState, AgentInstallStep, ConsoleInstallState, ConsoleInstallStep, DomainApprovalState, EmailDomainSource, type AgentInstallStatusDto, type ConsoleInstallStatusDto, type TenantEmailDomainsDto, type ClientEntitlementDto } from '../../portal-types.js'
+import { AgentInstallState, AgentInstallStep, ConsoleInstallState, ConsoleInstallStep, DomainApprovalState, EmailDomainSource, type AgentInstallStatusDto, type ConsoleInstallStatusDto, type TenantEmailDomainsDto, type ClientEntitlementDto, type TenantEntitlementDto } from '../../portal-types.js'
 import type { IntentDto, ConsoleRemovalDto, HiveConsoleSpecDto, HiveDeleteOutcomeDto, InHiveOwnerPasswordDto, OwnerPasswordResetDto } from '../../portal-types.js'
 import type { ActivityDto, HostCodeDto, HostDto, ClientDto, CreatedTenantDto, FleetHiveDto, GatingDto, HiveBootstrapDto, HiveDto, HiveRolloutDto, LedgerDto, ManifestDto, ObservationDto, OperatorSummaryDto, StaffOperatorDto, PolicyDto, ProvisionInputDto, ProvisionResultDto, ReleaseRefreshDto, SelectionDto, TenantDto, ApprovalDto, GroupApprovalDto, AutomationActionDto, AutomationPolicyDto } from '../../portal-types.js'
 import { DownloadService } from '../download-service.js'
@@ -327,10 +327,12 @@ export class FakeControlPlane
         return this
     }
 
-    // Seeds a tenant of a client.
-    public WithTenant(id: string, clientId: string, displayName: string = 'Tenant ' + id): this
+    // Seeds a tenant of a client, optionally with its tenant-scope entitlement statement (plan, state, budget).
+    public WithTenant(id: string, clientId: string, displayName: string = 'Tenant ' + id, entitlement?: TenantEntitlementDto): this
     {
-        this.Tenants.push({ id, clientId, displayName, createdAt: '2026-10-02T00:00:00.000Z' })
+        this.Tenants.push(entitlement === undefined
+            ? { id, clientId, displayName, createdAt: '2026-10-02T00:00:00.000Z' }
+            : { id, clientId, displayName, createdAt: '2026-10-02T00:00:00.000Z', entitlement })
         return this
     }
 
