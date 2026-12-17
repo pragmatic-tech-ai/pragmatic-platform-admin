@@ -1,8 +1,8 @@
 import { ApprovalStatus } from '@pragmatic-tech-ai/pragmatic-app-host'
 import { GroupApproval } from './group-approval.js'
 
-/** Storage of queued group approvals. Resolve and Consume are conditional and atomic, exactly as the single-approval
- *  repository, so one human decision and one single-use redeem can never race into two. */
+/** Storage of queued group approvals. Resolve, Consume and Restore are conditional and atomic, exactly as the
+ *  single-approval repository, so one human decision and one single-use redeem can never race into two. */
 export interface IGroupApprovalRepository
 {
     /** Stores the group and prunes rows submitted more than 90 days before now. */
@@ -13,8 +13,12 @@ export interface IGroupApprovalRepository
     List(status: ApprovalStatus | undefined, now: Date, limit: number, principal?: string): Promise<readonly GroupApproval[]>
     /** True only if the group was Pending and unexpired. */
     Resolve(id: string, outcome: ApprovalStatus.Approved | ApprovalStatus.Refused, actor: string, reason: string | undefined, ticketExpiresAt: Date | undefined, now: Date): Promise<boolean>
-    /** Single use: true on exactly one call for an Approved group whose ticket is live. */
+    /** Single use: true on exactly one call for an Approved group whose ticket is live. Claims the ticket (Approved →
+     *  Used) before the group runs, so a concurrent or repeated redeem loses the race. */
     Consume(id: string, now: Date): Promise<boolean>
+    /** Un-spends a redeem that accomplished nothing (Used → Approved), keeping the original ticket expiry so the same
+     *  group can be retried without a new human decision. True only if the group was Used. */
+    Restore(id: string): Promise<boolean>
 }
 
 /** Process-local group-approval storage, for tests and single-process tools only. */
@@ -73,6 +77,17 @@ export class InMemoryGroupApprovalRepository implements IGroupApprovalRepository
             return Promise.resolve(false)
         }
         this.rows.set(id, new GroupApproval(row.Id, row.Principal, row.Items, row.Digest, row.SubmittedAt, row.ExpiresAt, ApprovalStatus.Used, row.ResolvedBy, row.ResolvedAt, row.Reason, row.TicketExpiresAt))
+        return Promise.resolve(true)
+    }
+
+    public Restore(id: string): Promise<boolean>
+    {
+        const row = this.rows.get(id)
+        if (row === undefined || row.Stored !== ApprovalStatus.Used)
+        {
+            return Promise.resolve(false)
+        }
+        this.rows.set(id, new GroupApproval(row.Id, row.Principal, row.Items, row.Digest, row.SubmittedAt, row.ExpiresAt, ApprovalStatus.Approved, row.ResolvedBy, row.ResolvedAt, row.Reason, row.TicketExpiresAt))
         return Promise.resolve(true)
     }
 

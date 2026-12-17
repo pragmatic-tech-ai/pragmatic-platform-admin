@@ -126,7 +126,9 @@ export interface GroupApprovalGateOptions
  *  - ONE APPROVAL: the whole group is Supervised — it always needs the single human decision (approve/refuse), exactly
  *    as one Supervised approval does; an all-Autonomous group still waits for the human.
  *  - ONE-SHOT REDEEM: redemption verifies the group is this principal's, matches the frozen digest, is Approved and
- *    unexpired, then spends a single-use ticket (Consume); a second redeem loses the race and is a conflict.
+ *    unexpired, then claims a single-use ticket (Consume) before any item runs; a second or concurrent redeem loses
+ *    the race and is a conflict. The ticket is restored (kept for a retry) only when the run accomplished nothing
+ *    because every attempt failed — a failed run never burns the operator's approval.
  *  - PER-ITEM, NO ROLLBACK: each item is re-checked against the live policy AND its route's own claims guard at
  *    execution and skipped (never elevated) if it is no longer within its ceiling or the redeeming session's roles
  *    would be refused the route; executed items run once, in order, and a failure is reported per item without rolling
@@ -221,8 +223,10 @@ export class GroupApprovalGate
     /**
      * Redeem an approved group for `principal` once, executing each item in order as `actor` (`agent:<id>`). Any binding
      * failure (unknown, wrong principal, digest mismatch, not approved, expired, or already used) is a conflict and runs
-     * nothing. On success the single-use ticket is spent before any item runs, so a concurrent or repeated redeem is a
-     * conflict, and each item is executed (or skipped if no longer within its ceiling) and reported.
+     * nothing. On success the single-use ticket is claimed before any item runs, so a concurrent or repeated redeem is
+     * a conflict, and each item is executed (or skipped if no longer within its ceiling) and reported. The ticket is
+     * restored for a retry only when the group executed nothing and at least one item failed (or execution throws
+     * wholesale); a group that did any real work, or that only skipped items, stays spent.
      */
     public async Redeem(principal: string, context: GroupExecutionContext, groupId: string, expectedDigest: string | undefined): Promise<GroupRedeemDecision>
     {
@@ -263,7 +267,27 @@ export class GroupApprovalGate
         {
             return G.Conflict(GroupConflictReason.Used)
         }
-        return { Kind: GroupRedeemKind.Report, Report: await this.Execute(group, context) }
+        // The ticket is claimed (Consumed) before any item runs, so a concurrent or repeated redeem conflicts. After
+        // execution, keep it spent when the group did real work (any item executed) or had nothing to do (all skipped —
+        // a deliberate policy decision). Restore it (Used → Approved, keeping its expiry) only when the group
+        // accomplished nothing because its attempts FAILED, so a failed run never burns the operator's approval and the
+        // same group can be retried. A wholesale failure (Execute itself throws) restores too, then propagates — with
+        // no rollback, items that already executed are never re-run, so a partially-executed group stays spent.
+        let report: GroupExecutionReport
+        try
+        {
+            report = await this.Execute(group, context)
+        }
+        catch (err)
+        {
+            await this.Groups.Restore(groupId)
+            throw err
+        }
+        if (report.Executed === 0 && report.Failed > 0)
+        {
+            await this.Groups.Restore(groupId)
+        }
+        return { Kind: GroupRedeemKind.Report, Report: report }
     }
 
     /** Runs each item in order under the live policy, never elevating: an item no longer within its ceiling is skipped. */

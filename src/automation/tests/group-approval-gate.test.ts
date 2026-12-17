@@ -252,6 +252,78 @@ test('partial failures are reported per item and never roll back the ones that r
     assert.equal(executor.Runs.length, 3)
 })
 
+test('a group whose every attempt fails keeps the approval, so the same group can be retried', async () =>
+{
+    // All three items fail (none executed): the operator's approval must not be burned.
+    const status = new Map([['/api/tenants/a', 500], ['/api/tenants/b', 500], ['/api/tenants/c', 500]])
+    const executor = new FakeExecutor(status)
+    const h = harness(tenantTable(), executor)
+    const id = await queueAndApprove(h, [delTenantA, delTenantB, delTenantC])
+    const first = await h.Gate.Redeem(Principal, context(), id, undefined)
+    assert.equal(first.Kind, GroupRedeemKind.Report)
+    if (first.Kind === GroupRedeemKind.Report)
+    {
+        assert.equal(first.Report.Executed, 0)
+        assert.equal(first.Report.Failed, 3)
+    }
+    assert.equal(executor.Runs.length, 3)
+    // Nothing executed and attempts failed → the ticket is restored to Approved, not burned.
+    assert.equal((await h.Groups.Get(id))?.Stored, ApprovalStatus.Approved)
+    // The same group redeems again; this time the downstream succeeds and the group commits (spent).
+    status.clear()
+    const retry = await h.Gate.Redeem(Principal, context(), id, undefined)
+    assert.equal(retry.Kind, GroupRedeemKind.Report)
+    if (retry.Kind === GroupRedeemKind.Report)
+    {
+        assert.equal(retry.Report.Executed, 3)
+    }
+    assert.equal(executor.Runs.length, 6)
+    assert.equal((await h.Groups.Get(id))?.Stored, ApprovalStatus.Used)
+})
+
+test('a partially-executed group stays spent — a retry cannot re-run the executed item', async () =>
+{
+    const executor = new FakeExecutor(new Map([['/api/tenants/b', 409]]))
+    const h = harness(tenantTable(), executor)
+    const id = await queueAndApprove(h, [delTenantA, delTenantB])
+    const first = await h.Gate.Redeem(Principal, context(), id, undefined)
+    assert.equal(first.Kind, GroupRedeemKind.Report)
+    if (first.Kind === GroupRedeemKind.Report)
+    {
+        assert.equal(first.Report.Executed, 1)
+        assert.equal(first.Report.Failed, 1)
+    }
+    // One item executed → the group did real work, so it stays spent even though one item failed.
+    assert.equal((await h.Groups.Get(id))?.Stored, ApprovalStatus.Used)
+    const second = await h.Gate.Redeem(Principal, context(), id, undefined)
+    assert.equal(second.Kind, GroupRedeemKind.Conflict)
+    if (second.Kind === GroupRedeemKind.Conflict)
+    {
+        assert.equal(second.Reason, GroupConflictReason.Used)
+    }
+    assert.equal(executor.Runs.length, 2)
+})
+
+test('an all-skipped group stays spent — a skip is a policy decision, not a failure', async () =>
+{
+    const h = harness(tenantTable())
+    const id = await queueAndApprove(h, [delTenantA, delTenantB])
+    // Pin tenant.delete to None for everyone after approval: every item is skipped at execution.
+    await h.Policies.Save(new AutomationPolicy(true, [{ ActionId: 'platform.tenant.delete', Principal: AutomationPolicy.StarPrincipal, Level: AutomationCeiling.None }], 86_400_000, 86_400_000, undefined, undefined))
+    const decision = await h.Gate.Redeem(Principal, context(), id, undefined)
+    assert.equal(decision.Kind, GroupRedeemKind.Report)
+    if (decision.Kind === GroupRedeemKind.Report)
+    {
+        assert.equal(decision.Report.Executed, 0)
+        assert.equal(decision.Report.Failed, 0)
+        assert.equal(decision.Report.Skipped, 2)
+    }
+    // Nothing failed → the approval is consumed (not restored); a second redeem conflicts.
+    assert.equal((await h.Groups.Get(id))?.Stored, ApprovalStatus.Used)
+    const second = await h.Gate.Redeem(Principal, context(), id, undefined)
+    assert.equal(second.Kind, GroupRedeemKind.Conflict)
+})
+
 test('redeem of a not-yet-approved group is a conflict and runs nothing', async () =>
 {
     const h = harness(tenantTable())
