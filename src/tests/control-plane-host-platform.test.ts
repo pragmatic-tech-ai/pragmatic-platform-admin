@@ -21,6 +21,9 @@ import { TenantRegistry } from '../tenant-registry.js'
 import { HiveRegistry } from '../hive-registry.js'
 import { InvalidTenantIdError, type IdpConnection } from '../idp-service.js'
 import { PlatformDirectory, RecordExistsError, RecordKind } from '../platform-directory.js'
+import { PlacementRegistry } from '../placement/placement-registry.js'
+import { PlacementState, PlacementStore, type PlacementRecord } from '../placement/placement-record.js'
+import { MemoryRecordMap } from '../tenant-plane/index.js'
 
 type Reply = { status: number; body: string; cacheControl?: string }
 
@@ -165,6 +168,7 @@ describe('ControlPlaneHost platform routes', () =>
     let idp: FakeIdpService
     let deployments: PlatformDeploymentRegistry
     let statements: TestEntitlements
+    let placements: PlacementRegistry
 
     beforeEach(async () =>
     {
@@ -181,9 +185,12 @@ describe('ControlPlaneHost platform routes', () =>
         await directory.RecordClient({ id: 'acme', displayName: 'Acme' })
         deployments = await RolloutFixture.Create(parent, directory, new HiveOrchestratorFactory())
         const sessions = await HostSessions.With(FakeOperator.Token, FakeOperator.Principal())
+        const placementStore = new PlacementStore(new MemoryRecordMap<PlacementRecord>())
+        await placementStore.Load()
+        placements = new PlacementRegistry(placementStore)
         host = new ControlPlaneHost({ Service: {} as IEnvironmentService, Graphs: {} as IGraphService, PortalRoot: root, Operator: new FakeOperator(), Sessions: sessions.Sessions,
             Directory: directory, Entitlements: TestEntitlements.Gate(directory, statements = new TestEntitlements()), Deployments: deployments, Provisioning: (fake = new FakeProvisioning(directory)).AsService(), Observations: RolloutFixture.Observations(parent),
-            Idp: (idp = new FakeIdpService()) })
+            Placements: placements, Idp: (idp = new FakeIdpService()) })
         await host.Listen(0, '127.0.0.1')
     })
 
@@ -244,6 +251,38 @@ describe('ControlPlaneHost platform routes', () =>
         assert.match(fake.Calls[0]?.createdBy ?? '', /^operator:.+@/)
         assert.equal((await Harness.Send(host, 'POST', '/api/hives', { id: 'h1', tenantId: 't1', displayName: 'H', cluster: { backend: 'local', mode: 'attach' }, registry: { mode: 'attach' } })).status, 201)
         assert.equal(JSON.parse((await Harness.Send(host, 'GET', '/api/hives/h1')).body).level, HiveLevel.Hosted)
+    })
+
+    it('POST /api/tenants/ID/placement requests a hosted hive for the tenant (201) and names the operator as requestedBy', async () =>
+    {
+        await Harness.Send(host, 'POST', '/api/tenants', { id: 't1', clientId: 'acme', displayName: 'T', ownerEmail: 'o@x.test' })
+        const r = await Harness.Send(host, 'POST', '/api/tenants/t1/placement')
+        assert.equal(r.status, 201)
+        const body = JSON.parse(r.body)
+        assert.ok(body.id.startsWith(PlacementRegistry.IdPrefix))
+        assert.deepEqual([body.tenantId, body.clientId, body.state], ['t1', 'acme', PlacementState.Requested])
+        assert.match(placements.Get(body.id)?.requestedBy ?? '', /^operator:.+@/)
+    })
+
+    it('a repeated placement request is idempotent: the tenant\'s live placement is returned (200), not a second one', async () =>
+    {
+        await Harness.Send(host, 'POST', '/api/tenants', { id: 't1', clientId: 'acme', displayName: 'T', ownerEmail: 'o@x.test' })
+        const first = JSON.parse((await Harness.Send(host, 'POST', '/api/tenants/t1/placement')).body)
+        const again = await Harness.Send(host, 'POST', '/api/tenants/t1/placement')
+        assert.equal(again.status, 200)
+        assert.equal(JSON.parse(again.body).id, first.id)
+        assert.equal(placements.List().length, 1)
+    })
+
+    it('a placement request for an unknown tenant is 404, and one the client is not entitled to is 403 not-entitled', async () =>
+    {
+        assert.equal((await Harness.Send(host, 'POST', '/api/tenants/nope/placement')).status, 404)
+        await Harness.Send(host, 'POST', '/api/tenants', { id: 't1', clientId: 'acme', displayName: 'T', ownerEmail: 'o@x.test' })
+        statements.State('acme', { Limits: { 'hives': 0 } })
+        const refused = await Harness.Send(host, 'POST', '/api/tenants/t1/placement')
+        assert.equal(refused.status, 403)
+        assert.deepEqual([JSON.parse(refused.body).code, JSON.parse(refused.body).reason], ['not-entitled', 'limit-reached'])
+        assert.equal(placements.List().length, 0)
     })
 
     it('provisions a tenant and reveals the one-time Owner password with no-store', async () =>

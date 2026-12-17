@@ -41,6 +41,8 @@ import type { HostRoutes } from './hosts/host-routes.js'
 import type { OperatorIntentRoutes } from './intents/operator-intent-routes.js'
 import type { RegistryOperatorRoutes } from './registry/registry-operator-routes.js'
 import type { PlatformDirectory } from './platform-directory.js'
+import type { PlacementRegistry } from './placement/placement-registry.js'
+import type { PlacementRecord } from './placement/placement-record.js'
 import type { ConsoleAdvertRegistry } from './console-advert-registry.js'
 import type { ConsoleDomainApprovals } from './console-domain-approvals.js'
 import type { PlatformEmailDomains } from './platform-email-domains.js'
@@ -190,6 +192,11 @@ export interface ControlPlaneHostOptions
     /** The clients' entitlement statements and the decision an operator's tenant or hive create passes (shared with the
      *  customer API); without it every such create is refused `not-entitled` (deny by default) and clients show none. */
     Entitlements?: OperatorEntitlementGate
+    /** The hosted-hive placements registry (shared with the customer API and the host exchange). With it, an operator or
+     *  governed automation can request a hosted hive for a tenant (POST /api/tenants/ID/placement), the counterpart of the
+     *  customer enrolment flow's StartEnrolment(Hosted). Without it that route is unmounted and only the customer flow
+     *  requests placements. */
+    Placements?: PlacementRegistry
     /** The hosts' operator routes (C5.1: issue a host code, list hosts); absent, the routes are absent. */
     Hosts?: HostRoutes
     /** The intents of hives managed by pulls (C3.4: list, publish, reissue, release selection); undefined leaves them unmounted. */
@@ -275,6 +282,7 @@ export class ControlPlaneHost
     private static readonly TenantGatingVersionPath = '/api/tenants/:id/gating/:version'
     private static readonly HiveRolloutPath = '/api/hives/:id/rollout'
     private static readonly TenantOwnerPasswordPath = '/api/tenants/:id/owner-password'
+    private static readonly TenantPlacementPath = '/api/tenants/:id/placement'
     private static readonly TenantEmailDomainsPath = '/api/tenants/:id/email-domains'
     private static readonly TenantPolicyPrefix = '/api/tenants/:id/policy/'
     private static readonly HivePolicyPrefix = '/api/hives/:id/policy/'
@@ -312,6 +320,7 @@ export class ControlPlaneHost
     private static readonly ActionTenantCreate = 'platform.tenant.create'
     private static readonly ActionTenantDelete = 'platform.tenant.delete'
     private static readonly ActionTenantResetOwnerPassword = 'platform.tenant.reset-owner-password'
+    private static readonly ActionPlacementRequest = 'platform.placement.request'
     private static readonly ActionHiveCreate = 'platform.hive.create'
     private static readonly ActionHiveDelete = 'platform.hive.delete'
     private static readonly ActionHiveInstallConsole = 'platform.hive.install-console'
@@ -632,6 +641,15 @@ export class ControlPlaneHost
         write(HttpMethod.Post, C.TenantGatingPath, C.ActionGatingSet, AutomationCeiling.Supervised, ctx => this.HandleGate(ctx))
         write(HttpMethod.Delete, C.TenantGatingVersionPath, C.ActionGatingUnset, AutomationCeiling.Supervised, ctx => this.HandleUngate(ctx))
         write(HttpMethod.Post, C.TenantOwnerPasswordPath, C.ActionTenantResetOwnerPassword, AutomationCeiling.None, ctx => this.HandleOwnerPasswordReset(ctx))
+        const placements = this.options.Placements
+        if (placements !== undefined)
+        {
+            // An operator or governed automation requests a hosted hive for the tenant (the capability the customer
+            // enrolment flow has always had). Supervised, like every other create: an agent's call is queued for a human
+            // go-ahead. A runtime policy can only lower a route below its ceiling, never above it, so unattended placement
+            // would need an Autonomous ceiling here — a deliberate security decision, not taken by this route.
+            write(HttpMethod.Post, C.TenantPlacementPath, C.ActionPlacementRequest, AutomationCeiling.Supervised, ctx => this.HandleRequestPlacement(placements, ctx))
+        }
         this.AddPolicyRoutes(write, C.TenantPolicyPrefix, C.TenantPolicyArea, false)
         this.AddPolicyRoutes(write, C.HivePolicyPrefix, C.HivePolicyArea, true)
         const domains = this.options.EmailDomains
@@ -1533,6 +1551,16 @@ export class ControlPlaneHost
         return session === null ? undefined : ControlPlaneHost.OperatorKeyPrefix + (session.Claims.First(ControlPlaneHost.EmailClaim) ?? session.Subject)
     }
 
+    /** A placement's HTTP shape: its id and state, the tenant and client it is for, when it was requested, and the hive
+     *  that has enrolled from it (once one has) — none of its host, scheduling or failure internals. */
+    private static ToPlacementDto(record: PlacementRecord): Record<string, unknown>
+    {
+        return {
+            id: record.id, tenantId: record.tenantId, clientId: record.clientId, state: record.state, requestedAt: record.requestedAt,
+            ...(record.hiveId === undefined ? {} : { hiveId: record.hiveId }),
+        }
+    }
+
     /** Projects a stored tenant to its HTTP shape, dropping the internal IdP refs (base URL, CA path, admin-token ref). */
     private static ToTenantDto(record: TenantRecord): TenantDto
     {
@@ -1810,6 +1838,43 @@ export class ControlPlaneHost
             created = tenant === undefined ? await create() : await this.entitlements.Run(tenant.clientId, [EntitledOperation.EnrolHive], create)
         }
         ctx.WriteJson(C.StatusCreated, created)
+    }
+
+    /**
+     * POST /api/tenants/ID/placement: requests a hosted hive for the tenant — the operator / governed-automation
+     * counterpart of the customer enrolment flow's StartEnrolment(Hosted). The tenant's client is resolved from the
+     * directory (404 for an unknown tenant); the tenant's client must be entitled to another hive (enrol-hive), exactly
+     * as an operator hive create does. Idempotent: a tenant that already has a live placement
+     * (requested, scheduled or placed) gets that one back (200) with no second request and no second entitlement draw, so
+     * a repeated run — a nightly build re-asking — never piles up placements. A fresh placement answers 201. A hosted hive
+     * is always own-domain, so no console-address choice is taken here.
+     */
+    private async HandleRequestPlacement(placements: PlacementRegistry, ctx: RequestContext): Promise<void>
+    {
+        const C = ControlPlaneHost
+        JsonApi.Drain(ctx.Request)
+        const tenantId = ctx.Param(C.IdParam)
+        const tenant = this.options.Directory.GetTenant(tenantId)
+        if (tenant === undefined)
+        {
+            ctx.WriteJson(C.StatusNotFound, { error: C.NotFoundMessage })
+            return
+        }
+        const live = placements.LiveFor(tenantId)[0]
+        if (live !== undefined)
+        {
+            ctx.WriteJson(C.StatusOk, C.ToPlacementDto(live))
+            return
+        }
+        const requestedBy = C.OperatorKeyOf(ctx)
+        if (requestedBy === undefined)
+        {
+            ctx.WriteJson(C.StatusUnauthorized, { error: C.UnauthenticatedMessage })
+            return
+        }
+        const record = await this.entitlements.Run(tenant.clientId, [EntitledOperation.EnrolHive],
+            () => placements.Request(tenant.clientId, tenantId, requestedBy))
+        ctx.WriteJson(C.StatusCreated, C.ToPlacementDto(record))
     }
 
     /** POST /api/provision: a client, tenant and hive in one go (each new or `existing`), its one-time secrets revealed once. */

@@ -71,4 +71,25 @@ describe('PlacementRegistry', () =>
         await store.Put({ ...placed, state: PlacementState.Failed })
         assert.equal(registry.OutstandingFor(C.ClientId, new Date()), 1, 'a failed placement holds nothing')
     })
+
+    it('live placements of a tenant are the requested, scheduled and placed ones (with a hive or not), per tenant', async () =>
+    {
+        const store = new PlacementStore(new MemoryRecordMap<PlacementRecord>())
+        await store.Load()
+        const registry = new PlacementRegistry(store)
+        const requested = await registry.Request(C.ClientId, C.TenantA, C.RequestedBy)
+        await registry.Request(C.ClientId, C.TenantB, C.RequestedBy)
+        await registry.Request(C.OtherClient, C.OtherTenant, C.RequestedBy)
+        assert.deepEqual(registry.LiveFor(C.TenantA).map(p => p.id), [requested.id])
+        assert.equal(registry.LiveFor(C.TenantB).length, 1, 'a sibling tenant is independent')
+        // Placed, with a hive enrolled from it: still live (a running hosted hive).
+        await store.Put({ ...requested, state: PlacementState.Placed, hiveId: 'hvaaaaaaaaaa' })
+        assert.deepEqual(registry.LiveFor(C.TenantA).map(p => p.id), [requested.id])
+        // Failed, cancelled and removed are not live.
+        for (const dead of [PlacementState.Failed, PlacementState.Cancelled, PlacementState.Removed])
+        {
+            await store.Put({ ...requested, state: dead })
+            assert.equal(registry.LiveFor(C.TenantA).length, 0, dead + ' is not live')
+        }
+    })
 })

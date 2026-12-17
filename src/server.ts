@@ -392,6 +392,7 @@ export class ControlPlaneServer
             OperatorSignIn: staffSignIn?.SignIn, StaffOperators: staffSignIn?.Directory,
             ServiceBearer: serviceBearer, Automation: automation,
             Entitlements: new OperatorEntitlementGate(entitlements, usage, clientLock),
+            Placements: hostedPlacements,
             Hosts: new HostRoutes(hostRegistry, hostedPlacements, codes),
             Intents: new OperatorIntentRoutes(intentPublisher, intents, deployments), Registry: new RegistryOperatorRoutes(directory),
         })
