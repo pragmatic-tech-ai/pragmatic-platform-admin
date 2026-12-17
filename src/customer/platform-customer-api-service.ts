@@ -1,6 +1,7 @@
 import { EntitledOperation, EntitlementDecision, EntitlementState } from '@pragmatic-tech-ai/pragmatic-entitlements-contract'
 import type { CentralLoginSubject, EntitlementStatement } from '@pragmatic-tech-ai/pragmatic-entitlements-contract'
 import { ConsoleAddressChoice, CustomerIds, RelayedLabels, CustomerApiError, CustomerApiGate, CustomerErrorCode, CustomerErrorCodes, EnrolmentStart, EnvironmentRequest, HiveLevel, SuggestedRelayedLabel, TenantView } from '@pragmatic-tech-ai/pragmatic-customer-api-contract'
+import type { ILedgerTenants } from './ledger-tenant-client.js'
 import type { CreateTenantRequest, DomainVerification, DomainVerificationRequest, HiveView, ICustomerApiService, LeaveHiveRequest, ListHivesRequest, ListTenantsRequest, RequestEnvironmentRequest, StartEnrolmentRequest, SuggestRelayedLabelRequest } from '@pragmatic-tech-ai/pragmatic-customer-api-contract'
 import { ConsoleAddress, CreateEnvironment, type EnvironmentPurpose, type IntentAction } from '@pragmatic-tech-ai/pragmatic-hive-protocol'
 import { IntentRefusal, IntentRefusedError } from '../intents/intent-publisher.js'
@@ -91,6 +92,9 @@ export interface CustomerApiServiceParts
     Random?: (size: number) => Buffer
     /** Without it nothing is recorded for operators (tests). */
     Activity?: IOperatorActivity
+    /** Opens each created tenant's commercial record in the clients ledger (D1). Off when the ledger link is unset
+     *  (tests, environments without the link): a created tenant is then not registered in the ledger. */
+    Ledger?: ILedgerTenants
     Now?: () => Date
 }
 
@@ -143,12 +147,12 @@ export class PlatformCustomerApiService implements ICustomerApiService
             }
             try
             {
+                // D1: open the tenant's commercial record in the clients ledger first (idempotent), so the operational
+                // record is created only once the ledger holds the tenant and can issue its statement when a plan is
+                // set. The ledger down or the id taken fails the create; the operator retries. Off (no link): skipped,
+                // and the tenant stays unentitled until the ledger states a plan for it.
+                await this.parts.Ledger?.Register(request.ClientId, request.TenantId, request.DisplayName)
                 const record = await this.parts.Directory.CreateTenant({ id: request.TenantId, clientId: request.ClientId, displayName: request.DisplayName, createdBy: customer.Key })
-                // D1 seam: the console opens the tenant's operational record here; it should also open the tenant's
-                // commercial record in the clients ledger (RegisterTenant), so the ledger can issue the tenant's
-                // statement once a plan is set. That ledger call is not wired yet — the ledger exposes no operator
-                // register-tenant API (ledger-contract has only RegisterClient) and the console has no ledger client.
-                // A freshly created tenant is therefore unentitled until the ledger states a plan for it.
                 return PlatformCustomerApiService.TenantViewOf(record)
             }
             catch (err)

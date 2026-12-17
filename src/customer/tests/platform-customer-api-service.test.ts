@@ -7,6 +7,7 @@ import { DomainVerificationRecord, DomainVerifyThrottledError } from '../../tena
 import { TxtLookupStatus } from '../../txt-resolver.js'
 import { EntitlementSamples } from '../../entitlements/tests/entitlement-samples.js'
 import { CustomerFixture } from './customer-fixture.js'
+import type { ILedgerTenants } from '../ledger-tenant-client.js'
 import { ClientLock } from '../client-lock.js'
 import { PlatformCustomerApiService } from '../platform-customer-api-service.js'
 import type { PlatformEmailDomains } from '../../platform-email-domains.js'
@@ -56,6 +57,22 @@ class ThrottledDomains
     public async CheckForCustomer(): Promise<never>
     {
         throw new DomainVerifyThrottledError(ThrottledDomains.Message)
+    }
+}
+
+/** Records each register call and, when armed, refuses it with a customer error (as the real ledger client would). */
+class RecordingLedger implements ILedgerTenants
+{
+    public readonly Calls: Array<readonly [string, string, string]> = []
+    public Fail: CustomerErrorCode | undefined
+
+    public async Register(clientId: string, tenantId: string, displayName: string): Promise<void>
+    {
+        this.Calls.push([clientId, tenantId, displayName])
+        if (this.Fail !== undefined)
+        {
+            throw new CustomerApiError(this.Fail)
+        }
     }
 }
 
@@ -131,6 +148,30 @@ describe('PlatformCustomerApiService: tenants and domains', () =>
             assert.equal(view.ClientId, S.ClientId)
             assert.deepEqual((await f.Service().ListTenants(S.Admin(), new ListTenantsRequest(S.ClientId))).map(tenant => tenant.TenantId), [C.TenantId])
             assert.equal((f.Directory.GetTenant(C.TenantId) as { createdBy?: string }).createdBy, S.Admin().Key)
+        })
+
+        it(`${backend}: registers each created tenant in the ledger`, async () =>
+        {
+            const f = await CustomerFixture.Open(await makeSession())
+            await f.State(S.Statement(1))
+            await f.State(S.TenantStatement(1, { TenantId: C.TenantId }))
+            const ledger = new RecordingLedger()
+            const view = await new PlatformCustomerApiService({ ...f.Parts, Ledger: ledger }).CreateTenant(S.Admin(), C.Create())
+            assert.equal(view.TenantId, C.TenantId)
+            assert.deepEqual(ledger.Calls, [[S.ClientId, C.TenantId, C.DisplayName]])
+        })
+
+        it(`${backend}: a ledger register failure refuses the create before the operational record is written`, async () =>
+        {
+            const f = await CustomerFixture.Open(await makeSession())
+            await f.State(S.Statement(1))
+            await f.State(S.TenantStatement(1, { TenantId: C.TenantId }))
+            const ledger = new RecordingLedger()
+            ledger.Fail = CustomerErrorCode.TenantTaken
+            const service = new PlatformCustomerApiService({ ...f.Parts, Ledger: ledger })
+            assert.equal((await C.Refusal(service.CreateTenant(S.Admin(), C.Create()))).code, CustomerErrorCode.TenantTaken)
+            assert.equal(f.Directory.GetTenant(C.TenantId), undefined)
+            assert.deepEqual(ledger.Calls, [[S.ClientId, C.TenantId, C.DisplayName]])
         })
 
         it(`${backend}: suspended refuses create-tenant and start-domain-verification; list and check pass`, async () =>
