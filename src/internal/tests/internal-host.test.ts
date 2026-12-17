@@ -37,9 +37,9 @@ class MemorySink implements IEntitlementSink
 {
     public readonly Applied: EntitlementStatement[] = []
 
-    public async CurrentVersion(clientId: string): Promise<number | undefined>
+    public async CurrentVersion(subject: string): Promise<number | undefined>
     {
-        return this.Applied.filter(statement => statement.ClientId === clientId).at(-1)?.Version
+        return this.Applied.filter(statement => statement.Subject === subject).at(-1)?.Version
     }
 
     public async Apply(statement: EntitlementStatement): Promise<void>

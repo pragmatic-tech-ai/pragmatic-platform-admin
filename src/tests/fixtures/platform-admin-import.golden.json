@@ -205,7 +205,8 @@
     "placement_queue": {},
     "hive_intents": {},
     "service_account_issuers": {},
-    "entitlements": {}
+    "entitlements": {},
+    "tenant_entitlements": {}
   },
   "audit": [
     {
