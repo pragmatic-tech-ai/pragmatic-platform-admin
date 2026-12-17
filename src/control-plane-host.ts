@@ -52,6 +52,7 @@ import type { PlatformDeploymentRegistry } from './platform-deployment-registry.
 import { ReleaseRefresher } from './release/release-refresher.js'
 import type { ReleaseRefreshResult } from './release/release-catalog.js'
 import { ControlPlaneProblems } from './control-plane-problems.js'
+import type { ILedgerTenants } from './customer/ledger-tenant-client.js'
 import { ClientRecords, type ClientRecord } from './platform-records.js'
 import { EntitledOperation } from '@pragmatic-tech-ai/pragmatic-entitlements-contract'
 import { OperatorEntitlementGate, type ClientEntitlementSummary, type TenantEntitlementSummary } from './entitlements/operator-entitlement-gate.js'
@@ -219,6 +220,10 @@ export interface ControlPlaneHostOptions
      *  Automation is set; defaults to an in-memory store so a single-process host and the tests work unchanged. Production
      *  supplies a persistent (SQL) store so a queued group survives a restart, exactly as the single-approval queue does. */
     GroupApprovals?: IGroupApprovalRepository
+    /** The clients ledger's register-tenant link (shared with the customer API). When set, the operator reconcile route
+     *  POST /api/tenants/:id/ledger-register is mounted, opening an existing tenant's commercial record in the ledger;
+     *  undefined (no link configured), the route is absent, exactly as a created tenant is then left unregistered. */
+    Ledger?: ILedgerTenants
 }
 
 /**
@@ -285,6 +290,7 @@ export class ControlPlaneHost
     private static readonly HiveRolloutPath = '/api/hives/:id/rollout'
     private static readonly TenantOwnerPasswordPath = '/api/tenants/:id/owner-password'
     private static readonly TenantPlacementPath = '/api/tenants/:id/placement'
+    private static readonly TenantLedgerRegisterPath = '/api/tenants/:id/ledger-register'
     private static readonly TenantEmailDomainsPath = '/api/tenants/:id/email-domains'
     private static readonly TenantPolicyPrefix = '/api/tenants/:id/policy/'
     private static readonly HivePolicyPrefix = '/api/hives/:id/policy/'
@@ -323,6 +329,7 @@ export class ControlPlaneHost
     private static readonly ActionTenantDelete = 'platform.tenant.delete'
     private static readonly ActionTenantResetOwnerPassword = 'platform.tenant.reset-owner-password'
     private static readonly ActionPlacementRequest = 'platform.placement.request'
+    private static readonly ActionTenantRegisterLedger = 'platform.tenant.register-ledger'
     private static readonly ActionHiveCreate = 'platform.hive.create'
     private static readonly ActionHiveDelete = 'platform.hive.delete'
     private static readonly ActionHiveInstallConsole = 'platform.hive.install-console'
@@ -652,6 +659,13 @@ export class ControlPlaneHost
             // against the tenant's own plan, the client hold cascading), and a runtime policy can lower it (globally or
             // per client) if a tighter default is ever wanted.
             write(HttpMethod.Post, C.TenantPlacementPath, C.ActionPlacementRequest, AutomationCeiling.Autonomous, ctx => this.HandleRequestPlacement(placements, ctx))
+        }
+        // D1 reconcile: open an existing tenant's commercial record in the clients ledger. Mounted only when the ledger
+        // link is configured; off, the route is absent, exactly as a created tenant is then left unregistered.
+        const ledger = this.options.Ledger
+        if (ledger !== undefined)
+        {
+            write(HttpMethod.Post, C.TenantLedgerRegisterPath, C.ActionTenantRegisterLedger, AutomationCeiling.Supervised, ctx => this.HandleRegisterTenantInLedger(ledger, ctx))
         }
         this.AddPolicyRoutes(write, C.TenantPolicyPrefix, C.TenantPolicyArea, false)
         this.AddPolicyRoutes(write, C.HivePolicyPrefix, C.HivePolicyArea, true)
@@ -1616,6 +1630,24 @@ export class ControlPlaneHost
             default:
                 return directory.GetHive(id)
         }
+    }
+
+    /**
+     * POST /api/tenants/:id/ledger-register: opens (or re-opens) the tenant's commercial record in the clients ledger for a
+     * tenant that already exists in the console but is not yet in the ledger (an operator reconcile; the create path does
+     * this for new tenants). Idempotent: a tenant already registered under its client is a no-op success. Mounted only
+     * when the ledger link is configured. A ledger refusal (a taken id, an unreachable ledger) answers with its own status.
+     */
+    private async HandleRegisterTenantInLedger(ledger: ILedgerTenants, ctx: RequestContext): Promise<void>
+    {
+        const tenant = this.options.Directory.GetTenant(ctx.Param(ControlPlaneHost.IdParam))
+        if (tenant === undefined)
+        {
+            ctx.WriteJson(ControlPlaneHost.StatusNotFound, { error: ControlPlaneHost.NotFoundMessage })
+            return
+        }
+        await ledger.Register(tenant.clientId, tenant.id, tenant.displayName)
+        ctx.WriteJson(ControlPlaneHost.StatusOk, ControlPlaneHost.ToTenantDto(tenant))
     }
 
     /**

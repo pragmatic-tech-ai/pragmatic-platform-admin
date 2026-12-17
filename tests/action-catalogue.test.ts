@@ -25,6 +25,7 @@ class Fixture
     private static readonly PolicySetId = 'platform.automation.policy-set'
     private static readonly ApprovalApproveId = 'platform.automation.approval-approve'
     private static readonly ApprovalRefuseId = 'platform.automation.approval-refuse'
+    private static readonly RegisterLedgerId = 'platform.tenant.register-ledger'
     private static readonly MutationPathPattern = '/api/operators/:mutation'
     private static readonly MutationParam = 'mutation'
     /** Each :mutation value and the per-mutation variant id it resolves to (all None). */
@@ -42,6 +43,7 @@ class Fixture
     public static get PolicySet(): string { return Fixture.PolicySetId }
     public static get ApprovalApprove(): string { return Fixture.ApprovalApproveId }
     public static get ApprovalRefuse(): string { return Fixture.ApprovalRefuseId }
+    public static get RegisterLedger(): string { return Fixture.RegisterLedgerId }
 
     /** The POST /api/operators/:mutation route, for Resolve over a probe. */
     public static async MutationRoute(): Promise<Route>
@@ -103,6 +105,9 @@ class Fixture
             // The Lane C1 automation gate (C2): its AutomationEndpoint joins the table, so the catalogue the completeness
             // check runs over includes it, and AppHost asserts completeness at boot.
             Automation: new AutomationGate(new InMemoryAutomationPolicyRepository(), new InMemoryApprovalRepository()),
+            // The ledger link present: its operator reconcile route (POST /api/tenants/:id/ledger-register) joins the table,
+            // so the catalogue the completeness check runs over includes it (a route with an id and a ceiling).
+            Ledger: { Register: async (): Promise<void> => {} },
         }
         return new ControlPlaneHost(options)
     }
@@ -130,6 +135,13 @@ test('the automation endpoint catalogues policy-set, approve and refuse as Bucke
     assert.equal(ceilingOf(Fixture.PolicySet), AutomationCeiling.None)
     assert.equal(ceilingOf(Fixture.ApprovalApprove), AutomationCeiling.None)
     assert.equal(ceilingOf(Fixture.ApprovalRefuse), AutomationCeiling.None)
+})
+
+test('the ledger reconcile route catalogues platform.tenant.register-ledger as Supervised', async () =>
+{
+    const catalogue = await Fixture.Catalogue()
+    const ceilingOf = (actionId: string): AutomationCeiling | undefined => catalogue.find(entry => entry.ActionId === actionId)?.Ceiling
+    assert.equal(ceilingOf(Fixture.RegisterLedger), AutomationCeiling.Supervised)
 })
 
 test('operators.mutate catalogues the fallback plus one per-mutation variant, all None', async () =>
