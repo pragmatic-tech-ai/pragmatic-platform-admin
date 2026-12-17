@@ -405,6 +405,7 @@ export class ControlPlaneServer
             Placements: hostedPlacements,
             Hosts: new HostRoutes(hostRegistry, hostedPlacements, codes),
             Intents: new OperatorIntentRoutes(intentPublisher, intents, deployments), Registry: new RegistryOperatorRoutes(directory),
+            Ledger: ledgerTenants,
         })
         const port = ControlPlaneServer.ResolvePort(process.env[ControlPlaneServer.PortEnvVar])
         // The channel URL derived above points hive bundles at the edge; the console answers the edge over the internal API.
