@@ -14,7 +14,7 @@ import type { PlatformDeploymentRegistry } from '../platform-deployment-registry
 import { ProvisionFailedError, ProvisioningOrchestrator, type ProvisionInput } from '../provisioning-orchestrator.js'
 import { FakeProvisioning } from './fake-provisioning.js'
 import type { ISealedSecrets } from '../tenant-plane/index.js'
-import type { IParentIdpProvisioner, ParentLinkProvision } from '../parent-idp-provisioner.js'
+import type { HyperscalerConnection, HyperscalerUpstream, IParentIdpProvisioner, ParentLinkProvision } from '../parent-idp-provisioner.js'
 
 /** A stand-in sealed secret store: an in-memory map, so a test can see what the orchestrator sealed and deleted. */
 class FakeCredentials implements ISealedSecrets
@@ -76,6 +76,12 @@ class FakeBroker implements IParentIdpProvisioner
     public async Deregister(tenantId: string): Promise<void>
     {
         this.deregistered.push(tenantId)
+    }
+
+    public async ConnectHyperscaler(clientId: string, _upstream: HyperscalerUpstream): Promise<HyperscalerConnection>
+    {
+        const realmId = 'org-' + clientId
+        return { realmId, callbackUrl: 'https://login.test/realms/' + realmId + '/broker/oidc/callback' }
     }
 
     public static readonly Secret = 'broker-secret-should-not-surface'

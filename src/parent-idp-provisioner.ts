@@ -38,6 +38,25 @@ export interface ParentLinkProvision extends BrokerClientCredential
 }
 
 /**
+ * A hyperscaler upstream to attach to an org's parent realm ("connect your corporate IdP", T-B4): the realm source
+ * `kind` (`google` / `entra` / `oidc`), the source's non-secret `settings` (clientId, issuer, …), and the OAuth client
+ * `secret` the org registered for Pragmatic. The provisioner stores the secret and references it from the settings.
+ */
+export interface HyperscalerUpstream
+{
+    kind: string
+    settings: Record<string, unknown>
+    secret: string
+}
+
+/** What an org must register at its provider to finish the link: the parent realm and the broker callback URL. */
+export interface HyperscalerConnection
+{
+    realmId: string
+    callbackUrl: string
+}
+
+/**
  * The control plane's provisioning seam into the public/parent IdP (federated-parent IdP): it ensures an org's parent realm
  * exists (provisioned at signup, keyed by the org's client id) and registers (or removes) a tenant's broker client at the
  * parent. The only caller-facing surface of the seam.
@@ -57,6 +76,13 @@ export interface IParentIdpProvisioner
 
     /** Removes the tenant's broker client at the parent. Idempotent: a client that is already absent is not an error. */
     Deregister(tenantId: string): Promise<void>
+
+    /**
+     * Attaches a hyperscaler upstream to the org's parent realm (`org-<clientId>`): ensures the realm, stores the client
+     * secret, and configures the source live. Returns the broker callback the org registers at its provider. Re-connecting
+     * the same provider rotates its secret and settings. A configuration the parent IdP rejects throws (IdpAdminError).
+     */
+    ConnectHyperscaler(clientId: string, upstream: HyperscalerUpstream): Promise<HyperscalerConnection>
 }
 
 /**
@@ -79,12 +105,17 @@ export class ParentIdpProvisioner implements IParentIdpProvisioner
     private static readonly IdpHostSuffix = '-idp.'
     private static readonly RealmsSegment = '/realms/'
     private static readonly BrokerCallbackSuffix = '/broker/parent/callback'
+    private static readonly BrokerSegment = '/broker/'
+    private static readonly CallbackSegment = '/callback'
+    private static readonly ClientSecretSetting = 'clientSecret'
+    private static readonly SecretNameSuffix = '-client'
+    private static readonly SecretRefPrefix = 'secret:realm/'
 
     public constructor(
         private readonly client: IdpAdminClient,
         private readonly parentRealm: string,
         private readonly hiveIdpZone: string,
-        private readonly issuerBase: string,
+        private readonly publicIssuerBase: string,
         private readonly operatorGroup: string,
         private readonly groupsClaim: string | undefined)
     {
@@ -104,12 +135,34 @@ export class ParentIdpProvisioner implements IParentIdpProvisioner
         await this.client.RegisterClient(this.parentRealm, { clientId, redirectUris: [redirectUri], secret })
         // The issuer names the realm the client was just registered in, so the tenant realm delegates to exactly the
         // directory that holds the broker client — they cannot drift when `parentRealm` later becomes a per-org realm.
-        return { clientId, secret, redirectUri, issuer: this.issuerBase + Reg.RealmsSegment + this.parentRealm, group: this.operatorGroup, groupsClaim: this.groupsClaim }
+        return { clientId, secret, redirectUri, issuer: this.publicIssuerBase + Reg.RealmsSegment + this.parentRealm, group: this.operatorGroup, groupsClaim: this.groupsClaim }
     }
 
     public async Deregister(tenantId: string): Promise<void>
     {
         await this.client.DeregisterClient(this.parentRealm, ParentIdpProvisioner.ClientIdOf(tenantId))
+    }
+
+    public async ConnectHyperscaler(clientId: string, upstream: HyperscalerUpstream): Promise<HyperscalerConnection>
+    {
+        const Reg = ParentIdpProvisioner
+        const realmId = OrgParentRealm.RealmIdOf(clientId)
+        // Idempotent and display-name-preserving when the org realm already exists (provisioned at signup, T-B1); creates
+        // it from the org's client id when it somehow does not, so connect-your-IdP is self-sufficient.
+        await this.client.EnsureRealm(realmId, clientId)
+        const secretName = upstream.kind + Reg.SecretNameSuffix
+        await this.client.PutSecret(realmId, secretName, upstream.secret)
+        const settings = { ...upstream.settings, [Reg.ClientSecretSetting]: Reg.SecretRefPrefix + secretName }
+        await this.client.ConfigureSource(realmId, upstream.kind, settings)
+        return { realmId, callbackUrl: this.CallbackFor(realmId, upstream.kind) }
+    }
+
+    /** The broker callback at the parent realm's public issuer (`<issuer>/broker/<source>/callback`): what the org
+     *  registers as the redirect URI for the Pragmatic OAuth client at its provider. */
+    private CallbackFor(realmId: string, kind: string): string
+    {
+        const Reg = ParentIdpProvisioner
+        return this.publicIssuerBase + Reg.RealmsSegment + encodeURIComponent(realmId) + Reg.BrokerSegment + encodeURIComponent(kind) + Reg.CallbackSegment
     }
 
     public static ClientIdOf(tenantId: string): string

@@ -321,11 +321,12 @@
           "description": "PRAGMATIC_ADMIN_PARENT_IDP_REALM: The parent realm broker clients are registered under (central today; a per-org parent realm once per-org parents land)."
         },
         {
-          "name": "issuerBase",
+          "name": "publicIssuerBase",
           "type": "url",
           "required": false,
           "secret": false,
-          "description": "PRAGMATIC_ADMIN_PARENT_IDP_ISSUER_BASE: The parent IdP's public base URL (https, no trailing slash) from which the parent-link issuer is built as `<issuerBase>/realms/<realm>`. Required when the seam is on; a partial configuration refuses the start."
+          "default": "https://login.pragmatic-tech.ai",
+          "description": "PRAGMATIC_ADMIN_PARENT_IDP_PUBLIC_ISSUER_BASE: The parent IdP's public (browser-facing) issuer base. Used to build the broker callback an org registers at its hyperscaler when connecting its corporate IdP (`<base>/realms/org-<clientId>/broker/<kind>/callback`, T-B4) and the OIDC issuer delivered to the hive in the parent link (`<base>/realms/<realm>`, T-B5). Not the mesh admin URL."
         },
         {
           "name": "operatorGroup",
