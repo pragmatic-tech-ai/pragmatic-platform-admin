@@ -415,6 +415,7 @@ describe('TenantConsoleHost routing and isolation', () =>
 
     it('a full sign-in: the callback issues the pts_session cookie; the session names the subject, tenant and bridged roles', async () =>
     {
+        kit.Directory.Tenants.set(ConsoleKit.TenantId, { ...kit.Directory.Tenants.get(ConsoleKit.TenantId)!, ownerPrincipalId: 'user-1' })
         const begin = new URL(String((await kit.Raw('GET', TenantConsoleHost.BeginPath, { host: ConsoleKit.TenantHost })).headers.location))
         kit.Http.NextTokenResponse = kit.Idp.TokenResponse(await kit.Idp.MintIdToken({ sub: 'user-1', aud: 'console', nonce: begin.searchParams.get('nonce'), email: 'u@acme.test' }))
         const callback = await kit.Raw('GET', TenantConsoleHost.CallbackPath + '?code=c&state=' + encodeURIComponent(begin.searchParams.get('state') ?? ''), { host: ConsoleKit.TenantHost })
