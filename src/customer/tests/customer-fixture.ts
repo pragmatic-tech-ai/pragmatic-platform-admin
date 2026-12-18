@@ -28,7 +28,7 @@ import { IntentOutbox } from '../../intents/intent-outbox.js'
 import { IntentPublisher } from '../../intents/intent-publisher.js'
 import { IntentStore } from '../../intents/intent-record.js'
 import { SqlIntentSequences } from '../../intents/sql-intent-sequences.js'
-import type { BrokerClientCredential, HyperscalerConnection, HyperscalerUpstream, IParentIdpProvisioner } from '../../parent-idp-provisioner.js'
+import type { HyperscalerConnection, HyperscalerUpstream, IParentIdpProvisioner, ParentLinkProvision } from '../../parent-idp-provisioner.js'
 import { IdpAdminError } from '../../tenant-plane/index.js'
 
 /** The release the install command names (or none), and the hives whose registration was revoked. */
@@ -70,9 +70,9 @@ export class FakeParentIdp implements IParentIdpProvisioner
     {
     }
 
-    public async Register(tenantId: string, hiveId: string): Promise<BrokerClientCredential>
+    public async Register(tenantId: string, hiveId: string): Promise<ParentLinkProvision>
     {
-        return { clientId: 'broker-' + tenantId, secret: 'x', redirectUri: 'https://' + hiveId + '-idp.test/realms/' + tenantId + '/broker/parent/callback' }
+        return { clientId: 'broker-' + tenantId, secret: 'x', redirectUri: 'https://' + hiveId + '-idp.test/realms/' + tenantId + '/broker/parent/callback', issuer: 'https://login.test/realms/central', group: '/operators', groupsClaim: undefined }
     }
 
     public async Deregister(_tenantId: string): Promise<void>

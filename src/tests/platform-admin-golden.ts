@@ -13,5 +13,5 @@ export class PlatformAdminGolden
      *  callback and the parent-link issuer) and the operatorGroup/groupsClaim parent-link settings (T-B5); the
      *  descriptor's option groups are part of the signed descriptor, so adding those settings re-pins it.
      *  Regenerated on the device (PRAGMATIC_UPDATE_GOLDEN=1) after the cross-lane reconciliation. */
-    public static readonly Digest = 'sha256:0000000000000000000000000000000000000000000000000000000000000000'
+    public static readonly Digest = 'sha256:f4e30b547c6c1b7483a988a33d0c03828cddc3ff9ff2363ad934c182013f1cd4'
 }
