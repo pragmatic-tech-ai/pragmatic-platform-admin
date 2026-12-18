@@ -13,7 +13,29 @@ import { TestEntitlements } from './test-entitlements.js'
 import type { PlatformDeploymentRegistry } from '../platform-deployment-registry.js'
 import { ProvisionFailedError, ProvisioningOrchestrator, type ProvisionInput } from '../provisioning-orchestrator.js'
 import { FakeProvisioning } from './fake-provisioning.js'
-import type { BrokerClientCredential, HyperscalerConnection, HyperscalerUpstream, IParentIdpProvisioner } from '../parent-idp-provisioner.js'
+import type { ISealedSecrets } from '../tenant-plane/index.js'
+import type { HyperscalerConnection, HyperscalerUpstream, IParentIdpProvisioner, ParentLinkProvision } from '../parent-idp-provisioner.js'
+
+/** A stand-in sealed secret store: an in-memory map, so a test can see what the orchestrator sealed and deleted. */
+class FakeCredentials implements ISealedSecrets
+{
+    public readonly entries = new Map<string, Buffer>()
+
+    public async Get(ref: string): Promise<Buffer | undefined>
+    {
+        return this.entries.get(ref)
+    }
+
+    public async Put(ref: string, value: Buffer): Promise<void>
+    {
+        this.entries.set(ref, value)
+    }
+
+    public async Delete(ref: string): Promise<void>
+    {
+        this.entries.delete(ref)
+    }
+}
 
 /** A stand-in for the parent-IdP provisioning seam: records the org realms it ensured and the broker clients it registered
  *  and deregistered, and can be made to fail at either step. */
@@ -34,14 +56,21 @@ class FakeBroker implements IParentIdpProvisioner
         this.ensured.push({ clientId, displayName })
     }
 
-    public async Register(tenantId: string, hiveId: string): Promise<BrokerClientCredential>
+    public async Register(tenantId: string, hiveId: string): Promise<ParentLinkProvision>
     {
         if (this.failRegister)
         {
             throw new Error(OrchestratorFixture.UnsafeMessage)
         }
         this.registered.push(tenantId)
-        return { clientId: 'broker-' + tenantId, secret: FakeBroker.Secret, redirectUri: 'https://' + hiveId + '-idp.test/realms/' + tenantId + '/broker/parent/callback' }
+        return {
+            clientId: 'broker-' + tenantId,
+            secret: FakeBroker.Secret,
+            redirectUri: 'https://' + hiveId + '-idp.test/realms/' + tenantId + '/broker/parent/callback',
+            issuer: FakeBroker.Issuer,
+            group: FakeBroker.Group,
+            groupsClaim: undefined
+        }
     }
 
     public async Deregister(tenantId: string): Promise<void>
@@ -56,6 +85,8 @@ class FakeBroker implements IParentIdpProvisioner
     }
 
     public static readonly Secret = 'broker-secret-should-not-surface'
+    public static readonly Issuer = 'https://parent.test/realms/central'
+    public static readonly Group = '/operators'
 }
 
 class FaultyDirectory extends PlatformDirectory
@@ -93,6 +124,7 @@ class OrchestratorFixture
     public orchestrator!: ProvisioningOrchestrator
     public statements = new TestEntitlements()
     public broker?: FakeBroker
+    public credentials?: FakeCredentials
 
     public static async Create(broker?: FakeBroker): Promise<OrchestratorFixture>
     {
@@ -109,7 +141,9 @@ class OrchestratorFixture
         await f.directory.RecordClient({ id: 'c1', displayName: 'Existing' })
         f.provisioning = new FakeProvisioning(f.directory)
         f.broker = broker
-        f.orchestrator = new ProvisioningOrchestrator(f.directory, f.provisioning.AsService(), TestEntitlements.Gate(f.directory, f.statements), broker)
+        // The seam's broker secret goes to the sealed store, so it is wired only when the seam (broker) is.
+        f.credentials = broker === undefined ? undefined : new FakeCredentials()
+        f.orchestrator = new ProvisioningOrchestrator(f.directory, f.provisioning.AsService(), TestEntitlements.Gate(f.directory, f.statements), broker, f.credentials)
         return f
     }
 
@@ -127,12 +161,13 @@ class OrchestratorFixture
         }
     }
 
-    /** Nothing provisioned: the client alone, as it was. */
+    /** Nothing provisioned: the client alone, as it was, and no broker secret left sealed. */
     public AssertStoresEmpty(): void
     {
         assert.deepEqual(this.directory.ListClients().map(c => c.displayName), ['Existing'])
         assert.equal(this.directory.ListTenants().length, 0)
         assert.equal(this.directory.ListHives().length, 0)
+        assert.equal(this.credentials?.entries.size ?? 0, 0)
     }
 
     public async CaptureFailure(): Promise<ProvisionFailedError>
@@ -313,7 +348,7 @@ test('a failing DeleteTenant during rollback is reported in residue (with idp-re
     assert.ok(!err.rollback.rolledBack.includes('tenant:t1'))
 })
 
-test('with the parent-IdP seam on, provisioning a new tenant registers its broker client and returns the credential', async () =>
+test('with the parent-IdP seam on, provisioning a new tenant registers its broker client, seals the secret and records the link', async () =>
 {
     const broker = new FakeBroker()
     const f = await OrchestratorFixture.Create(broker)
@@ -321,9 +356,19 @@ test('with the parent-IdP seam on, provisioning a new tenant registers its broke
     assert.deepEqual(broker.ensured, [{ clientId: 'c1', displayName: 'Existing' }])
     assert.deepEqual(broker.registered, ['t1'])
     assert.equal(broker.deregistered.length, 0)
+    // The non-secret broker fields ride back for the operator; the SECRET does not.
     assert.equal(result.secrets.brokerClientId, 'broker-t1')
-    assert.equal(result.secrets.brokerClientSecret, FakeBroker.Secret)
     assert.equal(result.secrets.brokerRedirectUri, 'https://h1-idp.test/realms/t1/broker/parent/callback')
+    assert.ok(!(JSON.stringify(result.secrets)).includes(FakeBroker.Secret), 'the broker secret never rides back in the response')
+    // The secret is sealed in the store, and the tenant record carries the link descriptor (the ref, never the secret).
+    const ref = ProvisioningOrchestrator.BrokerSecretRefOf('t1')
+    assert.equal(f.credentials?.entries.get(ref)?.toString('utf8'), FakeBroker.Secret)
+    const tenant = f.directory.GetTenant('t1')
+    assert.equal(tenant?.brokerClientId, 'broker-t1')
+    assert.equal(tenant?.brokerSecretRef, ref)
+    assert.equal(tenant?.parentIssuer, FakeBroker.Issuer)
+    assert.equal(tenant?.operatorGroup, FakeBroker.Group)
+    assert.equal(tenant?.operatorGroupsClaim, undefined)
 })
 
 test('with the seam on, enrolling a hive for an EXISTING tenant registers no broker client (the realm already has one)', async () =>
@@ -373,6 +418,7 @@ test('a failure after a successful broker registration (CreateHive) deregisters 
     const err = await f.CaptureFailure()
     assert.deepEqual(broker.registered, ['t1'])
     assert.deepEqual(broker.deregistered, ['t1'])
+    assert.ok(err.rollback.rolledBack.includes('broker-secret:t1'))
     assert.ok(err.rollback.rolledBack.includes('broker-client:t1'))
     assert.ok(err.rollback.rolledBack.includes('tenant:t1'))
     f.AssertStoresEmpty()
@@ -409,7 +455,6 @@ test('with no seam configured, provisioning registers no broker client and retur
     const f = await OrchestratorFixture.Create()
     const result = await f.orchestrator.Provision(OrchestratorFixture.Input())
     assert.equal(result.secrets.brokerClientId, undefined)
-    assert.equal(result.secrets.brokerClientSecret, undefined)
     assert.equal(result.secrets.brokerRedirectUri, undefined)
 })
 

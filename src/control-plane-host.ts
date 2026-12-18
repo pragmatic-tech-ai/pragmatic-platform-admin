@@ -26,7 +26,7 @@ import {
     type RequestContext,
     type SocketContext,
 } from '@pragmatic-tech-ai/pragmatic-app-host'
-import { EnvironmentDtoMapper, type EnvironmentDto, type IIdpService, TenantEmailDomainsLimits, HiveBackend, InfraMode, type ClusterSpec, type HiveRecord, type RegistrySpec, type TenantRecord, type HiveRolloutStatus, type ManifestRecord, type IEnvironmentService, type IGraphService } from './tenant-plane/index.js'
+import { EnvironmentDtoMapper, type EnvironmentDto, type IIdpService, TenantEmailDomainsLimits, HiveBackend, InfraMode, type ClusterSpec, type HiveRecord, type RegistrySpec, type TenantRecord, type HiveRolloutStatus, type ManifestRecord, type IEnvironmentService, type IGraphService, type ISealedSecrets } from './tenant-plane/index.js'
 import type { HiveObservationRegistry } from './hive-observation-record.js'
 import type { OwnerPasswordReset, TenantProvisioningService } from './tenant-provisioning-service.js'
 import { OperatorRole, OperatorSelfLockoutError, type IOperatorIdentity, type OperatorPrincipal } from './operator-identity.js'
@@ -229,6 +229,10 @@ export interface ControlPlaneHostOptions
      *  realm and registers a broker client at the parent (the broker client rolled back on failure); undefined (the default,
      *  until the seam's infra is deployed), provisioning touches the parent IdP not at all and behaves exactly as before. */
     ParentIdp?: IParentIdpProvisioner
+    /** The sealed secret store the parent-IdP seam keeps broker secrets in (T-B5); required alongside ParentIdp for a parent
+     *  link to be persisted and delivered. Undefined with ParentIdp set means no link is persisted (the broker client is still
+     *  registered and rolled back). */
+    Credentials?: ISealedSecrets
 }
 
 /**
@@ -501,7 +505,7 @@ export class ControlPlaneHost
         this.registry = options.Sockets ?? new OperatorSocketRegistry<WebSocket>()
         this.revalidateIntervalMs = options.RevalidateIntervalMs ?? ControlPlaneHost.RevalidateIntervalMs
         this.entitlements = options.Entitlements ?? OperatorEntitlementGate.DenyAll()
-        this.orchestrator = new ProvisioningOrchestrator(options.Directory, options.Provisioning, this.entitlements, options.ParentIdp)
+        this.orchestrator = new ProvisioningOrchestrator(options.Directory, options.Provisioning, this.entitlements, options.ParentIdp, options.Credentials)
     }
 
     public async Listen(port: number, host: string): Promise<void>

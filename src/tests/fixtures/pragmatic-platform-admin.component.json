@@ -326,7 +326,22 @@
           "required": false,
           "secret": false,
           "default": "https://login.pragmatic-tech.ai",
-          "description": "PRAGMATIC_ADMIN_PARENT_IDP_PUBLIC_ISSUER_BASE: The parent IdP's public (browser-facing) issuer base, used to build the broker callback an org registers at its hyperscaler when connecting its corporate IdP (`<base>/realms/org-<clientId>/broker/<kind>/callback`, T-B4). Not the mesh admin URL."
+          "description": "PRAGMATIC_ADMIN_PARENT_IDP_PUBLIC_ISSUER_BASE: The parent IdP's public (browser-facing) issuer base. Used to build the broker callback an org registers at its hyperscaler when connecting its corporate IdP (`<base>/realms/org-<clientId>/broker/<kind>/callback`, T-B4) and the OIDC issuer delivered to the hive in the parent link (`<base>/realms/<realm>`, T-B5). Not the mesh admin URL."
+        },
+        {
+          "name": "operatorGroup",
+          "type": "string",
+          "required": false,
+          "secret": false,
+          "default": "/operators",
+          "description": "PRAGMATIC_ADMIN_PARENT_IDP_OPERATOR_GROUP: The parent-realm group whose members map to the tenant operator role, delivered to the hive in the parent link (default `/operators`)."
+        },
+        {
+          "name": "groupsClaim",
+          "type": "string",
+          "required": false,
+          "secret": false,
+          "description": "PRAGMATIC_ADMIN_PARENT_IDP_GROUPS_CLAIM: The OIDC claim the parent IdP emits operator groups in, delivered to the hive in the parent link. Optional; unset lets the hive fall back to its default groups claim."
         }
       ]
     },

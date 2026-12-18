@@ -26,6 +26,18 @@ export interface BrokerClientCredential
 }
 
 /**
+ * The complete parent link minted for a tenant (T-B5): the broker credential plus the org parent's OIDC `issuer` the
+ * tenant realm delegates human sign-in to and the operator `group` that maps to the tenant `admin` role. The issuer
+ * always names the realm the broker client is registered in, so the two can never drift.
+ */
+export interface ParentLinkProvision extends BrokerClientCredential
+{
+    issuer: string
+    group: string
+    groupsClaim: string | undefined
+}
+
+/**
  * A hyperscaler upstream to attach to an org's parent realm ("connect your corporate IdP", T-B4): the realm source
  * `kind` (`google` / `entra` / `oidc`), the source's non-secret `settings` (clientId, issuer, …), and the OAuth client
  * `secret` the org registered for Pragmatic. The provisioner stores the secret and references it from the settings.
@@ -59,8 +71,8 @@ export interface IParentIdpProvisioner
      */
     EnsureOrgRealm(clientId: string, displayName: string): Promise<void>
 
-    /** Registers the tenant's broker client at the parent and returns its minted credential. Re-registering rotates the secret. */
-    Register(tenantId: string, hiveId: string): Promise<BrokerClientCredential>
+    /** Registers the tenant's broker client at the parent and returns its minted parent link. Re-registering rotates the secret. */
+    Register(tenantId: string, hiveId: string): Promise<ParentLinkProvision>
 
     /** Removes the tenant's broker client at the parent. Idempotent: a client that is already absent is not an error. */
     Deregister(tenantId: string): Promise<void>
@@ -103,7 +115,9 @@ export class ParentIdpProvisioner implements IParentIdpProvisioner
         private readonly client: IdpAdminClient,
         private readonly parentRealm: string,
         private readonly hiveIdpZone: string,
-        private readonly publicIssuerBase: string)
+        private readonly publicIssuerBase: string,
+        private readonly operatorGroup: string,
+        private readonly groupsClaim: string | undefined)
     {
     }
 
@@ -112,13 +126,16 @@ export class ParentIdpProvisioner implements IParentIdpProvisioner
         await this.client.EnsureRealm(OrgParentRealm.RealmIdOf(clientId), displayName)
     }
 
-    public async Register(tenantId: string, hiveId: string): Promise<BrokerClientCredential>
+    public async Register(tenantId: string, hiveId: string): Promise<ParentLinkProvision>
     {
-        const clientId = ParentIdpProvisioner.ClientIdOf(tenantId)
-        const secret = randomBytes(ParentIdpProvisioner.SecretBytes).toString(ParentIdpProvisioner.SecretEncoding)
+        const Reg = ParentIdpProvisioner
+        const clientId = Reg.ClientIdOf(tenantId)
+        const secret = randomBytes(Reg.SecretBytes).toString(Reg.SecretEncoding)
         const redirectUri = this.RedirectUriFor(tenantId, hiveId)
         await this.client.RegisterClient(this.parentRealm, { clientId, redirectUris: [redirectUri], secret })
-        return { clientId, secret, redirectUri }
+        // The issuer names the realm the client was just registered in, so the tenant realm delegates to exactly the
+        // directory that holds the broker client — they cannot drift when `parentRealm` later becomes a per-org realm.
+        return { clientId, secret, redirectUri, issuer: this.publicIssuerBase + Reg.RealmsSegment + this.parentRealm, group: this.operatorGroup, groupsClaim: this.groupsClaim }
     }
 
     public async Deregister(tenantId: string): Promise<void>

@@ -1,7 +1,7 @@
 import type { ClientRegistry } from './client-registry.js'
 import type { TenantRegistry } from './tenant-registry.js'
 import type { HiveRegistry } from './hive-registry.js'
-import { type EnvironmentRecord, HivePlacementError, RecordId, type TenantRecord, type HiveRecord, type ClusterSpec, type RegistrySpec, K8sManifestBuilder, EmailDomainPolicy, type HiveConsoleSpec, type ITenantRecordSource, HiveBackend, InfraMode } from './tenant-plane/index.js'
+import { type EnvironmentRecord, HivePlacementError, RecordId, type TenantRecord, type TenantParentLink, type HiveRecord, type ClusterSpec, type RegistrySpec, K8sManifestBuilder, EmailDomainPolicy, type HiveConsoleSpec, type ITenantRecordSource, HiveBackend, InfraMode } from './tenant-plane/index.js'
 import { UnknownHiveError } from '@pragmatic-tech-ai/pragmatic-platform-link'
 import { HiveConsoleSpecs } from './hive-console-spec.js'
 import { HiveLevel } from '@pragmatic-tech-ai/pragmatic-customer-api-contract'
@@ -317,6 +317,29 @@ export class PlatformDirectory implements ITenantRecordSource
         const parsed = EmailDomainPolicy.Parse(domains)
         const { emailDomains: _previous, ...rest } = tenant
         const updated: TenantRecord = parsed.length === 0 ? rest : { ...rest, emailDomains: parsed }
+        await this.tenants.Put(updated)
+        return updated
+    }
+
+    /** Records the tenant's federated-parent link (T-B5), or removes it with undefined. UnknownTenantError for an unknown id. */
+    public async SetTenantParentLink(tenantId: string, link: TenantParentLink | undefined): Promise<TenantRecord>
+    {
+        const tenant = this.tenants.Get(tenantId)
+        if (tenant === undefined)
+        {
+            throw new UnknownTenantError(tenantId)
+        }
+        const { parentIssuer: _issuer, brokerClientId: _clientId, brokerSecretRef: _secretRef, operatorGroup: _group, operatorGroupsClaim: _claim, ...rest } = tenant
+        const updated: TenantRecord = link === undefined
+            ? rest
+            : {
+                ...rest,
+                parentIssuer: link.parentIssuer,
+                brokerClientId: link.brokerClientId,
+                brokerSecretRef: link.brokerSecretRef,
+                operatorGroup: link.operatorGroup,
+                ...(link.operatorGroupsClaim === undefined ? {} : { operatorGroupsClaim: link.operatorGroupsClaim })
+            }
         await this.tenants.Put(updated)
         return updated
     }
