@@ -319,6 +319,28 @@
           "secret": false,
           "default": "central",
           "description": "PRAGMATIC_ADMIN_PARENT_IDP_REALM: The parent realm broker clients are registered under (central today; a per-org parent realm once per-org parents land)."
+        },
+        {
+          "name": "issuerBase",
+          "type": "url",
+          "required": false,
+          "secret": false,
+          "description": "PRAGMATIC_ADMIN_PARENT_IDP_ISSUER_BASE: The parent IdP's public base URL (https, no trailing slash) from which the parent-link issuer is built as `<issuerBase>/realms/<realm>`. Required when the seam is on; a partial configuration refuses the start."
+        },
+        {
+          "name": "operatorGroup",
+          "type": "string",
+          "required": false,
+          "secret": false,
+          "default": "/operators",
+          "description": "PRAGMATIC_ADMIN_PARENT_IDP_OPERATOR_GROUP: The parent-realm group whose members map to the tenant operator role, delivered to the hive in the parent link (default `/operators`)."
+        },
+        {
+          "name": "groupsClaim",
+          "type": "string",
+          "required": false,
+          "secret": false,
+          "description": "PRAGMATIC_ADMIN_PARENT_IDP_GROUPS_CLAIM: The OIDC claim the parent IdP emits operator groups in, delivered to the hive in the parent link. Optional; unset lets the hive fall back to its default groups claim."
         }
       ]
     },

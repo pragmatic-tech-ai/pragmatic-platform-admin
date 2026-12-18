@@ -9,6 +9,7 @@ export class PlatformAdminGolden
 {
     public static readonly Fixture = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'pragmatic-platform-admin.component.json')
     /** At 0.1.35 with the parentIdp provisioning option group (T-B2: the provisioning seam into the public/parent
-     *  IdP); the descriptor's option groups are part of the signed descriptor, so adding parentIdp re-pins it. */
-    public static readonly Digest = 'sha256:1ffe2011e3f2b27717f457f9f032f15a1c3a8943699778dc3ae89a85d9c22447'
+     *  IdP), including its issuerBase/operatorGroup/groupsClaim parent-link settings (T-B5); the descriptor's option
+     *  groups are part of the signed descriptor, so adding those settings re-pins it. */
+    public static readonly Digest = 'sha256:fed8fa957e2729ccfc4aa569e5b93f82a2e942305933872045dd1a3c8902f75f'
 }
