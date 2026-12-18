@@ -13,14 +13,26 @@ import { TestEntitlements } from './test-entitlements.js'
 import type { PlatformDeploymentRegistry } from '../platform-deployment-registry.js'
 import { ProvisionFailedError, ProvisioningOrchestrator, type ProvisionInput } from '../provisioning-orchestrator.js'
 import { FakeProvisioning } from './fake-provisioning.js'
-import type { BrokerClientCredential, IBrokerClientRegistrar } from '../parent-broker-registrar.js'
+import type { BrokerClientCredential, IParentIdpProvisioner } from '../parent-idp-provisioner.js'
 
-/** A stand-in for the parent-IdP broker registrar: records what it registered and deregistered, and can be made to fail. */
-class FakeBroker implements IBrokerClientRegistrar
+/** A stand-in for the parent-IdP provisioning seam: records the org realms it ensured and the broker clients it registered
+ *  and deregistered, and can be made to fail at either step. */
+class FakeBroker implements IParentIdpProvisioner
 {
+    public readonly ensured: Array<{ clientId: string; displayName: string }> = []
     public readonly registered: string[] = []
     public readonly deregistered: string[] = []
+    public failEnsure = false
     public failRegister = false
+
+    public async EnsureOrgRealm(clientId: string, displayName: string): Promise<void>
+    {
+        if (this.failEnsure)
+        {
+            throw new Error(OrchestratorFixture.UnsafeMessage)
+        }
+        this.ensured.push({ clientId, displayName })
+    }
 
     public async Register(tenantId: string, hiveId: string): Promise<BrokerClientCredential>
     {
@@ -300,6 +312,7 @@ test('with the parent-IdP seam on, provisioning a new tenant registers its broke
     const broker = new FakeBroker()
     const f = await OrchestratorFixture.Create(broker)
     const result = await f.orchestrator.Provision(OrchestratorFixture.Input())
+    assert.deepEqual(broker.ensured, [{ clientId: 'c1', displayName: 'Existing' }])
     assert.deepEqual(broker.registered, ['t1'])
     assert.equal(broker.deregistered.length, 0)
     assert.equal(result.secrets.brokerClientId, 'broker-t1')
@@ -315,8 +328,22 @@ test('with the seam on, enrolling a hive for an EXISTING tenant registers no bro
     const input = OrchestratorFixture.Input()
     input.tenant = { existing: true, id: 't1' }
     const result = await f.orchestrator.Provision(input)
+    assert.equal(broker.ensured.length, 0)
     assert.equal(broker.registered.length, 0)
     assert.equal(result.secrets.brokerClientId, undefined)
+})
+
+test('an org-realm provisioning failure rolls back the tenant and registers no broker client', async () =>
+{
+    const broker = new FakeBroker()
+    broker.failEnsure = true
+    const f = await OrchestratorFixture.Create(broker)
+    const err = await f.CaptureFailure()
+    assert.ok(err.rollback.rolledBack.includes('tenant:t1'))
+    assert.equal(broker.registered.length, 0)
+    assert.equal(broker.deregistered.length, 0)
+    assert.ok(!err.rollback.rolledBack.some(s => s.startsWith('broker-client:')))
+    f.AssertStoresEmpty()
 })
 
 test('a broker-registration failure rolls back the tenant and never deregisters (nothing was registered)', async () =>
