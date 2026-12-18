@@ -90,6 +90,8 @@ import { OperatorIdentity } from './operator-identity.js'
 import { IdpRegistry } from './idp-registry.js'
 import { IdpService } from './idp-service.js'
 import { TenantProvisioningService } from './tenant-provisioning-service.js'
+import { ParentIdpSettings } from './parent-idp-settings.js'
+import { ParentBrokerRegistrar, type IBrokerClientRegistrar } from './parent-broker-registrar.js'
 import { AuditTrail, AutomationGate, OidcRelyingParty } from '@pragmatic-tech-ai/pragmatic-app-host'
 import { ControlPlaneRoles, ControlPlaneStart, type IControlPlaneListenerStarts } from './control-plane-role.js'
 import { ReleaseCatalogConfig, type IReleaseServices } from './release/release-catalog-config.js'
@@ -406,6 +408,7 @@ export class ControlPlaneServer
             Hosts: new HostRoutes(hostRegistry, hostedPlacements, codes),
             Intents: new OperatorIntentRoutes(intentPublisher, intents, deployments), Registry: new RegistryOperatorRoutes(directory),
             Ledger: ledgerTenants,
+            Broker: ControlPlaneServer.BrokerOf(process.env),
         })
         const port = ControlPlaneServer.ResolvePort(process.env[ControlPlaneServer.PortEnvVar])
         // The channel URL derived above points hive bundles at the edge; the console answers the edge over the internal API.
@@ -555,6 +558,24 @@ export class ControlPlaneServer
             throw new Error(ControlPlaneServer.PasswordFileNotOneLineMessage)
         }
         return password
+    }
+
+    /**
+     * The parent-IdP provisioning seam (federated-parent IdP, T-B2): a broker-client registrar reaching the parent's
+     * mesh-only `/_admin` over a CA-pinned, bearer-authenticated `IdpAdminClient`. Undefined when the seam is unconfigured,
+     * so provisioning registers no broker client and behaves exactly as before. A partial configuration refuses the start.
+     */
+    private static BrokerOf(env: NodeJS.ProcessEnv): IBrokerClientRegistrar | undefined
+    {
+        const settings = ParentIdpSettings.Of(env)
+        if (settings === undefined)
+        {
+            return undefined
+        }
+        const adminToken = readFileSync(settings.AdminTokenFile, ControlPlaneServer.Utf8).replace(ControlPlaneServer.TrailingNewline, '')
+        const ca = readFileSync(settings.CaFile)
+        const client = new IdpAdminClient({ baseUrl: settings.AdminUrl, adminToken, ca })
+        return new ParentBrokerRegistrar(client, settings.Realm, settings.HiveIdpZone)
     }
 
     /** Pure: splits a comma-separated host list, trimming blanks and dropping empties. */

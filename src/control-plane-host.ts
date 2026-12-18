@@ -48,6 +48,7 @@ import type { ConsoleDomainApprovals } from './console-domain-approvals.js'
 import type { PlatformEmailDomains } from './platform-email-domains.js'
 import { HiveConsoleSpecs } from './hive-console-spec.js'
 import { ProvisioningOrchestrator, ProvisionFailedError } from './provisioning-orchestrator.js'
+import type { IBrokerClientRegistrar } from './parent-broker-registrar.js'
 import type { PlatformDeploymentRegistry } from './platform-deployment-registry.js'
 import { ReleaseRefresher } from './release/release-refresher.js'
 import type { ReleaseRefreshResult } from './release/release-catalog.js'
@@ -224,6 +225,10 @@ export interface ControlPlaneHostOptions
      *  POST /api/tenants/:id/ledger-register is mounted, opening an existing tenant's commercial record in the ledger;
      *  undefined (no link configured), the route is absent, exactly as a created tenant is then left unregistered. */
     Ledger?: ILedgerTenants
+    /** The parent-IdP provisioning seam (federated-parent IdP, T-B2). When set, provisioning a new tenant registers a broker
+     *  client at the org parent (rolled back on failure); undefined (the default, until the seam's infra is deployed),
+     *  provisioning registers no broker client and behaves exactly as before. */
+    Broker?: IBrokerClientRegistrar
 }
 
 /**
@@ -496,7 +501,7 @@ export class ControlPlaneHost
         this.registry = options.Sockets ?? new OperatorSocketRegistry<WebSocket>()
         this.revalidateIntervalMs = options.RevalidateIntervalMs ?? ControlPlaneHost.RevalidateIntervalMs
         this.entitlements = options.Entitlements ?? OperatorEntitlementGate.DenyAll()
-        this.orchestrator = new ProvisioningOrchestrator(options.Directory, options.Provisioning, this.entitlements)
+        this.orchestrator = new ProvisioningOrchestrator(options.Directory, options.Provisioning, this.entitlements, options.Broker)
     }
 
     public async Listen(port: number, host: string): Promise<void>
