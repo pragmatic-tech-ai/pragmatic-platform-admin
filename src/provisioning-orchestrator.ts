@@ -1,4 +1,4 @@
-import { RecordId, K8sManifestBuilder, type ClusterSpec, type HiveRecord, type RegistrySpec, type TenantRecord } from './tenant-plane/index.js'
+import { RecordId, K8sManifestBuilder, type ClusterSpec, type HiveRecord, type ISealedSecrets, type RegistrySpec, type TenantRecord } from './tenant-plane/index.js'
 import { RecordExistsError, RecordKind, TenantClientMismatchError, UnknownClientError, UnknownTenantError, type PlatformDirectory } from './platform-directory.js'
 import type { TenantProvisioningService } from './tenant-provisioning-service.js'
 import type { ClientRecord } from './platform-records.js'
@@ -23,8 +23,9 @@ export type ProvisionInput = {
 }
 
 // The Owner's email and password are present only when a new tenant was created. The broker-client fields are present only
-// when the parent-IdP seam is configured and a new tenant was created: the credential the tenant realm delegates login with.
-export type ProvisionSecrets = { ownerEmail?: string; ownerPassword?: string; brokerClientId?: string; brokerClientSecret?: string; brokerRedirectUri?: string }
+// when the parent-IdP seam is configured and a new tenant was created. The broker SECRET is NOT returned here: it is sealed
+// into the secret store and delivered to the hive only through the signed ParentLinkGrant (T-B5), never over this response.
+export type ProvisionSecrets = { ownerEmail?: string; ownerPassword?: string; brokerClientId?: string; brokerRedirectUri?: string }
 
 export type ProvisionResult = { client: ClientRecord; tenant: TenantRecord; hive: HiveRecord; secrets: ProvisionSecrets }
 
@@ -53,6 +54,7 @@ class CompletedSteps
     public tenant = false
     public hive = false
     public brokerClient = false
+    public brokerSecret = false
 }
 
 export class ProvisioningOrchestrator
@@ -61,17 +63,28 @@ export class ProvisioningOrchestrator
     private static readonly HivePrefix = 'hive:'
     private static readonly IdpRealmPrefix = 'idp-realm:'
     private static readonly BrokerClientPrefix = 'broker-client:'
+    private static readonly BrokerSecretPrefix = 'broker-secret:'
+    /** The sealed-secret-store ref the tenant's broker secret is kept under; the tenant record holds this ref, never the secret. */
+    private static readonly BrokerSecretRefPrefix = 'broker-clients/'
     private static readonly UnknownCause = 'UnknownError'
 
-    // `parentIdp` is the parent-IdP provisioning seam; undefined (the default) means the seam is off and provisioning behaves
-    // exactly as before: no org parent realm is provisioned, no broker client is registered, and nothing new is rolled back.
+    // `parentIdp` is the parent-IdP provisioning seam and `credentials` the sealed secret store its broker secret is kept in;
+    // both undefined (the default) means the seam is off and provisioning behaves exactly as before: no org parent realm is
+    // provisioned, no broker client is registered, no parent link is persisted, and nothing new is rolled back.
     public constructor(
         private readonly directory: PlatformDirectory,
         private readonly provisioning: TenantProvisioningService,
         private readonly entitlements: OperatorEntitlementGate = OperatorEntitlementGate.DenyAll(),
-        private readonly parentIdp?: IParentIdpProvisioner
+        private readonly parentIdp?: IParentIdpProvisioner,
+        private readonly credentials?: ISealedSecrets
     )
     {
+    }
+
+    /** The sealed-secret-store ref the given tenant's broker secret is kept under. */
+    public static BrokerSecretRefOf(tenantId: string): string
+    {
+        return ProvisioningOrchestrator.BrokerSecretRefPrefix + tenantId
     }
 
     public async Provision(input: ProvisionInput): Promise<ProvisionResult>
@@ -141,14 +154,26 @@ export class ProvisioningOrchestrator
     // Rollback.
     private async ProvisionParentLink(input: ProvisionInput, client: ClientRecord, completed: CompletedSteps): Promise<ProvisionSecrets>
     {
-        if (this.parentIdp === undefined || input.tenant.existing === true)
+        if (this.parentIdp === undefined || this.credentials === undefined || input.tenant.existing === true)
         {
             return {}
         }
         await this.parentIdp.EnsureOrgRealm(input.client.id, client.displayName)
-        const credential = await this.parentIdp.Register(input.tenant.id, input.hive.id)
+        const link = await this.parentIdp.Register(input.tenant.id, input.hive.id)
         completed.brokerClient = true
-        return { brokerClientId: credential.clientId, brokerClientSecret: credential.secret, brokerRedirectUri: credential.redirectUri }
+        // Seal the broker secret into the store and record the link on the tenant (the ref, never the secret). The hive reads
+        // the secret later through a signed ParentLinkGrant; it never travels in this provision response.
+        const secretRef = ProvisioningOrchestrator.BrokerSecretRefOf(input.tenant.id)
+        await this.credentials.Put(secretRef, Buffer.from(link.secret, 'utf8'))
+        completed.brokerSecret = true
+        await this.directory.SetTenantParentLink(input.tenant.id, {
+            parentIssuer: link.issuer,
+            brokerClientId: link.clientId,
+            brokerSecretRef: secretRef,
+            operatorGroup: link.group,
+            operatorGroupsClaim: link.groupsClaim
+        })
+        return { brokerClientId: link.clientId, brokerRedirectUri: link.redirectUri }
     }
 
     // Read-only: every new id is free, every existing reference resolves, and
@@ -192,6 +217,11 @@ export class ProvisioningOrchestrator
         if (completed.hive)
         {
             await this.Compensate(ProvisioningOrchestrator.HivePrefix + input.hive.id, () => this.directory.DeleteHive(input.hive.id), rolledBack, residue)
+        }
+        if (completed.brokerSecret && this.credentials !== undefined)
+        {
+            const credentials = this.credentials
+            await this.Compensate(ProvisioningOrchestrator.BrokerSecretPrefix + input.tenant.id, () => credentials.Delete(ProvisioningOrchestrator.BrokerSecretRefOf(input.tenant.id)), rolledBack, residue)
         }
         if (completed.brokerClient && this.parentIdp !== undefined)
         {

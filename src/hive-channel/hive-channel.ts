@@ -23,6 +23,8 @@ import type { HiveNameBook } from '../hive-names/hive-names.js'
 import { DnsChallengeClearHandler, DnsChallengeHandler, type DnsChallenges } from '../dns/dns-challenge-handler.js'
 import { IngressAddressHandler, type IIngressReportingHives } from './ingress-address-handler.js'
 import { RegistryGrantHandler } from '../registry/registry-grant-handler.js'
+import { ParentLinkGrantHandler } from '../parent-link/parent-link-grant-handler.js'
+import type { IParentLinks } from '../parent-link/parent-links.js'
 
 /** What the signed agent exchange is composed from. */
 export interface HiveChannelParts
@@ -57,6 +59,8 @@ export interface HiveChannelParts
     Challenges?: DnsChallenges
     /** The image proxy's pull grants (C3.5): on, a hive's registry-grant request is answered (or, revoked, acknowledged). */
     RegistryGrants?: boolean
+    /** The federated-parent links (T-B5): given, a hive's parent-link request is answered with its tenant's link (or, none, acknowledged). */
+    ParentLinks?: IParentLinks
     /** A Hosted hive's console advert (signed, keyed on the verified hive id): absent, the advert kinds are not taken. */
     Adverts?: ConsoleAdvertReceiver
 }
@@ -98,6 +102,7 @@ export class HiveChannel
             ...(parts.Dns === undefined ? [] : [new IngressAddressHandler(parts.Hives, parts.Dns)]),
             ...(parts.Challenges === undefined ? [] : [new DnsChallengeHandler(parts.Challenges), new DnsChallengeClearHandler(parts.Challenges)]),
             ...(parts.RegistryGrants === true ? [new RegistryGrantHandler(parts.Hives, clock)] : []),
+            ...(parts.ParentLinks === undefined ? [] : [new ParentLinkGrantHandler(parts.Hives, parts.ParentLinks, clock)]),
             ...(parts.Hosts?.Handlers(signer, signer.PublicKey, parts.ChannelUrl) ?? []),
         ], graceVerifier)
     }

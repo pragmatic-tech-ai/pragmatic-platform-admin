@@ -92,6 +92,7 @@ import { IdpService } from './idp-service.js'
 import { TenantProvisioningService } from './tenant-provisioning-service.js'
 import { ParentIdpSettings } from './parent-idp-settings.js'
 import { ParentIdpProvisioner, type IParentIdpProvisioner } from './parent-idp-provisioner.js'
+import { PlatformParentLinks } from './parent-link/parent-links.js'
 import { AuditTrail, AutomationGate, OidcRelyingParty } from '@pragmatic-tech-ai/pragmatic-app-host'
 import { ControlPlaneRoles, ControlPlaneStart, type IControlPlaneListenerStarts } from './control-plane-role.js'
 import { ReleaseCatalogConfig, type IReleaseServices } from './release/release-catalog-config.js'
@@ -385,7 +386,7 @@ export class ControlPlaneServer
         const dnsChallenges = dnsApi === undefined ? undefined : new DnsChallenges(dnsApi, directory)
         const exchange = internalSettings === undefined ? undefined : await HiveChannel.Compose({
             Session: database.Session, Hives: directory, Intents: intents, Sequences: intentSequences, Codes: codes, Observations: observations, Keys: keys, KeyRef: signing.PlatformSigner.KeyRef, ChannelUrl: agentChannelUrl,
-            Hosts: hostChannel, Issuers: issuers, Names: hiveNames, ...(hiveDns === undefined ? {} : { Dns: hiveDns }), ...(dnsChallenges === undefined ? {} : { Challenges: dnsChallenges }), RegistryGrants: true,
+            Hosts: hostChannel, Issuers: issuers, Names: hiveNames, ...(hiveDns === undefined ? {} : { Dns: hiveDns }), ...(dnsChallenges === undefined ? {} : { Challenges: dnsChallenges }), RegistryGrants: true, ParentLinks: new PlatformParentLinks(directory, sealed),
             Adverts: new ConsoleAdvertReceiver(directory, adverts, undefined, undefined, emailDomains),
         })
         const internalStart = internalSettings === undefined ? undefined
@@ -409,6 +410,7 @@ export class ControlPlaneServer
             Intents: new OperatorIntentRoutes(intentPublisher, intents, deployments), Registry: new RegistryOperatorRoutes(directory),
             Ledger: ledgerTenants,
             ParentIdp: ControlPlaneServer.ParentIdpOf(process.env),
+            Credentials: sealed,
         })
         const port = ControlPlaneServer.ResolvePort(process.env[ControlPlaneServer.PortEnvVar])
         // The channel URL derived above points hive bundles at the edge; the console answers the edge over the internal API.
@@ -576,7 +578,7 @@ export class ControlPlaneServer
         const adminToken = readFileSync(settings.AdminTokenFile, ControlPlaneServer.Utf8).replace(ControlPlaneServer.TrailingNewline, '')
         const ca = readFileSync(settings.CaFile)
         const client = new IdpAdminClient({ baseUrl: settings.AdminUrl, adminToken, ca })
-        return new ParentIdpProvisioner(client, settings.Realm, settings.HiveIdpZone)
+        return new ParentIdpProvisioner(client, settings.Realm, settings.HiveIdpZone, settings.IssuerBase, settings.OperatorGroup, settings.GroupsClaim)
     }
 
     /** Pure: splits a comma-separated host list, trimming blanks and dropping empties. */

@@ -44,6 +44,26 @@ export type TenantRecord = {
     idpAdminTokenRef?: string
     /** Declared email domains (lowercase, EmailDomainPolicy-valid). Used for control-plane tenants only; an in-hive tenant's domains come from its console advert. */
     emailDomains?: string[]
+    /**
+     * The federated-parent IdP link the parent-IdP seam minted for this tenant (T-B5), delivered to the hive as the
+     * `pragmatic-parent-link` Secret via a signed ParentLinkGrant. All five are set together when a broker client was
+     * registered at the parent, or all unset (a local-only tenant). `brokerSecretRef` is a reference into the sealed
+     * secret store — never the secret itself; the secret is read from the store at grant time.
+     */
+    parentIssuer?: string
+    brokerClientId?: string
+    brokerSecretRef?: string
+    operatorGroup?: string
+    operatorGroupsClaim?: string
+}
+
+/** The persisted descriptor of a tenant's parent link (T-B5): its non-secret fields plus the ref of its sealed broker secret. */
+export type TenantParentLink = {
+    parentIssuer: string
+    brokerClientId: string
+    brokerSecretRef: string
+    operatorGroup: string
+    operatorGroupsClaim?: string
 }
 
 export type HiveRecord = {
