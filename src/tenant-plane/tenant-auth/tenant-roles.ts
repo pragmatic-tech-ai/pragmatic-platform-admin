@@ -18,11 +18,13 @@ export class TenantRoles
 /**
  * The bridge from the tenant record to role claims, until every realm issues roles itself (stage B step 2b issues them;
  * this bridge goes with stage B step 4). It derives, per request, what the console's capabilities used to: the tenant's
- * owner (by principal id, else by email, case-insensitively) holds `admin`; every other subject of the realm holds
- * `environment-admin`. A tenant that records no owner at all fails OPEN to owner, so a pre-owner-tracking tenant is never
- * locked out of its own console (provisioning always records an owner, so only records from before owner tracking lack
- * one). An unknown tenant (deleted, or not in this console's directory) derives NO role: its sessions may only read
- * what the gate still lets through. The roles the realm issued are kept (a union).
+ * recorded owner (by principal id, else by email, case-insensitively) holds `admin` — the break-glass Owner door; every
+ * other subject of a tenant that records an owner holds `environment-admin`. A tenant that records NO owner has no owner
+ * at all, so no session is treated as its owner (fail CLOSED): every subject falls to `environment-admin`, and `admin`
+ * comes only from explicit realm role mappings (e.g. a parent group mapped to `admin`), never implicitly — a legacy or
+ * mis-recorded tenant can no longer hand its console's `admin` surface to any realm subject. An unknown tenant (deleted,
+ * or not in this console's directory) derives NO role: its sessions may only read what the gate still lets through. The
+ * roles the realm issued are kept (a union).
  */
 export class TenantRoleClaims
 {
@@ -41,7 +43,7 @@ export class TenantRoleClaims
         {
             return email !== undefined && tenant.ownerEmail.toLowerCase() === email.toLowerCase()
         }
-        return true
+        return false
     }
 
     /** The session with the derived roles added to the ones the realm issued (sorted, unique). */

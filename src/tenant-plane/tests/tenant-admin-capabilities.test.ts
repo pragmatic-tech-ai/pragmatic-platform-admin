@@ -87,10 +87,16 @@ describe('TenantRoleClaims (the tenant-record bridge)', () =>
         assert.deepEqual(Fx.Roles(bridged), { roles: [], appRoles: [TenantRoles.EnvironmentAdmin] })
     })
 
-    it('fails open to owner when the tenant records no owner; an unknown tenant derives no role at all', () =>
+    it('a tenant that records no owner grants no implicit admin (fail closed); an unknown tenant derives no role at all', () =>
     {
-        assert.deepEqual(Fx.Roles(TenantRoleClaims.Bridged(Fx.Record('p2'), Fx.Tenant({}))).roles, [TenantRoles.Admin])
+        assert.deepEqual(Fx.Roles(TenantRoleClaims.Bridged(Fx.Record('p2'), Fx.Tenant({}))), { roles: [], appRoles: [TenantRoles.EnvironmentAdmin] })
         assert.deepEqual(Fx.Roles(TenantRoleClaims.Bridged(Fx.Record('p2'), undefined)), Fx.Roles(Fx.Record('p2')))
+    })
+
+    it('an explicit realm admin mapping still grants admin on an owner-less tenant', () =>
+    {
+        const bridged = TenantRoleClaims.Bridged(Fx.Record('p2', undefined, [TenantRoles.Admin]), Fx.Tenant({}))
+        assert.deepEqual(Fx.Roles(bridged).roles, [TenantRoles.Admin])
     })
 
     it('keeps the roles the realm issued (a union, sorted and unique)', () =>

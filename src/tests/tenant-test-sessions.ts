@@ -58,8 +58,8 @@ export class TenantApiDispatch
     private static readonly NotFoundBody = { error: 'Not found' }
     private static readonly MethodNotAllowedBody = { error: 'Method not allowed' }
 
-    /** A directory whose every tenant records no owner: the role bridge makes each session `admin` (pre-owner tracking). */
-    public static readonly OwnerlessDirectory: Pick<ITenantDirectory, 'GetTenant'> = { GetTenant: (id: string) => ({ id }) as TenantRecord }
+    /** A directory whose every tenant records its owner as principal `p-<id>` (matching the test sessions), so the owner bridge makes that session `admin`. */
+    public static readonly OwnerDirectory: Pick<ITenantDirectory, 'GetTenant'> = { GetTenant: (id: string) => ({ id, ownerPrincipalId: 'p-' + id }) as TenantRecord }
 
     /** Answers the request (always true, as the host always answers); `tenants` makes the session's roles the bridge's. */
     public static async Handle(endpoint: TenantApiEndpoint, req: IncomingMessage, res: ServerResponse, path: string, session: TenantSession, tenants?: Pick<ITenantDirectory, 'GetTenant'>): Promise<boolean>

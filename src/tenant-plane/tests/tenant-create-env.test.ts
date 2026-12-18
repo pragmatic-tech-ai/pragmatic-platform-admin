@@ -123,7 +123,7 @@ describe('TenantApiEndpoint POST /tenant-api/environments', () =>
     async function Post(req: IncomingMessage, tenantId = 't-a'): Promise<ResRecorder>
     {
         const res = new ResRecorder()
-        assert.equal(await TenantApiDispatch.Handle(endpoint, req, res as unknown as ServerResponse, Path, Fixtures.Session(tenantId), TenantApiDispatch.OwnerlessDirectory), true)
+        assert.equal(await TenantApiDispatch.Handle(endpoint, req, res as unknown as ServerResponse, Path, Fixtures.Session(tenantId), TenantApiDispatch.OwnerDirectory), true)
         return res
     }
 
