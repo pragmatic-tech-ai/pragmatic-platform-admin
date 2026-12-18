@@ -356,10 +356,13 @@ export class ControlPlaneServer
         {
             console.warn(LedgerTenantClient.OffWarning)
         }
+        // The parent-IdP provisioning seam (federated-parent IdP): built once and shared by the customer API (connect-your-IdP,
+        // T-B4) and the control-plane host (signup/enrolment). Undefined when the seam is unconfigured.
+        const parentIdp = ControlPlaneServer.ParentIdpOf(process.env)
         const customerApi = new PlatformCustomerApiService({
             Statements: entitlements, Directory: directory, Domains: emailDomains, Usage: usage, Lock: clientLock, Codes: codes, Placements: hostedPlacements,
             Releases: deployments, Registrations: deployments, Reports: observations, Adverts: adverts, Intents: intentPublisher, Names: hiveNames,
-            Activity: new AuditTrail(audit, { MaxTargetLength: ControlPlaneHost.MaxAuditTargetLength }), Ledger: ledgerTenants,
+            Activity: new AuditTrail(audit, { MaxTargetLength: ControlPlaneHost.MaxAuditTargetLength }), Ledger: ledgerTenants, ParentIdp: parentIdp,
         })
         // One tenant session layer for the Owner password reset (which ends the Owner's sessions), over the console's own session tables.
         const tenantSessions = new TenantSessions(await database.SessionRepositories(), opts.secureCookie)
@@ -408,7 +411,7 @@ export class ControlPlaneServer
             Hosts: new HostRoutes(hostRegistry, hostedPlacements, codes),
             Intents: new OperatorIntentRoutes(intentPublisher, intents, deployments), Registry: new RegistryOperatorRoutes(directory),
             Ledger: ledgerTenants,
-            ParentIdp: ControlPlaneServer.ParentIdpOf(process.env),
+            ParentIdp: parentIdp,
         })
         const port = ControlPlaneServer.ResolvePort(process.env[ControlPlaneServer.PortEnvVar])
         // The channel URL derived above points hive bundles at the edge; the console answers the edge over the internal API.
@@ -576,7 +579,7 @@ export class ControlPlaneServer
         const adminToken = readFileSync(settings.AdminTokenFile, ControlPlaneServer.Utf8).replace(ControlPlaneServer.TrailingNewline, '')
         const ca = readFileSync(settings.CaFile)
         const client = new IdpAdminClient({ baseUrl: settings.AdminUrl, adminToken, ca })
-        return new ParentIdpProvisioner(client, settings.Realm, settings.HiveIdpZone)
+        return new ParentIdpProvisioner(client, settings.Realm, settings.HiveIdpZone, settings.PublicIssuerBase)
     }
 
     /** Pure: splits a comma-separated host list, trimming blanks and dropping empties. */

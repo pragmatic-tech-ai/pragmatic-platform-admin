@@ -28,6 +28,8 @@ import { IntentOutbox } from '../../intents/intent-outbox.js'
 import { IntentPublisher } from '../../intents/intent-publisher.js'
 import { IntentStore } from '../../intents/intent-record.js'
 import { SqlIntentSequences } from '../../intents/sql-intent-sequences.js'
+import type { BrokerClientCredential, HyperscalerConnection, HyperscalerUpstream, IParentIdpProvisioner } from '../../parent-idp-provisioner.js'
+import { IdpAdminError } from '../../tenant-plane/index.js'
 
 /** The release the install command names (or none), and the hives whose registration was revoked. */
 export class FakeDeployments implements IInstallReleases, IHiveRegistrations
@@ -55,6 +57,42 @@ export class FakeActivity implements IOperatorActivity
     public async Record(actor: string, action: string, target: string, status: number, note?: string): Promise<void>
     {
         this.Entries.push({ actor, action, target, status, note })
+    }
+}
+
+/** A stand-in for the parent-IdP seam: records connect-your-IdP calls and can be made to reject a configuration. */
+export class FakeParentIdp implements IParentIdpProvisioner
+{
+    public readonly connected: Array<{ clientId: string; upstream: HyperscalerUpstream }> = []
+    public failConnectWith?: Error
+
+    public async EnsureOrgRealm(_clientId: string, _displayName: string): Promise<void>
+    {
+    }
+
+    public async Register(tenantId: string, hiveId: string): Promise<BrokerClientCredential>
+    {
+        return { clientId: 'broker-' + tenantId, secret: 'x', redirectUri: 'https://' + hiveId + '-idp.test/realms/' + tenantId + '/broker/parent/callback' }
+    }
+
+    public async Deregister(_tenantId: string): Promise<void>
+    {
+    }
+
+    public async ConnectHyperscaler(clientId: string, upstream: HyperscalerUpstream): Promise<HyperscalerConnection>
+    {
+        if (this.failConnectWith !== undefined)
+        {
+            throw this.failConnectWith
+        }
+        this.connected.push({ clientId, upstream })
+        const realmId = 'org-' + clientId
+        return { realmId, callbackUrl: 'https://login.test/realms/' + realmId + '/broker/' + upstream.kind + '/callback' }
+    }
+
+    public static InvalidSource(): IdpAdminError
+    {
+        return new IdpAdminError(400, 'invalid_source')
     }
 }
 
@@ -109,6 +147,7 @@ export class CustomerFixture
         public readonly Clock: TestClock,
         public readonly Activity: FakeActivity,
         public readonly Intents: IntentOutbox,
+        public readonly ParentIdp: FakeParentIdp,
         public readonly Parts: CustomerApiServiceParts)
     {
     }
@@ -141,11 +180,12 @@ export class CustomerFixture
         const lock = new ClientLock()
         const deployments = new FakeDeployments()
         const activity = new FakeActivity()
+        const parentIdp = new FakeParentIdp()
         const parts: CustomerApiServiceParts = {
             Statements: sink, Directory: directory, Domains: domains, Usage: usage, Lock: lock, Codes: codes, Placements: placements,
-            Releases: deployments, Registrations: deployments, Reports: observations, Adverts: adverts, Intents: publisher, Names: new HiveNameBook(directory, placements), Activity: activity, Now: now,
+            Releases: deployments, Registrations: deployments, Reports: observations, Adverts: adverts, Intents: publisher, Names: new HiveNameBook(directory, placements), Activity: activity, ParentIdp: parentIdp, Now: now,
         }
-        return new CustomerFixture(sink, directory, domains, adverts, txt, usage, lock, codes, placements, observations, deployments, clock, activity, intents, parts)
+        return new CustomerFixture(sink, directory, domains, adverts, txt, usage, lock, codes, placements, observations, deployments, clock, activity, intents, parentIdp, parts)
     }
 
     public Service(): PlatformCustomerApiService

@@ -98,6 +98,7 @@ export class PlatformAdminComponent
                     { name: 'caFile', type: SettingType.String, source: ParentIdpSettings.CaFileEnvVar, description: 'A PEM CA file the parent admin vhost\'s TLS is pinned against (the mesh endpoint\'s private CA).' },
                     { name: 'hiveIdpZone', type: SettingType.String, source: ParentIdpSettings.HiveIdpZoneEnvVar, default: ParentIdpSettings.DefaultHiveIdpZone, description: 'The DNS zone a hive IdP is browser-reachable under (host <hiveId>-idp.<zone>, C5.2), used to build the broker client\'s allowed redirect `https://<hiveId>-idp.<zone>/realms/<tenant>/broker/parent/callback`. Must match where the hive tenant realm serves its broker callback.' },
                     { name: 'realm', type: SettingType.String, source: ParentIdpSettings.RealmEnvVar, default: ParentIdpSettings.DefaultRealm, description: 'The parent realm broker clients are registered under (central today; a per-org parent realm once per-org parents land).' },
+                    { name: 'publicIssuerBase', type: SettingType.Url, source: ParentIdpSettings.PublicIssuerBaseEnvVar, default: ParentIdpSettings.DefaultPublicIssuerBase, description: 'The parent IdP\'s public (browser-facing) issuer base, used to build the broker callback an org registers at its hyperscaler when connecting its corporate IdP (`<base>/realms/org-<clientId>/broker/<kind>/callback`, T-B4). Not the mesh admin URL.' },
                 ],
             },
             {
