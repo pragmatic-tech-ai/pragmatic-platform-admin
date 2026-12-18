@@ -2,7 +2,7 @@ import { RecordId, K8sManifestBuilder, type ClusterSpec, type HiveRecord, type R
 import { RecordExistsError, RecordKind, TenantClientMismatchError, UnknownClientError, UnknownTenantError, type PlatformDirectory } from './platform-directory.js'
 import type { TenantProvisioningService } from './tenant-provisioning-service.js'
 import type { ClientRecord } from './platform-records.js'
-import type { IBrokerClientRegistrar } from './parent-broker-registrar.js'
+import type { IParentIdpProvisioner } from './parent-idp-provisioner.js'
 import { EntitledOperation } from '@pragmatic-tech-ai/pragmatic-entitlements-contract'
 import { OperatorEntitlementGate } from './entitlements/operator-entitlement-gate.js'
 
@@ -63,13 +63,13 @@ export class ProvisioningOrchestrator
     private static readonly BrokerClientPrefix = 'broker-client:'
     private static readonly UnknownCause = 'UnknownError'
 
-    // `broker` is the parent-IdP provisioning seam; undefined (the default) means the seam is off and provisioning behaves
-    // exactly as before: no broker client is registered and nothing new is rolled back.
+    // `parentIdp` is the parent-IdP provisioning seam; undefined (the default) means the seam is off and provisioning behaves
+    // exactly as before: no org parent realm is provisioned, no broker client is registered, and nothing new is rolled back.
     public constructor(
         private readonly directory: PlatformDirectory,
         private readonly provisioning: TenantProvisioningService,
         private readonly entitlements: OperatorEntitlementGate = OperatorEntitlementGate.DenyAll(),
-        private readonly broker?: IBrokerClientRegistrar
+        private readonly parentIdp?: IParentIdpProvisioner
     )
     {
     }
@@ -88,9 +88,10 @@ export class ProvisioningOrchestrator
         {
             const client = this.directory.GetClient(input.client.id) as ClientRecord
             const { tenant, secrets } = await this.TenantFor(input, completed)
-            // The broker client belongs to the tenant realm, so it is registered right after the tenant and before the hive:
-            // a later failure (the hive) then rolls it back.
-            const brokerSecrets = await this.RegisterBrokerClient(input, completed)
+            // The org parent realm and the tenant's broker client belong to the tenant realm's federation, so they are
+            // provisioned right after the tenant and before the hive: a later failure (the hive) then rolls the broker
+            // client back (the org realm is org-scoped and idempotent, so it is kept).
+            const brokerSecrets = await this.ProvisionParentLink(input, client, completed)
             const hive = await this.directory.CreateHive({
                 id: input.hive.id,
                 tenantId: input.tenant.id,
@@ -132,17 +133,20 @@ export class ProvisioningOrchestrator
         }
     }
 
-    // Registers the tenant's broker client at the org parent, so its realm can delegate human login (federated-parent IdP).
-    // Only for a NEW tenant (an existing tenant already has its realm and broker client) and only when the seam is configured.
-    // The minted credential rides back in the secrets for the enrolment seeder to deliver to the hive; on any later failure
-    // the client is deregistered in Rollback.
-    private async RegisterBrokerClient(input: ProvisionInput, completed: CompletedSteps): Promise<ProvisionSecrets>
+    // Provisions the org's parent realm (keyed by its client id) and registers the tenant's broker client at the parent, so
+    // the tenant realm can delegate human login (federated-parent IdP). Only for a NEW tenant (an existing tenant already has
+    // its realm and broker client) and only when the seam is configured. EnsureOrgRealm is idempotent and org-scoped (shared
+    // by all the org's tenants), so it is never rolled back for one tenant. The minted broker credential rides back in the
+    // secrets for the enrolment seeder to deliver to the hive; on any later failure the broker client is deregistered in
+    // Rollback.
+    private async ProvisionParentLink(input: ProvisionInput, client: ClientRecord, completed: CompletedSteps): Promise<ProvisionSecrets>
     {
-        if (this.broker === undefined || input.tenant.existing === true)
+        if (this.parentIdp === undefined || input.tenant.existing === true)
         {
             return {}
         }
-        const credential = await this.broker.Register(input.tenant.id, input.hive.id)
+        await this.parentIdp.EnsureOrgRealm(input.client.id, client.displayName)
+        const credential = await this.parentIdp.Register(input.tenant.id, input.hive.id)
         completed.brokerClient = true
         return { brokerClientId: credential.clientId, brokerClientSecret: credential.secret, brokerRedirectUri: credential.redirectUri }
     }
@@ -189,10 +193,10 @@ export class ProvisioningOrchestrator
         {
             await this.Compensate(ProvisioningOrchestrator.HivePrefix + input.hive.id, () => this.directory.DeleteHive(input.hive.id), rolledBack, residue)
         }
-        if (completed.brokerClient && this.broker !== undefined)
+        if (completed.brokerClient && this.parentIdp !== undefined)
         {
-            const broker = this.broker
-            await this.Compensate(ProvisioningOrchestrator.BrokerClientPrefix + input.tenant.id, () => broker.Deregister(input.tenant.id), rolledBack, residue)
+            const parentIdp = this.parentIdp
+            await this.Compensate(ProvisioningOrchestrator.BrokerClientPrefix + input.tenant.id, () => parentIdp.Deregister(input.tenant.id), rolledBack, residue)
         }
         if (completed.tenant)
         {
