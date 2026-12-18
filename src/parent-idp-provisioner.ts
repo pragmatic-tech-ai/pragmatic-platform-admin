@@ -71,11 +71,11 @@ export interface IParentIdpProvisioner
      */
     EnsureOrgRealm(clientId: string, displayName: string): Promise<void>
 
-    /** Registers the tenant's broker client at the parent and returns its minted parent link. Re-registering rotates the secret. */
-    Register(tenantId: string, hiveId: string): Promise<ParentLinkProvision>
+    /** Registers the tenant's broker client at its org's parent realm (`org-<clientId>`) and returns its minted parent link. Re-registering rotates the secret. */
+    Register(clientId: string, tenantId: string, hiveId: string): Promise<ParentLinkProvision>
 
-    /** Removes the tenant's broker client at the parent. Idempotent: a client that is already absent is not an error. */
-    Deregister(tenantId: string): Promise<void>
+    /** Removes the tenant's broker client at its org's parent realm. Idempotent: a client that is already absent is not an error. */
+    Deregister(clientId: string, tenantId: string): Promise<void>
 
     /**
      * Attaches a hyperscaler upstream to the org's parent realm (`org-<clientId>`): ensures the realm, stores the client
@@ -90,9 +90,10 @@ export interface IParentIdpProvisioner
  * — the mesh-only, CA-pinned, bearer-authenticated `/_admin` seam (federated-parent IdP). Only the control plane holds this
  * client; hives never reach the parent's admin.
  *
- * `EnsureOrgRealm` provisions the org's parent realm (`org-<clientId>`) on the public tier. Broker clients are registered
- * under the configured parent realm (`central` today; its role is kept while per-org parents are layered on). The broker
- * client's one allowed redirect is the tenant realm's own broker callback on its hive IdP —
+ * `EnsureOrgRealm` provisions the org's parent realm (`org-<clientId>`) on the public tier and creates its operator group.
+ * A tenant's broker client is registered under that same org parent realm, and the issuer handed to the hive names it — so
+ * a tenant realm delegates human login to exactly its own org's parent, and issuer and registration realm can never drift.
+ * The broker client's one allowed redirect is the tenant realm's own broker callback on its hive IdP —
  * `https://<hiveId>-idp.<hiveZone>/realms/<tenantId>/broker/parent/callback` (`parent` is the T-A2 source kind), the origin
  * the hive's sign-in service answers at (C5.2, the same `<label>-idp.<hiveZone>` form the operator realm issuer uses).
  */
@@ -113,7 +114,6 @@ export class ParentIdpProvisioner implements IParentIdpProvisioner
 
     public constructor(
         private readonly client: IdpAdminClient,
-        private readonly parentRealm: string,
         private readonly hiveIdpZone: string,
         private readonly publicIssuerBase: string,
         private readonly operatorGroup: string,
@@ -123,24 +123,28 @@ export class ParentIdpProvisioner implements IParentIdpProvisioner
 
     public async EnsureOrgRealm(clientId: string, displayName: string): Promise<void>
     {
-        await this.client.EnsureRealm(OrgParentRealm.RealmIdOf(clientId), displayName)
+        const realmId = OrgParentRealm.RealmIdOf(clientId)
+        await this.client.EnsureRealm(realmId, displayName)
+        // Create the operator group the tenant realm maps to its `admin` role. Idempotent and org-scoped, like the realm.
+        await this.client.EnsureGroup(realmId, this.operatorGroup)
     }
 
-    public async Register(tenantId: string, hiveId: string): Promise<ParentLinkProvision>
+    public async Register(clientId: string, tenantId: string, hiveId: string): Promise<ParentLinkProvision>
     {
         const Reg = ParentIdpProvisioner
-        const clientId = Reg.ClientIdOf(tenantId)
+        const orgRealm = OrgParentRealm.RealmIdOf(clientId)
+        const brokerClientId = Reg.ClientIdOf(tenantId)
         const secret = randomBytes(Reg.SecretBytes).toString(Reg.SecretEncoding)
         const redirectUri = this.RedirectUriFor(tenantId, hiveId)
-        await this.client.RegisterClient(this.parentRealm, { clientId, redirectUris: [redirectUri], secret })
-        // The issuer names the realm the client was just registered in, so the tenant realm delegates to exactly the
-        // directory that holds the broker client — they cannot drift when `parentRealm` later becomes a per-org realm.
-        return { clientId, secret, redirectUri, issuer: this.publicIssuerBase + Reg.RealmsSegment + this.parentRealm, group: this.operatorGroup, groupsClaim: this.groupsClaim }
+        await this.client.RegisterClient(orgRealm, { clientId: brokerClientId, redirectUris: [redirectUri], secret })
+        // The issuer names the org parent realm the client was just registered in, so the tenant realm delegates to exactly
+        // the directory that holds the broker client — issuer and registration realm can never drift.
+        return { clientId: brokerClientId, secret, redirectUri, issuer: this.publicIssuerBase + Reg.RealmsSegment + orgRealm, group: this.operatorGroup, groupsClaim: this.groupsClaim }
     }
 
-    public async Deregister(tenantId: string): Promise<void>
+    public async Deregister(clientId: string, tenantId: string): Promise<void>
     {
-        await this.client.DeregisterClient(this.parentRealm, ParentIdpProvisioner.ClientIdOf(tenantId))
+        await this.client.DeregisterClient(OrgParentRealm.RealmIdOf(clientId), ParentIdpProvisioner.ClientIdOf(tenantId))
     }
 
     public async ConnectHyperscaler(clientId: string, upstream: HyperscalerUpstream): Promise<HyperscalerConnection>

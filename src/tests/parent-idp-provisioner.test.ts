@@ -9,6 +9,7 @@ import { OrgParentRealm, ParentIdpProvisioner } from '../parent-idp-provisioner.
 class RecordingIdpAdminClient extends IdpAdminClient
 {
     public readonly ensured: Array<{ realm: string; displayName: string }> = []
+    public readonly ensuredGroups: Array<{ realm: string; group: string }> = []
     public readonly registered: Array<{ realm: string; client: IdpAdminClientRegistration }> = []
     public readonly deregistered: Array<{ realm: string; clientId: string }> = []
     public readonly configured: Array<{ realm: string; kind: string; settings: Record<string, unknown> }> = []
@@ -24,6 +25,11 @@ class RecordingIdpAdminClient extends IdpAdminClient
     public override async EnsureRealm(realm: string, displayName: string): Promise<void>
     {
         this.ensured.push({ realm, displayName })
+    }
+
+    public override async EnsureGroup(realm: string, group: string): Promise<void>
+    {
+        this.ensuredGroups.push({ realm, group })
     }
 
     public override async ConfigureSource(realm: string, kind: string, settings: Record<string, unknown>): Promise<void>
@@ -55,35 +61,36 @@ class RecordingIdpAdminClient extends IdpAdminClient
     }
 }
 
-const ParentRealm = 'central'
 const HiveIdpZone = 'hives.example'
 const PublicIssuerBase = 'https://login.example'
 const OperatorGroup = '/operators'
 const ExpectedRedirect = 'https://h1-idp.hives.example/realms/t1/broker/parent/callback'
-const ExpectedIssuer = 'https://login.example/realms/central'
+const ExpectedIssuer = 'https://login.example/realms/org-c1'
 
 test('ensures the org parent realm under the reserved org- prefix of its client id, with the org display name', async () =>
 {
     const client = new RecordingIdpAdminClient()
-    const provisioner = new ParentIdpProvisioner(client, ParentRealm, HiveIdpZone, PublicIssuerBase, OperatorGroup, undefined)
+    const provisioner = new ParentIdpProvisioner(client, HiveIdpZone, PublicIssuerBase, OperatorGroup, undefined)
     await provisioner.EnsureOrgRealm('c1', 'Acme Corp')
     assert.deepEqual(client.ensured, [{ realm: 'org-c1', displayName: 'Acme Corp' }])
+    // The operator group is created in the org parent realm, so the group the tenant realm maps to `admin` exists.
+    assert.deepEqual(client.ensuredGroups, [{ realm: 'org-c1', group: OperatorGroup }])
     assert.equal(OrgParentRealm.RealmIdOf('c1'), 'org-c1')
 })
 
-test('registers broker-<tenant> at the parent realm with the hive tenant realm broker callback as its only redirect', async () =>
+test('registers broker-<tenant> at the org parent realm with the hive tenant realm broker callback as its only redirect', async () =>
 {
     const client = new RecordingIdpAdminClient()
-    const provisioner = new ParentIdpProvisioner(client, ParentRealm, HiveIdpZone, PublicIssuerBase, OperatorGroup, undefined)
-    const credential = await provisioner.Register('t1', 'h1')
+    const provisioner = new ParentIdpProvisioner(client, HiveIdpZone, PublicIssuerBase, OperatorGroup, undefined)
+    const credential = await provisioner.Register('c1', 't1', 'h1')
     assert.equal(client.registered.length, 1)
-    assert.equal(client.registered[0].realm, ParentRealm)
+    assert.equal(client.registered[0].realm, 'org-c1')
     assert.equal(client.registered[0].client.clientId, 'broker-t1')
     assert.deepEqual([...client.registered[0].client.redirectUris], [ExpectedRedirect])
     assert.equal(client.registered[0].client.secret, credential.secret)
     assert.equal(credential.clientId, 'broker-t1')
     assert.equal(credential.redirectUri, ExpectedRedirect)
-    // The issuer always names the realm the client was registered in, so the two can never drift.
+    // The issuer always names the org parent realm the client was registered in, so the two can never drift.
     assert.equal(credential.issuer, ExpectedIssuer)
     assert.equal(credential.group, OperatorGroup)
     assert.equal(credential.groupsClaim, undefined)
@@ -92,34 +99,34 @@ test('registers broker-<tenant> at the parent realm with the hive tenant realm b
 test('the minted client secret is 32 random bytes, base64url, and fresh on each registration (re-register rotates)', async () =>
 {
     const client = new RecordingIdpAdminClient()
-    const provisioner = new ParentIdpProvisioner(client, ParentRealm, HiveIdpZone, PublicIssuerBase, OperatorGroup, undefined)
-    const first = await provisioner.Register('t1', 'h1')
-    const second = await provisioner.Register('t1', 'h1')
+    const provisioner = new ParentIdpProvisioner(client, HiveIdpZone, PublicIssuerBase, OperatorGroup, undefined)
+    const first = await provisioner.Register('c1', 't1', 'h1')
+    const second = await provisioner.Register('c1', 't1', 'h1')
     assert.match(first.secret, /^[A-Za-z0-9_-]+$/)
     assert.equal(Buffer.from(first.secret, 'base64url').length, 32)
     assert.notEqual(first.secret, second.secret)
 })
 
-test('deregister removes broker-<tenant> at the parent realm', async () =>
+test('deregister removes broker-<tenant> at the org parent realm', async () =>
 {
     const client = new RecordingIdpAdminClient()
-    const provisioner = new ParentIdpProvisioner(client, ParentRealm, HiveIdpZone, PublicIssuerBase, OperatorGroup, undefined)
-    await provisioner.Deregister('t1')
-    assert.deepEqual(client.deregistered, [{ realm: ParentRealm, clientId: 'broker-t1' }])
+    const provisioner = new ParentIdpProvisioner(client, HiveIdpZone, PublicIssuerBase, OperatorGroup, undefined)
+    await provisioner.Deregister('c1', 't1')
+    assert.deepEqual(client.deregistered, [{ realm: 'org-c1', clientId: 'broker-t1' }])
 })
 
 test('a failure registering the broker client propagates to the caller', async () =>
 {
     const client = new RecordingIdpAdminClient()
     client.failRegisterWith = new IdpAdminError(409, 'reserved_client')
-    const provisioner = new ParentIdpProvisioner(client, ParentRealm, HiveIdpZone, PublicIssuerBase, OperatorGroup, undefined)
-    await assert.rejects(() => provisioner.Register('t1', 'h1'), (e: unknown) => e instanceof IdpAdminError && e.Status === 409)
+    const provisioner = new ParentIdpProvisioner(client, HiveIdpZone, PublicIssuerBase, OperatorGroup, undefined)
+    await assert.rejects(() => provisioner.Register('c1', 't1', 'h1'), (e: unknown) => e instanceof IdpAdminError && e.Status === 409)
 })
 
 test('connect-hyperscaler ensures the org realm, stores the secret, configures the source with a secret ref, and returns the broker callback', async () =>
 {
     const client = new RecordingIdpAdminClient()
-    const provisioner = new ParentIdpProvisioner(client, ParentRealm, HiveIdpZone, PublicIssuerBase, OperatorGroup, undefined)
+    const provisioner = new ParentIdpProvisioner(client, HiveIdpZone, PublicIssuerBase, OperatorGroup, undefined)
     const connection = await provisioner.ConnectHyperscaler('c1', { kind: 'oidc', settings: { issuer: 'https://idp.acme', clientId: 'cid' }, secret: 'topsecret' })
     // Ensures the org parent realm (idempotent), not central; the hyperscaler upstream never touches central.
     assert.deepEqual(client.ensured, [{ realm: 'org-c1', displayName: 'c1' }])
@@ -134,6 +141,6 @@ test('connect-hyperscaler surfaces a rejected configuration (the IdP admin error
 {
     const client = new RecordingIdpAdminClient()
     client.failConfigureWith = new IdpAdminError(400, 'invalid_source')
-    const provisioner = new ParentIdpProvisioner(client, ParentRealm, HiveIdpZone, PublicIssuerBase, OperatorGroup, undefined)
+    const provisioner = new ParentIdpProvisioner(client, HiveIdpZone, PublicIssuerBase, OperatorGroup, undefined)
     await assert.rejects(() => provisioner.ConnectHyperscaler('c1', { kind: 'oidc', settings: { issuer: 'https://idp.acme', clientId: 'cid' }, secret: 's' }), (e: unknown) => e instanceof IdpAdminError && e.Status === 400)
 })

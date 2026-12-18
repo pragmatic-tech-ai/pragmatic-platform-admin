@@ -313,20 +313,12 @@
           "description": "PRAGMATIC_ADMIN_PARENT_IDP_HIVE_IDP_ZONE: The DNS zone a hive IdP is browser-reachable under (host <hiveId>-idp.<zone>, C5.2), used to build the broker client's allowed redirect `https://<hiveId>-idp.<zone>/realms/<tenant>/broker/parent/callback`. Must match where the hive tenant realm serves its broker callback."
         },
         {
-          "name": "realm",
-          "type": "string",
-          "required": false,
-          "secret": false,
-          "default": "central",
-          "description": "PRAGMATIC_ADMIN_PARENT_IDP_REALM: The parent realm broker clients are registered under (central today; a per-org parent realm once per-org parents land)."
-        },
-        {
           "name": "publicIssuerBase",
           "type": "url",
           "required": false,
           "secret": false,
           "default": "https://login.pragmatic-tech.ai",
-          "description": "PRAGMATIC_ADMIN_PARENT_IDP_PUBLIC_ISSUER_BASE: The parent IdP's public (browser-facing) issuer base. Used to build the broker callback an org registers at its hyperscaler when connecting its corporate IdP (`<base>/realms/org-<clientId>/broker/<kind>/callback`, T-B4) and the OIDC issuer delivered to the hive in the parent link (`<base>/realms/<realm>`, T-B5). Not the mesh admin URL."
+          "description": "PRAGMATIC_ADMIN_PARENT_IDP_PUBLIC_ISSUER_BASE: The parent IdP's public (browser-facing) issuer base. Used to build the broker callback an org registers at its hyperscaler when connecting its corporate IdP (`<base>/realms/org-<clientId>/broker/<kind>/callback`, T-B4) and the OIDC issuer delivered to the hive in the parent link (`<base>/realms/org-<clientId>`, T-B5). Not the mesh admin URL."
         },
         {
           "name": "operatorGroup",

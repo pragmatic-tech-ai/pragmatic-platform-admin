@@ -69,6 +69,8 @@ export class IdpAdminClient
     private static readonly RealmsPath = '/_admin/realms/';
     private static readonly AccountsSuffix = '/accounts';
     private static readonly ClientsSuffix = '/clients';
+    private static readonly GroupsSuffix = '/groups';
+    private static readonly GroupField = 'group';
     private static readonly PasswordSuffix = '/password';
     private static readonly SourcesSuffix = '/sources/';
     private static readonly SecretsSuffix = '/secrets/';
@@ -128,6 +130,12 @@ export class IdpAdminClient
     {
         await this.Request(IdpAdminClient.DeleteMethod,
             this.RealmPath(tenantId) + IdpAdminClient.ClientsSuffix + IdpAdminClient.PathSeparator + encodeURIComponent(clientId));
+    }
+
+    /** Creates a realm's local group (federated-parent IdP: the operator group a tenant realm maps to `admin`). Idempotent. */
+    public async EnsureGroup(realmId: string, group: string): Promise<void>
+    {
+        await this.Request(IdpAdminClient.PostMethod, this.RealmPath(realmId) + IdpAdminClient.GroupsSuffix, { [IdpAdminClient.GroupField]: group });
     }
 
     /**
