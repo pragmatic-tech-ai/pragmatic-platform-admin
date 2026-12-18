@@ -280,6 +280,49 @@
       ]
     },
     {
+      "name": "parentIdp",
+      "description": "The provisioning seam into the public/parent IdP (federated-parent IdP, T-B2): reaching its mesh-only `/_admin` to register a per-tenant broker client when a tenant is provisioned. Off unless the admin URL is set; a partial configuration refuses the start.",
+      "settings": [
+        {
+          "name": "adminUrl",
+          "type": "url",
+          "required": false,
+          "secret": false,
+          "description": "PRAGMATIC_ADMIN_PARENT_IDP_ADMIN_URL: The parent IdP's admin base URL: its mesh-only `/_admin` vhost (https). Unset, the seam is off and provisioning registers no broker client."
+        },
+        {
+          "name": "adminTokenFile",
+          "type": "string",
+          "required": false,
+          "secret": true,
+          "description": "PRAGMATIC_ADMIN_PARENT_IDP_ADMIN_TOKEN_FILE: The dedicated admin bearer token the control plane authenticates to the parent `/_admin` with (a mounted secret file), separate from the host-local idp-admin token."
+        },
+        {
+          "name": "caFile",
+          "type": "string",
+          "required": false,
+          "secret": false,
+          "description": "PRAGMATIC_ADMIN_PARENT_IDP_CA_FILE: A PEM CA file the parent admin vhost's TLS is pinned against (the mesh endpoint's private CA)."
+        },
+        {
+          "name": "hiveIdpZone",
+          "type": "string",
+          "required": false,
+          "secret": false,
+          "default": "hives.pragmatic-tech.ai",
+          "description": "PRAGMATIC_ADMIN_PARENT_IDP_HIVE_IDP_ZONE: The DNS zone a hive IdP is browser-reachable under (host <hiveId>-idp.<zone>, C5.2), used to build the broker client's allowed redirect `https://<hiveId>-idp.<zone>/realms/<tenant>/broker/parent/callback`. Must match where the hive tenant realm serves its broker callback."
+        },
+        {
+          "name": "realm",
+          "type": "string",
+          "required": false,
+          "secret": false,
+          "default": "central",
+          "description": "PRAGMATIC_ADMIN_PARENT_IDP_REALM: The parent realm broker clients are registered under (central today; a per-org parent realm once per-org parents land)."
+        }
+      ]
+    },
+    {
       "name": "hiveDns",
       "description": "The hive subdomains' DNS (C5.2): the platform publishes the records of <label>.hives.pragmatic-tech.ai and <label>-idp.hives.pragmatic-tech.ai in Cloudflare and answers the ACME DNS-01 challenges of the hives' own names (off unless enabled).",
       "settings": [

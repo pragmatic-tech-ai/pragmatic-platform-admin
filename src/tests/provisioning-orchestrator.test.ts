@@ -13,6 +13,32 @@ import { TestEntitlements } from './test-entitlements.js'
 import type { PlatformDeploymentRegistry } from '../platform-deployment-registry.js'
 import { ProvisionFailedError, ProvisioningOrchestrator, type ProvisionInput } from '../provisioning-orchestrator.js'
 import { FakeProvisioning } from './fake-provisioning.js'
+import type { BrokerClientCredential, IBrokerClientRegistrar } from '../parent-broker-registrar.js'
+
+/** A stand-in for the parent-IdP broker registrar: records what it registered and deregistered, and can be made to fail. */
+class FakeBroker implements IBrokerClientRegistrar
+{
+    public readonly registered: string[] = []
+    public readonly deregistered: string[] = []
+    public failRegister = false
+
+    public async Register(tenantId: string, hiveId: string): Promise<BrokerClientCredential>
+    {
+        if (this.failRegister)
+        {
+            throw new Error(OrchestratorFixture.UnsafeMessage)
+        }
+        this.registered.push(tenantId)
+        return { clientId: 'broker-' + tenantId, secret: FakeBroker.Secret, redirectUri: 'https://' + hiveId + '-idp.test/realms/' + tenantId + '/broker/parent/callback' }
+    }
+
+    public async Deregister(tenantId: string): Promise<void>
+    {
+        this.deregistered.push(tenantId)
+    }
+
+    public static readonly Secret = 'broker-secret-should-not-surface'
+}
 
 class FaultyDirectory extends PlatformDirectory
 {
@@ -48,8 +74,9 @@ class OrchestratorFixture
     public provisioning!: FakeProvisioning
     public orchestrator!: ProvisioningOrchestrator
     public statements = new TestEntitlements()
+    public broker?: FakeBroker
 
-    public static async Create(): Promise<OrchestratorFixture>
+    public static async Create(broker?: FakeBroker): Promise<OrchestratorFixture>
     {
         const f = new OrchestratorFixture()
         const dir = await mkdtemp(join(tmpdir(), 'orch-'))
@@ -63,7 +90,8 @@ class OrchestratorFixture
         // The clients ledger's client the provisioning starts from (operators never create clients).
         await f.directory.RecordClient({ id: 'c1', displayName: 'Existing' })
         f.provisioning = new FakeProvisioning(f.directory)
-        f.orchestrator = new ProvisioningOrchestrator(f.directory, f.provisioning.AsService(), TestEntitlements.Gate(f.directory, f.statements))
+        f.broker = broker
+        f.orchestrator = new ProvisioningOrchestrator(f.directory, f.provisioning.AsService(), TestEntitlements.Gate(f.directory, f.statements), broker)
         return f
     }
 
@@ -265,6 +293,91 @@ test('a failing DeleteTenant during rollback is reported in residue (with idp-re
     assert.ok(err.rollback.residue.includes('tenant:t1'))
     assert.ok(err.rollback.residue.includes('idp-realm:t1'))
     assert.ok(!err.rollback.rolledBack.includes('tenant:t1'))
+})
+
+test('with the parent-IdP seam on, provisioning a new tenant registers its broker client and returns the credential', async () =>
+{
+    const broker = new FakeBroker()
+    const f = await OrchestratorFixture.Create(broker)
+    const result = await f.orchestrator.Provision(OrchestratorFixture.Input())
+    assert.deepEqual(broker.registered, ['t1'])
+    assert.equal(broker.deregistered.length, 0)
+    assert.equal(result.secrets.brokerClientId, 'broker-t1')
+    assert.equal(result.secrets.brokerClientSecret, FakeBroker.Secret)
+    assert.equal(result.secrets.brokerRedirectUri, 'https://h1-idp.test/realms/t1/broker/parent/callback')
+})
+
+test('with the seam on, enrolling a hive for an EXISTING tenant registers no broker client (the realm already has one)', async () =>
+{
+    const broker = new FakeBroker()
+    const f = await OrchestratorFixture.Create(broker)
+    await f.directory.CreateTenant({ id: 't1', clientId: 'c1', displayName: 'Existing T' })
+    const input = OrchestratorFixture.Input()
+    input.tenant = { existing: true, id: 't1' }
+    const result = await f.orchestrator.Provision(input)
+    assert.equal(broker.registered.length, 0)
+    assert.equal(result.secrets.brokerClientId, undefined)
+})
+
+test('a broker-registration failure rolls back the tenant and never deregisters (nothing was registered)', async () =>
+{
+    const broker = new FakeBroker()
+    broker.failRegister = true
+    const f = await OrchestratorFixture.Create(broker)
+    const err = await f.CaptureFailure()
+    assert.ok(err.rollback.rolledBack.includes('tenant:t1'))
+    assert.equal(broker.registered.length, 0)
+    assert.equal(broker.deregistered.length, 0)
+    assert.ok(!err.rollback.rolledBack.some(s => s.startsWith('broker-client:')))
+    f.AssertStoresEmpty()
+})
+
+test('a failure after a successful broker registration (CreateHive) deregisters the broker client', async () =>
+{
+    const broker = new FakeBroker()
+    const f = await OrchestratorFixture.Create(broker)
+    f.directory.FailCreateHive = true
+    const err = await f.CaptureFailure()
+    assert.deepEqual(broker.registered, ['t1'])
+    assert.deepEqual(broker.deregistered, ['t1'])
+    assert.ok(err.rollback.rolledBack.includes('broker-client:t1'))
+    assert.ok(err.rollback.rolledBack.includes('tenant:t1'))
+    f.AssertStoresEmpty()
+})
+
+test('a failing broker Deregister during rollback is reported in residue, not rolledBack', async () =>
+{
+    const broker = new class extends FakeBroker
+    {
+        public override async Deregister(): Promise<void>
+        {
+            throw new Error(OrchestratorFixture.UnsafeMessage)
+        }
+    }()
+    const f = await OrchestratorFixture.Create(broker)
+    f.directory.FailCreateHive = true
+    const err = await f.CaptureFailure()
+    assert.ok(err.rollback.residue.includes('broker-client:t1'))
+    assert.ok(!err.rollback.rolledBack.includes('broker-client:t1'))
+})
+
+test('ProvisionFailedError carries no broker secret', async () =>
+{
+    const broker = new FakeBroker()
+    const f = await OrchestratorFixture.Create(broker)
+    f.directory.FailCreateHive = true
+    const err = await f.CaptureFailure()
+    const blob = err.message + JSON.stringify(err.rollback)
+    assert.ok(!blob.includes(FakeBroker.Secret))
+})
+
+test('with no seam configured, provisioning registers no broker client and returns no broker secrets', async () =>
+{
+    const f = await OrchestratorFixture.Create()
+    const result = await f.orchestrator.Provision(OrchestratorFixture.Input())
+    assert.equal(result.secrets.brokerClientId, undefined)
+    assert.equal(result.secrets.brokerClientSecret, undefined)
+    assert.equal(result.secrets.brokerRedirectUri, undefined)
 })
 
 test('a client at its tenant or hive limit, or without a statement, is refused not-entitled with zero writes', async () =>

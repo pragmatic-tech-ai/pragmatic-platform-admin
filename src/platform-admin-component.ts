@@ -3,6 +3,7 @@ import { OperatorRoleClaims } from './operator-sessions.js'
 import { PlatformSealingKey } from './hosts/platform-sealing-key.js'
 import { OperatorOidcSettings } from './operator-sign-in/operator-oidc-settings.js'
 import { PlatformAdminApprovalMail } from './platform-admin-approval-mail.js'
+import { ParentIdpSettings } from './parent-idp-settings.js'
 
 /**
  * The component descriptor of the platform admin image (ControlPlaneServer in the admin role): what `ControlPlaneServer.Main`
@@ -86,6 +87,17 @@ export class PlatformAdminComponent
                 settings: [
                     { name: 'baseUrl', type: SettingType.Url, source: 'PRAGMATIC_ADMIN_LEDGER_BASE_URL', description: 'The base URL of the clients ledger\'s internal API; unset, a created tenant is not registered in the ledger.' },
                     { name: 'secret', type: SettingType.String, source: 'PRAGMATIC_ADMIN_LEDGER_SECRET_FILE', secret: true, description: 'The shared secret of the console to ledger register-tenant link (a mounted secret file, at least 32 bytes).' },
+                ],
+            },
+            {
+                name: 'parentIdp',
+                description: 'The provisioning seam into the public/parent IdP (federated-parent IdP, T-B2): reaching its mesh-only `/_admin` to register a per-tenant broker client when a tenant is provisioned. Off unless the admin URL is set; a partial configuration refuses the start.',
+                settings: [
+                    { name: 'adminUrl', type: SettingType.Url, source: ParentIdpSettings.AdminUrlEnvVar, description: 'The parent IdP\'s admin base URL: its mesh-only `/_admin` vhost (https). Unset, the seam is off and provisioning registers no broker client.' },
+                    { name: 'adminTokenFile', type: SettingType.String, source: ParentIdpSettings.AdminTokenFileEnvVar, secret: true, description: 'The dedicated admin bearer token the control plane authenticates to the parent `/_admin` with (a mounted secret file), separate from the host-local idp-admin token.' },
+                    { name: 'caFile', type: SettingType.String, source: ParentIdpSettings.CaFileEnvVar, description: 'A PEM CA file the parent admin vhost\'s TLS is pinned against (the mesh endpoint\'s private CA).' },
+                    { name: 'hiveIdpZone', type: SettingType.String, source: ParentIdpSettings.HiveIdpZoneEnvVar, default: ParentIdpSettings.DefaultHiveIdpZone, description: 'The DNS zone a hive IdP is browser-reachable under (host <hiveId>-idp.<zone>, C5.2), used to build the broker client\'s allowed redirect `https://<hiveId>-idp.<zone>/realms/<tenant>/broker/parent/callback`. Must match where the hive tenant realm serves its broker callback.' },
+                    { name: 'realm', type: SettingType.String, source: ParentIdpSettings.RealmEnvVar, default: ParentIdpSettings.DefaultRealm, description: 'The parent realm broker clients are registered under (central today; a per-org parent realm once per-org parents land).' },
                 ],
             },
             {

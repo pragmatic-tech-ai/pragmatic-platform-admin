@@ -2,6 +2,7 @@ import { RecordId, K8sManifestBuilder, type ClusterSpec, type HiveRecord, type R
 import { RecordExistsError, RecordKind, TenantClientMismatchError, UnknownClientError, UnknownTenantError, type PlatformDirectory } from './platform-directory.js'
 import type { TenantProvisioningService } from './tenant-provisioning-service.js'
 import type { ClientRecord } from './platform-records.js'
+import type { IBrokerClientRegistrar } from './parent-broker-registrar.js'
 import { EntitledOperation } from '@pragmatic-tech-ai/pragmatic-entitlements-contract'
 import { OperatorEntitlementGate } from './entitlements/operator-entitlement-gate.js'
 
@@ -21,8 +22,9 @@ export type ProvisionInput = {
     createdBy?: string
 }
 
-// The Owner's email and password are present only when a new tenant was created.
-export type ProvisionSecrets = { ownerEmail?: string; ownerPassword?: string }
+// The Owner's email and password are present only when a new tenant was created. The broker-client fields are present only
+// when the parent-IdP seam is configured and a new tenant was created: the credential the tenant realm delegates login with.
+export type ProvisionSecrets = { ownerEmail?: string; ownerPassword?: string; brokerClientId?: string; brokerClientSecret?: string; brokerRedirectUri?: string }
 
 export type ProvisionResult = { client: ClientRecord; tenant: TenantRecord; hive: HiveRecord; secrets: ProvisionSecrets }
 
@@ -50,6 +52,7 @@ class CompletedSteps
     public tenantAttempted = false
     public tenant = false
     public hive = false
+    public brokerClient = false
 }
 
 export class ProvisioningOrchestrator
@@ -57,12 +60,16 @@ export class ProvisioningOrchestrator
     private static readonly TenantPrefix = 'tenant:'
     private static readonly HivePrefix = 'hive:'
     private static readonly IdpRealmPrefix = 'idp-realm:'
+    private static readonly BrokerClientPrefix = 'broker-client:'
     private static readonly UnknownCause = 'UnknownError'
 
+    // `broker` is the parent-IdP provisioning seam; undefined (the default) means the seam is off and provisioning behaves
+    // exactly as before: no broker client is registered and nothing new is rolled back.
     public constructor(
         private readonly directory: PlatformDirectory,
         private readonly provisioning: TenantProvisioningService,
-        private readonly entitlements: OperatorEntitlementGate = OperatorEntitlementGate.DenyAll()
+        private readonly entitlements: OperatorEntitlementGate = OperatorEntitlementGate.DenyAll(),
+        private readonly broker?: IBrokerClientRegistrar
     )
     {
     }
@@ -81,6 +88,9 @@ export class ProvisioningOrchestrator
         {
             const client = this.directory.GetClient(input.client.id) as ClientRecord
             const { tenant, secrets } = await this.TenantFor(input, completed)
+            // The broker client belongs to the tenant realm, so it is registered right after the tenant and before the hive:
+            // a later failure (the hive) then rolls it back.
+            const brokerSecrets = await this.RegisterBrokerClient(input, completed)
             const hive = await this.directory.CreateHive({
                 id: input.hive.id,
                 tenantId: input.tenant.id,
@@ -90,7 +100,7 @@ export class ProvisioningOrchestrator
                 trustRootRef: input.hive.trustRootRef
             })
             completed.hive = true
-            return { client, tenant, hive, secrets }
+            return { client, tenant, hive, secrets: { ...secrets, ...brokerSecrets } }
         }
         catch (e)
         {
@@ -120,6 +130,21 @@ export class ProvisioningOrchestrator
             tenant: provisioned.record,
             secrets: { ownerEmail: provisioned.record.ownerEmail ?? input.tenant.ownerEmail, ownerPassword: provisioned.ownerPassword }
         }
+    }
+
+    // Registers the tenant's broker client at the org parent, so its realm can delegate human login (federated-parent IdP).
+    // Only for a NEW tenant (an existing tenant already has its realm and broker client) and only when the seam is configured.
+    // The minted credential rides back in the secrets for the enrolment seeder to deliver to the hive; on any later failure
+    // the client is deregistered in Rollback.
+    private async RegisterBrokerClient(input: ProvisionInput, completed: CompletedSteps): Promise<ProvisionSecrets>
+    {
+        if (this.broker === undefined || input.tenant.existing === true)
+        {
+            return {}
+        }
+        const credential = await this.broker.Register(input.tenant.id, input.hive.id)
+        completed.brokerClient = true
+        return { brokerClientId: credential.clientId, brokerClientSecret: credential.secret, brokerRedirectUri: credential.redirectUri }
     }
 
     // Read-only: every new id is free, every existing reference resolves, and
@@ -163,6 +188,11 @@ export class ProvisioningOrchestrator
         if (completed.hive)
         {
             await this.Compensate(ProvisioningOrchestrator.HivePrefix + input.hive.id, () => this.directory.DeleteHive(input.hive.id), rolledBack, residue)
+        }
+        if (completed.brokerClient && this.broker !== undefined)
+        {
+            const broker = this.broker
+            await this.Compensate(ProvisioningOrchestrator.BrokerClientPrefix + input.tenant.id, () => broker.Deregister(input.tenant.id), rolledBack, residue)
         }
         if (completed.tenant)
         {
