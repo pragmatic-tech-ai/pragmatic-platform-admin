@@ -70,6 +70,9 @@ export class IdpAdminClient
     private static readonly AccountsSuffix = '/accounts';
     private static readonly ClientsSuffix = '/clients';
     private static readonly PasswordSuffix = '/password';
+    private static readonly SourcesSuffix = '/sources/';
+    private static readonly SecretsSuffix = '/secrets/';
+    private static readonly SecretValueField = 'value';
     private static readonly PutMethod = 'PUT';
     private static readonly PostMethod = 'POST';
     private static readonly DeleteMethod = 'DELETE';
@@ -125,6 +128,24 @@ export class IdpAdminClient
     {
         await this.Request(IdpAdminClient.DeleteMethod,
             this.RealmPath(tenantId) + IdpAdminClient.ClientsSuffix + IdpAdminClient.PathSeparator + encodeURIComponent(clientId));
+    }
+
+    /**
+     * Sets a realm's identity source live (no restart): the body is that source's settings, with a `secret:realm/<name>`
+     * reference for each secret (its value set first with PutSecret). IdpAdminError 400 `invalid_source` when the settings
+     * do not validate, 409 `realm_file_configured` for a file-configured realm, 404 for an unknown realm.
+     */
+    public async ConfigureSource(realmId: string, kind: string, settings: Record<string, unknown>): Promise<void>
+    {
+        await this.Request(IdpAdminClient.PutMethod,
+            this.RealmPath(realmId) + IdpAdminClient.SourcesSuffix + encodeURIComponent(kind), settings);
+    }
+
+    /** Stores a realm secret (referenced `secret:realm/<name>` in the realm's source settings). */
+    public async PutSecret(realmId: string, name: string, value: string): Promise<void>
+    {
+        await this.Request(IdpAdminClient.PutMethod,
+            this.RealmPath(realmId) + IdpAdminClient.SecretsSuffix + encodeURIComponent(name), { [IdpAdminClient.SecretValueField]: value });
     }
 
     private RealmPath(tenantId: string): string

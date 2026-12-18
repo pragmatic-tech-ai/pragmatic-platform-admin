@@ -1,12 +1,13 @@
 import { EntitledOperation, EntitlementDecision, EntitlementState } from '@pragmatic-tech-ai/pragmatic-entitlements-contract'
 import type { CentralLoginSubject, EntitlementStatement } from '@pragmatic-tech-ai/pragmatic-entitlements-contract'
-import { ConsoleAddressChoice, CustomerIds, RelayedLabels, CustomerApiError, CustomerApiGate, CustomerErrorCode, CustomerErrorCodes, EnrolmentStart, EnvironmentRequest, HiveLevel, SuggestedRelayedLabel, TenantView } from '@pragmatic-tech-ai/pragmatic-customer-api-contract'
+import { ConnectIdpRequest, ConsoleAddressChoice, CustomerIds, IdpConnection, IdpProvider, RelayedLabels, CustomerApiError, CustomerApiGate, CustomerErrorCode, CustomerErrorCodes, EnrolmentStart, EnvironmentRequest, HiveLevel, SuggestedRelayedLabel, TenantView } from '@pragmatic-tech-ai/pragmatic-customer-api-contract'
 import type { ILedgerTenants } from './ledger-tenant-client.js'
 import type { CreateTenantRequest, DomainVerification, DomainVerificationRequest, HiveView, ICustomerApiService, LeaveHiveRequest, ListHivesRequest, ListTenantsRequest, RequestEnvironmentRequest, StartEnrolmentRequest, SuggestRelayedLabelRequest } from '@pragmatic-tech-ai/pragmatic-customer-api-contract'
 import { ConsoleAddress, CreateEnvironment, type EnvironmentPurpose, type IntentAction } from '@pragmatic-tech-ai/pragmatic-hive-protocol'
 import { IntentRefusal, IntentRefusedError } from '../intents/intent-publisher.js'
 import type { IntentRecord } from '../intents/intent-record.js'
-import { DomainNotClaimedError, DomainVerificationUnavailableError, DomainVerifyThrottledError, EmailDomainsNotEditableError, InvalidEmailDomainError, InvalidRecordIdError, type TenantRecord } from '../tenant-plane/index.js'
+import { DomainNotClaimedError, DomainVerificationUnavailableError, DomainVerifyThrottledError, EmailDomainsNotEditableError, IdpAdminError, InvalidEmailDomainError, InvalidRecordIdError, type TenantRecord } from '../tenant-plane/index.js'
+import type { HyperscalerUpstream, IParentIdpProvisioner } from '../parent-idp-provisioner.js'
 import type { IClientStatements } from '../entitlements/client-statements.js'
 import type { ITenantStatements } from '../entitlements/tenant-statements.js'
 import { RecordExistsError, UnknownClientError, UnknownTenantError, type PlatformDirectory } from '../platform-directory.js'
@@ -95,6 +96,9 @@ export interface CustomerApiServiceParts
     /** Opens each created tenant's commercial record in the clients ledger (D1). Off when the ledger link is unset
      *  (tests, environments without the link): a created tenant is then not registered in the ledger. */
     Ledger?: ILedgerTenants
+    /** The parent-IdP provisioning seam (federated-parent IdP): connect-your-IdP configures the org parent realm's
+     *  upstream over it. Off when the seam is unconfigured, so ConnectIdp refuses `unavailable`. */
+    ParentIdp?: IParentIdpProvisioner
     Now?: () => Date
 }
 
@@ -124,6 +128,15 @@ export class PlatformCustomerApiService implements ICustomerApiService
     private static readonly LabelTries = 32
     private static readonly AlphabetMask = 31
     private static readonly CustomerPrefix = 'customer:'
+    // The realm source-setting keys connect-your-IdP writes per provider (pragmatic-tenant-idp descriptor; the client
+    // secret is referenced by the provisioner, not set here).
+    private static readonly ClientIdSetting = 'clientId'
+    private static readonly HostedDomainSetting = 'hostedDomain'
+    private static readonly DirectoryTenantIdSetting = 'tenantId'
+    private static readonly IssuerSetting = 'issuer'
+    private static readonly DiscoveryUrlSetting = 'discoveryUrl'
+    private static readonly ScopesSetting = 'scopes'
+    private static readonly GroupsClaimSetting = 'groupsClaim'
     private static readonly RefusalCodes: ReadonlyMap<IntentRefusal, CustomerErrorCode> = new Map([
         [IntentRefusal.HiveTakesNoIntents, CustomerErrorCode.HiveTakesNoIntents],
         [IntentRefusal.TooManyOpen, CustomerErrorCode.RateLimited],
@@ -365,6 +378,74 @@ export class PlatformCustomerApiService implements ICustomerApiService
             throw err
         }
         return new EnvironmentRequest(record.id, hive.id, PlatformHiveRecords.LevelOf(hive), new Date(record.expiresAt))
+    }
+
+    /**
+     * Attaches the org's cloud IdP to its parent realm (`org-<clientId>`): configures the matching source over the
+     * parent-IdP seam and returns the broker callback the org registers at its provider. Admin of the client only (it is
+     * org-wide, not plan-counted); the configure + the secret write run in the client's lock. The seam unconfigured is
+     * `unavailable`; a configuration the parent IdP rejects is `invalid-request`.
+     */
+    public async ConnectIdp(customer: CentralLoginSubject, request: ConnectIdpRequest): Promise<IdpConnection>
+    {
+        const parentIdp = this.parts.ParentIdp
+        if (parentIdp === undefined)
+        {
+            throw new CustomerApiError(CustomerErrorCode.Unavailable)
+        }
+        await this.RequireAdmin(customer, request.ClientId)
+        return this.Locked(request.ClientId, async () =>
+        {
+            try
+            {
+                const connection = await parentIdp.ConnectHyperscaler(request.ClientId, PlatformCustomerApiService.UpstreamOf(request))
+                return new IdpConnection(request.ClientId, request.Provider, connection.realmId, connection.callbackUrl)
+            }
+            catch (err)
+            {
+                throw PlatformCustomerApiService.IdpRefusal(err)
+            }
+        })
+    }
+
+    /** The source kind and non-secret settings for a provider; the secret is carried separately and referenced by the seam. */
+    private static UpstreamOf(request: ConnectIdpRequest): HyperscalerUpstream
+    {
+        const S = PlatformCustomerApiService
+        return { kind: request.Provider, settings: S.SettingsOf(request), secret: request.ProviderClientSecret }
+    }
+
+    private static SettingsOf(request: ConnectIdpRequest): Record<string, unknown>
+    {
+        const S = PlatformCustomerApiService
+        const settings: Record<string, unknown> = { [S.ClientIdSetting]: request.ProviderClientId }
+        if (request.Provider === IdpProvider.Google && request.HostedDomain !== null)
+        {
+            settings[S.HostedDomainSetting] = request.HostedDomain
+        }
+        if (request.Provider === IdpProvider.Entra && request.DirectoryTenantId !== null)
+        {
+            settings[S.DirectoryTenantIdSetting] = request.DirectoryTenantId
+        }
+        if (request.Provider === IdpProvider.Oidc)
+        {
+            settings[S.IssuerSetting] = request.Issuer
+            if (request.DiscoveryUrl !== null) settings[S.DiscoveryUrlSetting] = request.DiscoveryUrl
+            if (request.Scopes !== null) settings[S.ScopesSetting] = [...request.Scopes]
+            if (request.GroupsClaim !== null) settings[S.GroupsClaimSetting] = request.GroupsClaim
+        }
+        return settings
+    }
+
+    /** A parent-IdP admin failure for the customer: a rejected configuration (400) is the org's to fix (`invalid-request`);
+     *  anything else — transport, an unexpected status — is `unavailable`. Never leaks the parent's response. */
+    private static IdpRefusal(err: unknown): CustomerApiError
+    {
+        if (err instanceof IdpAdminError && err.Status === 400)
+        {
+            return new CustomerApiError(CustomerErrorCode.InvalidRequest)
+        }
+        return new CustomerApiError(CustomerErrorCode.Unavailable)
     }
 
     /** The statement, when the customer administers the client. */

@@ -13,7 +13,7 @@ import { TestEntitlements } from './test-entitlements.js'
 import type { PlatformDeploymentRegistry } from '../platform-deployment-registry.js'
 import { ProvisionFailedError, ProvisioningOrchestrator, type ProvisionInput } from '../provisioning-orchestrator.js'
 import { FakeProvisioning } from './fake-provisioning.js'
-import type { BrokerClientCredential, IParentIdpProvisioner } from '../parent-idp-provisioner.js'
+import type { BrokerClientCredential, HyperscalerConnection, HyperscalerUpstream, IParentIdpProvisioner } from '../parent-idp-provisioner.js'
 
 /** A stand-in for the parent-IdP provisioning seam: records the org realms it ensured and the broker clients it registered
  *  and deregistered, and can be made to fail at either step. */
@@ -47,6 +47,12 @@ class FakeBroker implements IParentIdpProvisioner
     public async Deregister(tenantId: string): Promise<void>
     {
         this.deregistered.push(tenantId)
+    }
+
+    public async ConnectHyperscaler(clientId: string, _upstream: HyperscalerUpstream): Promise<HyperscalerConnection>
+    {
+        const realmId = 'org-' + clientId
+        return { realmId, callbackUrl: 'https://login.test/realms/' + realmId + '/broker/oidc/callback' }
     }
 
     public static readonly Secret = 'broker-secret-should-not-surface'

@@ -2,11 +2,11 @@ import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { SqlTestSessions } from '@pragmatic-tech-ai/pragmatic-realm-adapters/testing'
 import { EntitlementState } from '@pragmatic-tech-ai/pragmatic-entitlements-contract'
-import { CreateTenantRequest, CustomerApiError, CustomerErrorCode, DomainVerificationRequest, DomainVerificationState, ListTenantsRequest, NotEntitledReason } from '@pragmatic-tech-ai/pragmatic-customer-api-contract'
+import { ConnectIdpRequest, CreateTenantRequest, CustomerApiError, CustomerErrorCode, DomainVerificationRequest, DomainVerificationState, IdpProvider, ListTenantsRequest, NotEntitledReason } from '@pragmatic-tech-ai/pragmatic-customer-api-contract'
 import { DomainVerificationRecord, DomainVerifyThrottledError } from '../../tenant-plane/index.js'
 import { TxtLookupStatus } from '../../txt-resolver.js'
 import { EntitlementSamples } from '../../entitlements/tests/entitlement-samples.js'
-import { CustomerFixture } from './customer-fixture.js'
+import { CustomerFixture, FakeParentIdp } from './customer-fixture.js'
 import type { ILedgerTenants } from '../ledger-tenant-client.js'
 import { ClientLock } from '../client-lock.js'
 import { PlatformCustomerApiService } from '../platform-customer-api-service.js'
@@ -335,6 +335,46 @@ describe('PlatformCustomerApiService: tenants and domains', () =>
             assert.equal((await f.Service().CheckDomainVerification(S.Admin(), C.Domains())).State, DomainVerificationState.Pending)
             f.Txt.Answer = { status: TxtLookupStatus.Found, records: [[started.RecordValue]] }
             assert.equal((await f.Service().CheckDomainVerification(S.Admin(), C.Domains())).State, DomainVerificationState.Verified)
+        })
+    })
+})
+
+describe('PlatformCustomerApiService: connect IdP (T-B4)', () =>
+{
+    const S = EntitlementSamples
+    const C = ServiceCases
+    SqlTestSessions.Describe('PlatformCustomerApiService connect-idp', (makeSession, backend) =>
+    {
+        it(`${backend}: an admin connects an OIDC provider; the upstream is configured on the org parent realm and the callback returned`, async () =>
+        {
+            const f = await CustomerFixture.Open(await makeSession())
+            await f.State(S.Statement(1))
+            const request = new ConnectIdpRequest(S.ClientId, IdpProvider.Oidc, 'client', 'secret', 'https://idp.acme.com', null, null, null, null, null)
+            const connection = await f.Service().ConnectIdp(S.Admin(), request)
+            assert.equal(connection.RealmId, 'org-' + S.ClientId)
+            assert.equal(connection.CallbackUrl, 'https://login.test/realms/org-' + S.ClientId + '/broker/oidc/callback')
+            assert.equal(f.ParentIdp.connected.length, 1)
+            assert.deepEqual(f.ParentIdp.connected[0].upstream, { kind: 'oidc', settings: { clientId: 'client', issuer: 'https://idp.acme.com' }, secret: 'secret' })
+        })
+
+        it(`${backend}: a stranger is refused and the seam is not touched`, async () =>
+        {
+            const f = await CustomerFixture.Open(await makeSession())
+            await f.State(S.Statement(1))
+            const request = new ConnectIdpRequest(S.ClientId, IdpProvider.Google, 'client', 'secret', null, null, null, null, null, null)
+            assert.equal((await C.Refusal(f.Service().ConnectIdp(CustomerFixture.Stranger, request))).code, CustomerErrorCode.NotAdminOfClient)
+            assert.equal(f.ParentIdp.connected.length, 0)
+        })
+
+        it(`${backend}: a rejected configuration is invalid-request, and the seam unconfigured is unavailable`, async () =>
+        {
+            const f = await CustomerFixture.Open(await makeSession())
+            await f.State(S.Statement(1))
+            const request = new ConnectIdpRequest(S.ClientId, IdpProvider.Oidc, 'client', 'secret', 'https://idp.acme.com', null, null, null, null, null)
+            f.ParentIdp.failConnectWith = FakeParentIdp.InvalidSource()
+            assert.equal((await C.Refusal(f.Service().ConnectIdp(S.Admin(), request))).code, CustomerErrorCode.InvalidRequest)
+            const offService = new PlatformCustomerApiService({ ...f.Parts, ParentIdp: undefined })
+            assert.equal((await C.Refusal(offService.ConnectIdp(S.Admin(), request))).code, CustomerErrorCode.Unavailable)
         })
     })
 })

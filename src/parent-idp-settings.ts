@@ -12,8 +12,12 @@ export class ParentIdpSettings
     public static readonly CaFileEnvVar = 'PRAGMATIC_ADMIN_PARENT_IDP_CA_FILE'
     public static readonly HiveIdpZoneEnvVar = 'PRAGMATIC_ADMIN_PARENT_IDP_HIVE_IDP_ZONE'
     public static readonly RealmEnvVar = 'PRAGMATIC_ADMIN_PARENT_IDP_REALM'
+    /** The parent IdP's public issuer base (its browser-facing origin), used to build the broker callback an org
+     *  registers at its hyperscaler (`<base>/realms/org-<clientId>/broker/<kind>/callback`). Not the mesh admin URL. */
+    public static readonly PublicIssuerBaseEnvVar = 'PRAGMATIC_ADMIN_PARENT_IDP_PUBLIC_ISSUER_BASE'
     public static readonly DefaultRealm = 'central'
     public static readonly DefaultHiveIdpZone = 'hives.pragmatic-tech.ai'
+    public static readonly DefaultPublicIssuerBase = 'https://login.pragmatic-tech.ai'
 
     private static readonly PartialMessage =
         'PRAGMATIC_ADMIN_PARENT_IDP_ADMIN_URL is set, so the parent-IdP seam is on; it also needs ' +
@@ -24,7 +28,8 @@ export class ParentIdpSettings
         public readonly AdminTokenFile: string,
         public readonly CaFile: string,
         public readonly HiveIdpZone: string,
-        public readonly Realm: string)
+        public readonly Realm: string,
+        public readonly PublicIssuerBase: string)
     {
     }
 
@@ -47,7 +52,8 @@ export class ParentIdpSettings
             throw new Error(ParentIdpSettings.PartialMessage)
         }
         const hiveIdpZone = ParentIdpSettings.Read(env, ParentIdpSettings.HiveIdpZoneEnvVar) ?? ParentIdpSettings.DefaultHiveIdpZone
-        return new ParentIdpSettings(adminUrl, tokenFile, caFile, hiveIdpZone, ParentIdpSettings.Read(env, ParentIdpSettings.RealmEnvVar) ?? ParentIdpSettings.DefaultRealm)
+        const publicIssuerBase = ParentIdpSettings.Read(env, ParentIdpSettings.PublicIssuerBaseEnvVar) ?? ParentIdpSettings.DefaultPublicIssuerBase
+        return new ParentIdpSettings(adminUrl, tokenFile, caFile, hiveIdpZone, ParentIdpSettings.Read(env, ParentIdpSettings.RealmEnvVar) ?? ParentIdpSettings.DefaultRealm, publicIssuerBase)
     }
 
     private static Read(env: NodeJS.ProcessEnv, name: string): string | undefined
