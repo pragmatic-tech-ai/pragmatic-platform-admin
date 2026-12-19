@@ -1,3 +1,4 @@
+import type { ObjectTag } from '@pragmatic-tech-ai/pragmatic-app-host'
 import type { IngressTls } from './ingress-tls.js'
 
 export enum HiveBackend
@@ -56,6 +57,10 @@ export type TenantRecord = {
     /** The parent operator groups that map to the tenant `admin` role: the org-admin group (every tenant maps it) plus this tenant's own per-tenant admin group (two-tier). Non-empty when set. */
     operatorGroups?: string[]
     operatorGroupsClaim?: string
+    /** The automation tags on this tenant (object-tag ceilings, B-tag-2). A predefined set (ObjectTag); untagged reads as
+     *  production (the supervised floor). The gate folds these into the effective level for a tag-governed action on the
+     *  tenant; readable object metadata, not a secret. Absent (or an empty list) means untagged. */
+    tags?: ObjectTag[]
 }
 
 /** The persisted descriptor of a tenant's parent link (T-B5): its non-secret fields plus the ref of its sealed broker secret. */
@@ -84,6 +89,8 @@ export type HiveRecord = {
     /** Where this hive serves its tenant's in-hive console (optional: unset until the operator configures it). */
     console?: HiveConsoleSpec
     createdAt: string
+    /** The automation tags on this hive (object-tag ceilings, B-tag-2); untagged reads as production. See TenantRecord.tags. */
+    tags?: ObjectTag[]
 }
 
 export class InvalidRecordIdError extends Error

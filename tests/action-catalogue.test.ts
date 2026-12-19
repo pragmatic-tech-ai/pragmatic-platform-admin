@@ -26,6 +26,16 @@ class Fixture
     private static readonly ApprovalApproveId = 'platform.automation.approval-approve'
     private static readonly ApprovalRefuseId = 'platform.automation.approval-refuse'
     private static readonly RegisterLedgerId = 'platform.tenant.register-ledger'
+    // Object-tag ceilings (B-tag-2): each of these has a high CODE ceiling (Autonomous, the tag-max) and is tag-governed,
+    // so its EFFECTIVE level is clamped back to Supervised on a production (untagged) target and only lifts to Autonomous on
+    // a test-tagged one. The catalogue shows the code ceiling, which is what these assertions pin.
+    private static readonly TenantSetTagsId = 'platform.tenant.set-tags'
+    private static readonly HiveSetTagsId = 'platform.hive.set-tags'
+    private static readonly EnvironmentSetTagsId = 'platform.environment.set-tags'
+    private static readonly TenantCreateEphemeralId = 'platform.tenant.create-ephemeral'
+    private static readonly ProvisionEphemeralId = 'platform.provision.ephemeral'
+    private static readonly TenantDeleteId = 'platform.tenant.delete'
+    private static readonly HiveDeleteId = 'platform.hive.delete'
     private static readonly OrgOperatorsSeedId = 'platform.org-operators.seed'
     private static readonly OrgOperatorsTeardownId = 'platform.org-operators.teardown'
     private static readonly MutationPathPattern = '/api/operators/:mutation'
@@ -46,6 +56,13 @@ class Fixture
     public static get ApprovalApprove(): string { return Fixture.ApprovalApproveId }
     public static get ApprovalRefuse(): string { return Fixture.ApprovalRefuseId }
     public static get RegisterLedger(): string { return Fixture.RegisterLedgerId }
+    public static get TenantSetTags(): string { return Fixture.TenantSetTagsId }
+    public static get HiveSetTags(): string { return Fixture.HiveSetTagsId }
+    public static get EnvironmentSetTags(): string { return Fixture.EnvironmentSetTagsId }
+    public static get TenantCreateEphemeral(): string { return Fixture.TenantCreateEphemeralId }
+    public static get ProvisionEphemeral(): string { return Fixture.ProvisionEphemeralId }
+    public static get TenantDelete(): string { return Fixture.TenantDeleteId }
+    public static get HiveDelete(): string { return Fixture.HiveDeleteId }
     public static get OrgOperatorsSeed(): string { return Fixture.OrgOperatorsSeedId }
     public static get OrgOperatorsTeardown(): string { return Fixture.OrgOperatorsTeardownId }
 
@@ -112,6 +129,9 @@ class Fixture
             // The ledger link present: its operator reconcile route (POST /api/tenants/:id/ledger-register) joins the table,
             // so the catalogue the completeness check runs over includes it (a route with an id and a ceiling).
             Ledger: { Register: async (): Promise<void> => {} },
+            // The environment tag store present, so PUT /api/environments/:env/tags (platform.environment.set-tags) joins the
+            // table and the catalogue includes it (object-tag ceilings, B-tag-2).
+            EnvironmentTags: { Get: () => undefined, SetTags: async () => ({} as never) },
         }
         return new ControlPlaneHost(options)
     }
@@ -141,11 +161,21 @@ test('the automation endpoint catalogues policy-set, approve and refuse as Bucke
     assert.equal(ceilingOf(Fixture.ApprovalRefuse), AutomationCeiling.None)
 })
 
-test('the ledger reconcile route catalogues platform.tenant.register-ledger as Supervised', async () =>
+test('the object-tag-governed ops carry the Autonomous code ceiling (the tag-max, clamped to Supervised on production at run time)', async () =>
 {
+    // Object-tag ceilings (B-tag-2): these ops' CODE ceiling is Autonomous so a test tag can lift them; the gate folds the
+    // target's tags back down (production/untagged → Supervised) at run time. The catalogue shows the code ceiling. The
+    // ledger reconcile is one of the lifted tenant-churn ops (it was Supervised before B-tag-2).
     const catalogue = await Fixture.Catalogue()
     const ceilingOf = (actionId: string): AutomationCeiling | undefined => catalogue.find(entry => entry.ActionId === actionId)?.Ceiling
-    assert.equal(ceilingOf(Fixture.RegisterLedger), AutomationCeiling.Supervised)
+    for (const id of [
+        Fixture.RegisterLedger, Fixture.TenantSetTags, Fixture.HiveSetTags, Fixture.EnvironmentSetTags,
+        Fixture.TenantCreateEphemeral, Fixture.ProvisionEphemeral,
+        Fixture.TenantDelete, Fixture.HiveDelete,
+    ])
+    {
+        assert.equal(ceilingOf(id), AutomationCeiling.Autonomous, id)
+    }
 })
 
 test('the federated-parent operator routes catalogue seed and teardown as Supervised (always mounted; the ParentIdp seam is not set here)', async () =>

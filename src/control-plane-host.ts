@@ -16,6 +16,11 @@ import {
     ClaimsAuthorizer,
     HttpMethod,
     JsonApi,
+    ObjectImpact,
+    ObjectKind,
+    ObjectTag,
+    ObjectTags,
+    type ObjectTagGovernance,
     MuralBundle,
     PasswordLoginEndpoint,
     RateLimiter,
@@ -27,7 +32,7 @@ import {
     type RequestContext,
     type SocketContext,
 } from '@pragmatic-tech-ai/pragmatic-app-host'
-import { EnvironmentDtoMapper, type EnvironmentDto, type IIdpService, TenantEmailDomainsLimits, HiveBackend, InfraMode, type ClusterSpec, type HiveRecord, type RegistrySpec, type TenantRecord, type HiveRolloutStatus, type ManifestRecord, type IEnvironmentService, type IGraphService, type ISealedSecrets, IdpAdminError, IdpAdminTransportError } from './tenant-plane/index.js'
+import { EnvironmentDtoMapper, type EnvironmentDto, type IIdpService, TenantEmailDomainsLimits, HiveBackend, InfraMode, type ClusterSpec, type HiveRecord, type RegistrySpec, type TenantRecord, type HiveRolloutStatus, type ManifestRecord, type IEnvironmentService, type IEnvironmentTagStore, type IGraphService, type ISealedSecrets, IdpAdminError, IdpAdminTransportError } from './tenant-plane/index.js'
 import type { HiveObservationRegistry } from './hive-observation-record.js'
 import type { OwnerPasswordReset, TenantProvisioningService } from './tenant-provisioning-service.js'
 import { OperatorRole, OperatorSelfLockoutError, type IOperatorIdentity, type OperatorPrincipal } from './operator-identity.js'
@@ -78,6 +83,8 @@ export type TenantDto =
     createdAt: string
     ownerEmail?: string
     ownerPrincipalId?: string
+    /** The tenant's automation tags (object-tag ceilings, B-tag-2); absent (or empty) when untagged (production). */
+    tags?: ObjectTag[]
     /** The tenant's statement summary (its plan, state and budget); absent until a tenant-scope statement arrives. */
     entitlement?: TenantEntitlementSummary
 }
@@ -234,6 +241,11 @@ export interface ControlPlaneHostOptions
      *  link to be persisted and delivered. Undefined with ParentIdp set means no link is persisted (the broker client is still
      *  registered and rolled back). */
     Credentials?: ISealedSecrets
+    /** Reads and writes an environment's automation tags (object-tag ceilings, B-tag-2). With it, PUT
+     *  /api/environments/:env/tags (platform.environment.set-tags) is mounted; without it that route is absent (tenant and
+     *  hive tags are still served through the directory). The gate reads environment tags through its own object-tag
+     *  source, independent of this. */
+    EnvironmentTags?: IEnvironmentTagStore
 }
 
 /**
@@ -304,6 +316,9 @@ export class ControlPlaneHost
     private static readonly TenantPlacementPath = '/api/tenants/:id/placement'
     private static readonly TenantLedgerRegisterPath = '/api/tenants/:id/ledger-register'
     private static readonly TenantEmailDomainsPath = '/api/tenants/:id/email-domains'
+    private static readonly TenantTagsPath = '/api/tenants/:id/tags'
+    private static readonly HiveTagsPath = '/api/hives/:id/tags'
+    private static readonly EnvironmentTagsPath = '/api/environments/:env/tags'
     private static readonly TenantPolicyPrefix = '/api/tenants/:id/policy/'
     private static readonly HivePolicyPrefix = '/api/hives/:id/policy/'
     private static readonly ResourcePrefix = '/api/'
@@ -357,6 +372,17 @@ export class ControlPlaneHost
     private static readonly ActionGraphsCreate = 'platform.graphs.create'
     private static readonly ActionGraphsDelete = 'platform.graphs.delete'
     private static readonly ActionGraphsPromote = 'platform.graphs.promote'
+    // Object-tag ceilings (B-tag-2). Each set-tags action has a high code ceiling (Autonomous) and is TagGovernance(Mutate):
+    // re-tagging an already test-tagged object runs autonomously, but set-tags on a production (untagged) object folds to
+    // Supervised, and the handler additionally requires a justification to lower a production object's protection.
+    private static readonly ActionTenantSetTags = 'platform.tenant.set-tags'
+    private static readonly ActionHiveSetTags = 'platform.hive.set-tags'
+    private static readonly ActionEnvironmentSetTags = 'platform.environment.set-tags'
+    // The ephemeral (disposable-only) create variants: Autonomous, and the handler hard-wires the new object's tags to the
+    // requested disposable set (temporary/teardown, never production), so an autonomous create can only ever make a
+    // throwaway object, never a production one.
+    private static readonly ActionTenantCreateEphemeral = 'platform.tenant.create-ephemeral'
+    private static readonly ActionProvisionEphemeral = 'platform.provision.ephemeral'
     private static readonly TenantPolicyArea = 'platform.tenant-policy.'
     private static readonly HivePolicyArea = 'platform.hive-policy.'
     private static readonly PolicyVerbSetChannels = 'set-channels'
@@ -377,12 +403,17 @@ export class ControlPlaneHost
     // the hive (with its registry) under `hive`, and redaction is top-level, so the whole `hive` sub-object is masked.
     private static readonly BodyFieldRegistry = 'registry'
     private static readonly BodyFieldHive = 'hive'
+    private static readonly BodyFieldTenant = 'tenant'
+    private static readonly ExistingKey = 'existing'
     private static readonly BodyFieldPassword = 'password'
     private static readonly OrgOperatorSecretBytes = 24
     private static readonly GroupPathPattern = /^\/[A-Za-z0-9][A-Za-z0-9._-]*(?:\/[A-Za-z0-9][A-Za-z0-9._-]*)*$/
     private static readonly MaxGroupPathLength = 256
     private static readonly EnvParam = 'env'
     private static readonly GraphParam = 'graph'
+    // Set-tags body fields (object-tag ceilings, B-tag-2).
+    private static readonly TagsKey = 'tags'
+    private static readonly ReasonKey = 'reason'
     // Messages.
     private static readonly UnauthenticatedMessage = 'Authentication required'
     private static readonly OperatorEmailMessage = 'email (non-empty string) is required'
@@ -444,6 +475,8 @@ export class ControlPlaneHost
     private static readonly ReleaseLogPrefix = '[control-plane] request failed:'
     private static readonly DomainNotePrefix = 'domain: '
     private static readonly ApprovedOnSaveNotePrefix = 'approved on save: '
+    private static readonly TagsNotePrefix = 'tags: '
+    private static readonly NoneLabel = '(none)'
     private static readonly DomainsKey = 'domains'
     private static readonly DomainKey = 'domain'
     private static readonly VersionRequiredMessage = 'version (non-empty string) is required'
@@ -451,6 +484,9 @@ export class ControlPlaneHost
     private static readonly ChannelValues: readonly string[] = Object.values(Channel)
     private static readonly ReasonRequiredMessage = 'reason (non-empty string) is required'
     private static readonly IdRequiredMessage = 'id (non-empty string) is required'
+    private static readonly TagsInvalidMessage = 'tags must be an array of known object tags (' + ObjectTags.All.join(', ') + '); production cannot be combined with temporary or teardown'
+    private static readonly JustificationRequiredMessage = 'a justification (reason) is required to lower a production object\'s protection'
+    private static readonly TagsNoteInfix = ' reason: '
     private static readonly DisplayNameRequiredMessage = 'displayName (string) is required'
     private static readonly OwnerEmailRequiredMessage = 'ownerEmail (non-empty string) is required'
     private static readonly ReservedIdMessage = "id must not start with '_' (reserved for the IdP namespace)"
@@ -604,10 +640,19 @@ export class ControlPlaneHost
         {
             table.Add({ Method: HttpMethod.Get, Pattern: pattern, Auth: RouteAuth.Session, AppRole: role, Handler: async ctx => { await handler(ctx) } })
         }
-        const write = (method: HttpMethod, pattern: string, actionId: string, ceiling: AutomationCeiling, handler: (ctx: RequestContext) => Promise<void> | void, bodyLimit?: number, sensitive?: readonly string[]): void =>
+        const write = (method: HttpMethod, pattern: string, actionId: string, ceiling: AutomationCeiling, handler: (ctx: RequestContext) => Promise<void> | void, bodyLimit?: number, sensitive?: readonly string[], tagGovernance?: ObjectTagGovernance, variants?: readonly ActionVariant[]): void =>
         {
-            table.Add({ Method: method, Pattern: pattern, Auth: RouteAuth.Session, AppRole: full, ActionId: actionId, Ceiling: ceiling, Handler: async ctx => { await handler(ctx) }, ...(bodyLimit === undefined ? {} : { BodyLimit: bodyLimit }), ...(sensitive === undefined ? {} : { Sensitive: sensitive }) })
+            table.Add({ Method: method, Pattern: pattern, Auth: RouteAuth.Session, AppRole: full, ActionId: actionId, Ceiling: ceiling, Handler: async ctx => { await handler(ctx) }, ...(bodyLimit === undefined ? {} : { BodyLimit: bodyLimit }), ...(sensitive === undefined ? {} : { Sensitive: sensitive }), ...(tagGovernance === undefined ? {} : { TagGovernance: tagGovernance }), ...(variants === undefined ? {} : { Variants: variants }) })
         }
+        // The tag-governance descriptors (object-tag ceilings, B-tag-2): a route so marked has its effective level folded
+        // with its target object's tags (clamped by the code ceiling). Mutate frees a temporary object's churn; Delete frees
+        // a teardown object's removal; a production (untagged) object is never freed.
+        const tenantMutate: ObjectTagGovernance = { Kind: ObjectKind.Tenant, Param: C.IdParam, Impact: ObjectImpact.Mutate }
+        const tenantDelete: ObjectTagGovernance = { Kind: ObjectKind.Tenant, Param: C.IdParam, Impact: ObjectImpact.Delete }
+        const hiveMutate: ObjectTagGovernance = { Kind: ObjectKind.Hive, Param: C.IdParam, Impact: ObjectImpact.Mutate }
+        const hiveDelete: ObjectTagGovernance = { Kind: ObjectKind.Hive, Param: C.IdParam, Impact: ObjectImpact.Delete }
+        const envMutate: ObjectTagGovernance = { Kind: ObjectKind.Environment, Param: C.EnvParam, Impact: ObjectImpact.Mutate }
+        const envDelete: ObjectTagGovernance = { Kind: ObjectKind.Environment, Param: C.EnvParam, Impact: ObjectImpact.Delete }
         // Public.
         table.Add({ Method: HttpMethod.Get, Pattern: C.PingPath, Auth: RouteAuth.Public, Handler: async ctx => ctx.WriteJson(C.StatusOk, { ok: true }) })
         // The retired tenant plane's API and desktop surface: no session of that plane is an operator session, so the gate answers 401 (an operator
@@ -656,7 +701,10 @@ export class ControlPlaneHost
         read(C.RolloutsPath, ctx => this.HandleRollouts(ctx))
         read(C.FleetPath, ctx => ctx.WriteJson(C.StatusOk, this.BuildFleet()))
         // Sensitive: the `hive` sub-object carries registry.credentialRef (a sealed registry-credential reference); masked in the preview.
-        write(HttpMethod.Post, C.ProvisionPath, C.ActionProvisionRun, AutomationCeiling.Supervised, ctx => this.HandleProvision(ctx), undefined, [C.BodyFieldHive])
+        // An ephemeral provision (body `tags` a disposable-only set AND a NEW tenant) runs Autonomous and borns the tenant
+        // and hive with exactly those tags; the normal provision, and any provision onto an EXISTING tenant, stays
+        // Supervised — an autonomous caller must not attach a hive to an existing (possibly production) tenant.
+        write(HttpMethod.Post, C.ProvisionPath, C.ActionProvisionRun, AutomationCeiling.Supervised, ctx => this.HandleProvision(ctx), undefined, [C.BodyFieldHive], undefined, C.EphemeralProvisionVariants(C.ActionProvisionEphemeral))
         // Federated-parent IdP operators (always mounted so the catalogue is stable; the handler answers 409 when the seam is
         // off). Seed's `password` is masked in the audit preview. Both refuse the org-admin group in ParentIdpProvisioner.
         write(HttpMethod.Post, C.OrgOperatorsPath, C.ActionOrgOperatorsSeed, AutomationCeiling.Supervised, ctx => this.HandleSeedOrgOperator(ctx), undefined, [C.BodyFieldPassword])
@@ -670,18 +718,27 @@ export class ControlPlaneHost
             read(collection + C.ItemSuffix, ctx => this.HandleGetPlatform(resource, ctx))
             if (resource !== PlatformResource.Clients)
             {
-                const createId = resource === PlatformResource.Tenants ? C.ActionTenantCreate : C.ActionHiveCreate
-                const deleteId = resource === PlatformResource.Tenants ? C.ActionTenantDelete : C.ActionHiveDelete
+                const isTenant = resource === PlatformResource.Tenants
+                const createId = isTenant ? C.ActionTenantCreate : C.ActionHiveCreate
+                const deleteId = isTenant ? C.ActionTenantDelete : C.ActionHiveDelete
                 // Hive create carries registry.credentialRef at top-level `registry`; a tenant create carries no secret.
-                const createSensitive = resource === PlatformResource.Hives ? [C.BodyFieldRegistry] : undefined
-                write(HttpMethod.Post, collection, createId, AutomationCeiling.Supervised, ctx => this.HandleCreatePlatform(resource, ctx), undefined, createSensitive)
-                write(HttpMethod.Delete, collection + C.ItemSuffix, deleteId, AutomationCeiling.Supervised, ctx => this.HandleDeletePlatform(resource, ctx))
+                const createSensitive = isTenant ? undefined : [C.BodyFieldRegistry]
+                // Tenant create: Supervised by default (a production tenant); the ephemeral variant (disposable-only `tags`)
+                // is Autonomous and borns a NEW throwaway tenant. Hive create stays Supervised for a service principal: an
+                // autonomous caller must not attach a hive to an arbitrary (possibly production) tenant — the autonomous
+                // create path is an ephemeral provision of a new tenant, or the owner-ruled placement request. A hive is
+                // still born tagged when a request carries disposable `tags` (object-tag ceilings, B-tag-2).
+                const createVariants = isTenant ? C.EphemeralCreateVariants(C.ActionTenantCreateEphemeral) : undefined
+                write(HttpMethod.Post, collection, createId, AutomationCeiling.Supervised, ctx => this.HandleCreatePlatform(resource, ctx), undefined, createSensitive, undefined, createVariants)
+                // Delete is TagGovernance(Delete): Autonomous only on a teardown-tagged object, Supervised on production.
+                write(HttpMethod.Delete, collection + C.ItemSuffix, deleteId, AutomationCeiling.Autonomous, ctx => this.HandleDeletePlatform(resource, ctx), undefined, undefined, isTenant ? tenantDelete : hiveDelete)
             }
         }
         // Tenant rollout, policy, owner and email domains.
         read(C.TenantManifestsPath, ctx => ctx.WriteJson(C.StatusOk, [...this.options.Deployments.AdoptableForTenant(ctx.Param(C.IdParam))]))
-        write(HttpMethod.Post, C.TenantGatingPath, C.ActionGatingSet, AutomationCeiling.Supervised, ctx => this.HandleGate(ctx))
-        write(HttpMethod.Delete, C.TenantGatingVersionPath, C.ActionGatingUnset, AutomationCeiling.Supervised, ctx => this.HandleUngate(ctx))
+        // Tenant churn (gating) is TagGovernance(Mutate): Autonomous on a temporary tenant, Supervised on production.
+        write(HttpMethod.Post, C.TenantGatingPath, C.ActionGatingSet, AutomationCeiling.Autonomous, ctx => this.HandleGate(ctx), undefined, undefined, tenantMutate)
+        write(HttpMethod.Delete, C.TenantGatingVersionPath, C.ActionGatingUnset, AutomationCeiling.Autonomous, ctx => this.HandleUngate(ctx), undefined, undefined, tenantMutate)
         write(HttpMethod.Post, C.TenantOwnerPasswordPath, C.ActionTenantResetOwnerPassword, AutomationCeiling.None, ctx => this.HandleOwnerPasswordReset(ctx))
         const placements = this.options.Placements
         if (placements !== undefined)
@@ -698,7 +755,7 @@ export class ControlPlaneHost
         const ledger = this.options.Ledger
         if (ledger !== undefined)
         {
-            write(HttpMethod.Post, C.TenantLedgerRegisterPath, C.ActionTenantRegisterLedger, AutomationCeiling.Supervised, ctx => this.HandleRegisterTenantInLedger(ledger, ctx))
+            write(HttpMethod.Post, C.TenantLedgerRegisterPath, C.ActionTenantRegisterLedger, AutomationCeiling.Autonomous, ctx => this.HandleRegisterTenantInLedger(ledger, ctx), undefined, undefined, tenantMutate)
         }
         this.AddPolicyRoutes(write, C.TenantPolicyPrefix, C.TenantPolicyArea, false)
         this.AddPolicyRoutes(write, C.HivePolicyPrefix, C.HivePolicyArea, true)
@@ -706,10 +763,11 @@ export class ControlPlaneHost
         if (domains !== undefined)
         {
             read(C.TenantEmailDomainsPath, ctx => this.HandleEmailDomainsReport(ctx, domains))
-            write(HttpMethod.Put, C.TenantEmailDomainsPath, C.ActionEmailDomainsSet, AutomationCeiling.Supervised, ctx => this.HandleSetEmailDomains(ctx, domains), TenantEmailDomainsLimits.MaxBodyBytes)
+            // Email-domain churn is TagGovernance(Mutate) on the tenant: Autonomous on a temporary tenant, Supervised on production.
+            write(HttpMethod.Put, C.TenantEmailDomainsPath, C.ActionEmailDomainsSet, AutomationCeiling.Autonomous, ctx => this.HandleSetEmailDomains(ctx, domains), TenantEmailDomainsLimits.MaxBodyBytes, undefined, tenantMutate)
             for (const action of Object.values(EmailDomainAction))
             {
-                write(HttpMethod.Post, C.TenantEmailDomainsPath + C.PathSeparator + action, C.EmailDomainActionPrefix + action, AutomationCeiling.Supervised, ctx => this.HandleEmailDomainAction(ctx, domains, action), TenantEmailDomainsLimits.MaxBodyBytes)
+                write(HttpMethod.Post, C.TenantEmailDomainsPath + C.PathSeparator + action, C.EmailDomainActionPrefix + action, AutomationCeiling.Autonomous, ctx => this.HandleEmailDomainAction(ctx, domains, action), TenantEmailDomainsLimits.MaxBodyBytes, undefined, tenantMutate)
             }
         }
         // Hives.
@@ -717,8 +775,20 @@ export class ControlPlaneHost
         read(C.HiveHealthPath, ctx => this.HandleHiveHealth(ctx))
         read(C.HiveObservationsPath, ctx => this.HandleHiveObservations(ctx))
         read(C.HiveLedgerPath, ctx => this.HandleHiveLedger(ctx))
-        write(HttpMethod.Put, C.HiveConsolePath, C.ActionHiveInstallConsole, AutomationCeiling.Supervised, ctx => this.HandleSetHiveConsole(ctx))
-        write(HttpMethod.Delete, C.HiveConsolePath, C.ActionHiveRemoveConsole, AutomationCeiling.Supervised, ctx => this.HandleRemoveHiveConsole(ctx))
+        // Hive console churn is TagGovernance(Mutate): Autonomous on a temporary hive, Supervised on production.
+        write(HttpMethod.Put, C.HiveConsolePath, C.ActionHiveInstallConsole, AutomationCeiling.Autonomous, ctx => this.HandleSetHiveConsole(ctx), undefined, undefined, hiveMutate)
+        write(HttpMethod.Delete, C.HiveConsolePath, C.ActionHiveRemoveConsole, AutomationCeiling.Autonomous, ctx => this.HandleRemoveHiveConsole(ctx), undefined, undefined, hiveMutate)
+        // Object tags (object-tag ceilings, B-tag-2): set a tenant's / hive's / environment's automation tags. The code
+        // ceiling is Autonomous (the tag-max) and the route is TagGovernance(Mutate), so re-tagging an object already
+        // tagged test runs autonomously, but set-tags on a production (untagged) object folds to Supervised; the handler
+        // additionally requires a justification (reason) to lower a production object's protection.
+        write(HttpMethod.Put, C.TenantTagsPath, C.ActionTenantSetTags, AutomationCeiling.Autonomous, ctx => this.HandleSetTenantTags(ctx), undefined, undefined, tenantMutate)
+        write(HttpMethod.Put, C.HiveTagsPath, C.ActionHiveSetTags, AutomationCeiling.Autonomous, ctx => this.HandleSetHiveTags(ctx), undefined, undefined, hiveMutate)
+        const environmentTags = this.options.EnvironmentTags
+        if (environmentTags !== undefined)
+        {
+            write(HttpMethod.Put, C.EnvironmentTagsPath, C.ActionEnvironmentSetTags, AutomationCeiling.Autonomous, ctx => this.HandleSetEnvironmentTags(environmentTags, ctx), undefined, undefined, envMutate)
+        }
         // Hosts (C5.1).
         this.options.Hosts?.Register((pattern, handler) => read(pattern, handler), (method, pattern, actionId, ceiling, handler) => write(method, pattern, actionId, ceiling, handler))
         this.options.Intents?.Register(table)
@@ -727,10 +797,12 @@ export class ControlPlaneHost
         read(C.EnvironmentsPath, async ctx => ctx.WriteJson(C.StatusOk, (await this.options.Service.ListReconciled()).map(r => EnvironmentDtoMapper.ToDto(r))))
         read(C.LoadedGraphPath, async ctx => ctx.WriteJson(C.StatusOk, await this.options.Graphs.GetLoaded(ctx.Param(C.EnvParam))))
         read(C.GraphsPath, async ctx => ctx.WriteJson(C.StatusOk, await this.options.Graphs.List(ctx.Param(C.EnvParam))))
-        write(HttpMethod.Post, C.GraphsPath, C.ActionGraphsCreate, AutomationCeiling.Supervised, ctx => this.HandleCreateGraph(ctx))
+        // Graph churn on an environment is TagGovernance on the environment: create/promote are Mutate, delete is Delete —
+        // Autonomous on a temporary/teardown environment, Supervised on production.
+        write(HttpMethod.Post, C.GraphsPath, C.ActionGraphsCreate, AutomationCeiling.Autonomous, ctx => this.HandleCreateGraph(ctx), undefined, undefined, envMutate)
         read(C.GraphPath, async ctx => ctx.WriteJson(C.StatusOk, await this.options.Graphs.Get(ctx.Param(C.EnvParam), ctx.Param(C.GraphParam))))
-        write(HttpMethod.Delete, C.GraphPath, C.ActionGraphsDelete, AutomationCeiling.Supervised, ctx => this.HandleDeleteGraph(ctx))
-        write(HttpMethod.Post, C.PromotePath, C.ActionGraphsPromote, AutomationCeiling.Supervised, ctx => this.HandlePromote(ctx))
+        write(HttpMethod.Delete, C.GraphPath, C.ActionGraphsDelete, AutomationCeiling.Autonomous, ctx => this.HandleDeleteGraph(ctx), undefined, undefined, envDelete)
+        write(HttpMethod.Post, C.PromotePath, C.ActionGraphsPromote, AutomationCeiling.Autonomous, ctx => this.HandlePromote(ctx), undefined, undefined, envMutate)
         // Automation surface (Lane C2): the action catalogue, the runtime policy + kill switch and the approval queue, over
         // this console's gate. Its policy-set / approve / refuse mutations are catalogued None (Bucket 2), so the gate keeps
         // every service principal out of them; the owner manages them from an operator.full human session.
@@ -764,16 +836,100 @@ export class ControlPlaneHost
         }))
     }
 
+    /** The ephemeral-create variant of a create/provision route (object-tag ceilings, B-tag-2): when the body's `tags`
+     *  field is a disposable-only set (temporary and/or teardown, never production), the create is Autonomous under
+     *  `actionId`. The handler births the object with exactly those tags, so an autonomous create can only ever make a
+     *  throwaway object; any other body (no tags, a production tag, an unknown tag) falls through to the route's own
+     *  Supervised create of a production object. */
+    private static EphemeralCreateVariants(actionId: string): readonly ActionVariant[]
+    {
+        return [{
+            ActionId: actionId,
+            Ceiling: AutomationCeiling.Autonomous,
+            Applies: (probe: ActionProbe) => probe.Body !== undefined && ControlPlaneHost.DisposableOnly(ControlPlaneHost.ParseObjectTags(probe.Body[ControlPlaneHost.TagsKey])),
+        }]
+    }
+
+    /** The ephemeral-provision variant: like EphemeralCreateVariants, but Autonomous only when the provision also borns a
+     *  NEW tenant (`tenant.existing` not true). A provision onto an existing tenant stays Supervised, so an autonomous
+     *  caller can never attach a disposable hive to an existing (possibly production) tenant — the autonomous create path
+     *  only ever makes a brand-new throwaway tenant and its hive (object-tag ceilings, B-tag-2). */
+    private static EphemeralProvisionVariants(actionId: string): readonly ActionVariant[]
+    {
+        return [{
+            ActionId: actionId,
+            Ceiling: AutomationCeiling.Autonomous,
+            Applies: (probe: ActionProbe) =>
+            {
+                if (probe.Body === undefined || !ControlPlaneHost.DisposableOnly(ControlPlaneHost.ParseObjectTags(probe.Body[ControlPlaneHost.TagsKey])))
+                {
+                    return false
+                }
+                const tenant = probe.Body[ControlPlaneHost.BodyFieldTenant]
+                return ControlPlaneHost.IsObject(tenant) && tenant[ControlPlaneHost.ExistingKey] !== true
+            },
+        }]
+    }
+
+    /** The object tags named by a request's `tags` field: an array in which every entry is a known ObjectTag, with no
+     *  contradictory production + temporary/teardown combination, deduplicated. undefined when the field is absent, not an
+     *  array, holds an unknown value, or combines production with a test tag. An empty array is a valid (untag) request. */
+    private static ParseObjectTags(value: unknown): readonly ObjectTag[] | undefined
+    {
+        if (!Array.isArray(value))
+        {
+            return undefined
+        }
+        const tags: ObjectTag[] = []
+        for (const entry of value)
+        {
+            const tag = ObjectTags.Parse(entry)
+            if (tag === undefined)
+            {
+                return undefined
+            }
+            if (!tags.includes(tag))
+            {
+                tags.push(tag)
+            }
+        }
+        if (tags.includes(ObjectTag.Production) && tags.length > 1)
+        {
+            return undefined
+        }
+        return tags
+    }
+
+    /** Whether a parsed tag set is a non-empty disposable-only set: at least one tag, no production, nothing but temporary
+     *  and/or teardown. undefined (an invalid `tags` field) is not disposable. */
+    private static DisposableOnly(tags: readonly ObjectTag[] | undefined): boolean
+    {
+        return tags !== undefined && tags.length > 0 && !tags.includes(ObjectTag.Production)
+            && tags.every(tag => tag === ObjectTag.Temporary || tag === ObjectTag.Teardown)
+    }
+
+    /** Whether a tag change lowers a production object's protection: the object is production now (untagged, or tagged
+     *  production) and the requested set makes it disposable. This is the change the set-tags handler refuses without a
+     *  justification — you can freely tag a test object, but never silently convert a production object into a throwaway. */
+    private static LowersProduction(current: readonly ObjectTag[], next: readonly ObjectTag[]): boolean
+    {
+        const currentIsProduction = current.length === 0 || current.includes(ObjectTag.Production)
+        return currentIsProduction && ControlPlaneHost.DisposableOnly(next)
+    }
+
     /** The release-policy routes under `prefix` (a tenant's or, resolved to its tenant, a hive's); `area` is the policy
-     *  action-id prefix (platform.tenant-policy. or platform.hive-policy.). Every policy write is Supervised. */
-    private AddPolicyRoutes(write: (method: HttpMethod, pattern: string, actionId: string, ceiling: AutomationCeiling, handler: (ctx: RequestContext) => Promise<void>) => void, prefix: string, area: string, forHive: boolean): void
+     *  action-id prefix (platform.tenant-policy. or platform.hive-policy.). Each is release-policy churn, so its code
+     *  ceiling is Autonomous and it is TagGovernance(Mutate) on the tenant (or the hive): Autonomous on a temporary object,
+     *  Supervised on production (object-tag ceilings, B-tag-2). */
+    private AddPolicyRoutes(write: (method: HttpMethod, pattern: string, actionId: string, ceiling: AutomationCeiling, handler: (ctx: RequestContext) => Promise<void>, bodyLimit?: number, sensitive?: readonly string[], tagGovernance?: ObjectTagGovernance) => void, prefix: string, area: string, forHive: boolean): void
     {
         const C = ControlPlaneHost
-        write(HttpMethod.Put, prefix + PolicySetting.Channels, area + C.PolicyVerbSetChannels, AutomationCeiling.Supervised, ctx => this.HandlePolicy(ctx, forHive, PolicySetting.Channels, true))
-        write(HttpMethod.Put, prefix + PolicySetting.MinVersion, area + C.PolicyVerbSetMinVersion, AutomationCeiling.Supervised, ctx => this.HandlePolicy(ctx, forHive, PolicySetting.MinVersion, true))
-        write(HttpMethod.Delete, prefix + PolicySetting.MinVersion, area + C.PolicyVerbClearMinVersion, AutomationCeiling.Supervised, ctx => this.HandlePolicy(ctx, forHive, PolicySetting.MinVersion, false))
-        write(HttpMethod.Post, prefix + PolicySetting.Hold, area + C.PolicyVerbSetHold, AutomationCeiling.Supervised, ctx => this.HandlePolicy(ctx, forHive, PolicySetting.Hold, true))
-        write(HttpMethod.Delete, prefix + PolicySetting.Hold, area + C.PolicyVerbClearHold, AutomationCeiling.Supervised, ctx => this.HandlePolicy(ctx, forHive, PolicySetting.Hold, false))
+        const mutate: ObjectTagGovernance = { Kind: forHive ? ObjectKind.Hive : ObjectKind.Tenant, Param: C.IdParam, Impact: ObjectImpact.Mutate }
+        write(HttpMethod.Put, prefix + PolicySetting.Channels, area + C.PolicyVerbSetChannels, AutomationCeiling.Autonomous, ctx => this.HandlePolicy(ctx, forHive, PolicySetting.Channels, true), undefined, undefined, mutate)
+        write(HttpMethod.Put, prefix + PolicySetting.MinVersion, area + C.PolicyVerbSetMinVersion, AutomationCeiling.Autonomous, ctx => this.HandlePolicy(ctx, forHive, PolicySetting.MinVersion, true), undefined, undefined, mutate)
+        write(HttpMethod.Delete, prefix + PolicySetting.MinVersion, area + C.PolicyVerbClearMinVersion, AutomationCeiling.Autonomous, ctx => this.HandlePolicy(ctx, forHive, PolicySetting.MinVersion, false), undefined, undefined, mutate)
+        write(HttpMethod.Post, prefix + PolicySetting.Hold, area + C.PolicyVerbSetHold, AutomationCeiling.Autonomous, ctx => this.HandlePolicy(ctx, forHive, PolicySetting.Hold, true), undefined, undefined, mutate)
+        write(HttpMethod.Delete, prefix + PolicySetting.Hold, area + C.PolicyVerbClearHold, AutomationCeiling.Autonomous, ctx => this.HandlePolicy(ctx, forHive, PolicySetting.Hold, false), undefined, undefined, mutate)
     }
 
     // ---- The operator's session -------------------------------------------------------------------------------------
@@ -1410,6 +1566,142 @@ export class ControlPlaneHost
         ctx.WriteJson(ControlPlaneHost.StatusOk, report)
     }
 
+    /**
+     * PUT /api/tenants/ID/tags `{ tags, reason? }`: sets the tenant's automation tags (204→200 with the tenant). An empty
+     * list untags it. Lowering a production tenant's protection (tagging an untagged/production tenant disposable) needs a
+     * non-empty `reason` (403 without one); the gate has already made that case Supervised, so it reaches here only once an
+     * operator has approved it. 404 for an unknown tenant, 400 for an invalid `tags` field.
+     */
+    private async HandleSetTenantTags(ctx: RequestContext): Promise<void>
+    {
+        const C = ControlPlaneHost
+        const id = ctx.Param(C.IdParam)
+        const parsed = await this.ParseTagsBody(ctx)
+        if (parsed === undefined)
+        {
+            return
+        }
+        const tenant = this.options.Directory.GetTenant(id)
+        if (tenant === undefined)
+        {
+            ctx.WriteJson(C.StatusNotFound, { error: C.NotFoundMessage })
+            return
+        }
+        if (!this.AllowTagChange(ctx, tenant.tags ?? [], parsed))
+        {
+            return
+        }
+        const updated = await this.options.Directory.SetTenantTags(id, parsed.tags)
+        ctx.WriteJson(C.StatusOk, C.ToTenantDto(updated))
+    }
+
+    /** PUT /api/hives/ID/tags `{ tags, reason? }`: sets the hive's automation tags. Same rules as the tenant set-tags. */
+    private async HandleSetHiveTags(ctx: RequestContext): Promise<void>
+    {
+        const C = ControlPlaneHost
+        const id = ctx.Param(C.IdParam)
+        const parsed = await this.ParseTagsBody(ctx)
+        if (parsed === undefined)
+        {
+            return
+        }
+        const hive = this.options.Directory.GetHive(id)
+        if (hive === undefined)
+        {
+            ctx.WriteJson(C.StatusNotFound, { error: C.NotFoundMessage })
+            return
+        }
+        if (!this.AllowTagChange(ctx, hive.tags ?? [], parsed))
+        {
+            return
+        }
+        const updated: HiveDto = await this.options.Directory.SetHiveTags(id, parsed.tags)
+        ctx.WriteJson(C.StatusOk, updated)
+    }
+
+    /** PUT /api/environments/ENV/tags `{ tags, reason? }`: sets the environment's automation tags. Mounted only when the
+     *  environment tag store is configured. Same rules as the tenant set-tags. */
+    private async HandleSetEnvironmentTags(environmentTags: IEnvironmentTagStore, ctx: RequestContext): Promise<void>
+    {
+        const C = ControlPlaneHost
+        const name = ctx.Param(C.EnvParam)
+        const parsed = await this.ParseTagsBody(ctx)
+        if (parsed === undefined)
+        {
+            return
+        }
+        const environment = environmentTags.Get(name)
+        if (environment === undefined)
+        {
+            ctx.WriteJson(C.StatusNotFound, { error: C.NotFoundMessage })
+            return
+        }
+        if (!this.AllowTagChange(ctx, environment.tags ?? [], parsed))
+        {
+            return
+        }
+        const updated = await environmentTags.SetTags(name, parsed.tags)
+        ctx.WriteJson(C.StatusOk, EnvironmentDtoMapper.ToDto(updated))
+    }
+
+    /** Reads and shape-validates a set-tags body `{ tags, reason? }`: the tags parsed and deduplicated (400 on an invalid
+     *  `tags` field), the trimmed reason (empty when absent). undefined when the body is absent or the tags are invalid
+     *  (the error response is already written); the production-protection rule is checked separately, once the current
+     *  tags are known. */
+    private async ParseTagsBody(ctx: RequestContext): Promise<{ tags: readonly ObjectTag[]; reason: string } | undefined>
+    {
+        const C = ControlPlaneHost
+        const body = await this.ReadJsonObject(ctx)
+        if (body === undefined)
+        {
+            return undefined
+        }
+        const tags = C.ParseObjectTags(body[C.TagsKey])
+        if (tags === undefined)
+        {
+            ctx.WriteJson(C.StatusBadRequest, { error: C.TagsInvalidMessage })
+            return undefined
+        }
+        const rawReason = body[C.ReasonKey]
+        return { tags, reason: typeof rawReason === 'string' ? rawReason.trim() : '' }
+    }
+
+    /** The tags a create/provision request's new object is born with (object-tag ceilings, B-tag-2): only a disposable-only
+     *  `tags` set (the ephemeral path) is honoured, so a create births a disposable object or an untagged (production) one,
+     *  never an explicitly-production-tagged one — and never a mixed set. No `tags` field yields none. A present but invalid
+     *  `tags` field writes a 400 and returns undefined (the caller returns). */
+    private BornTags(ctx: RequestContext, body: Record<string, unknown>): readonly ObjectTag[] | undefined
+    {
+        const C = ControlPlaneHost
+        if (!(C.TagsKey in body))
+        {
+            return []
+        }
+        const parsed = C.ParseObjectTags(body[C.TagsKey])
+        if (parsed === undefined)
+        {
+            ctx.WriteJson(C.StatusBadRequest, { error: C.TagsInvalidMessage })
+            return undefined
+        }
+        return C.DisposableOnly(parsed) ? parsed : []
+    }
+
+    /** Enforces the production-protection rule and notes the change. A change that lowers a production object's protection
+     *  needs a non-empty reason (403 and false without one). Otherwise the audit note records the tags set (and the reason
+     *  when one was given) and it returns true for the caller to apply the write. */
+    private AllowTagChange(ctx: RequestContext, current: readonly ObjectTag[], parsed: { tags: readonly ObjectTag[]; reason: string }): boolean
+    {
+        const C = ControlPlaneHost
+        if (C.LowersProduction(current, parsed.tags) && parsed.reason.length === 0)
+        {
+            ctx.WriteJson(C.StatusForbidden, { error: C.JustificationRequiredMessage })
+            return false
+        }
+        const listed = parsed.tags.length === 0 ? C.NoneLabel : parsed.tags.join(C.ValueListSeparator)
+        ctx.NoteAudit(C.TagsNotePrefix + listed + (parsed.reason.length === 0 ? '' : C.TagsNoteInfix + parsed.reason))
+        return true
+    }
+
     /** POST /api/tenants/ID/gating `{ version }`: gates the tenant to the version (204). */
     private async HandleGate(ctx: RequestContext): Promise<void>
     {
@@ -1614,7 +1906,11 @@ export class ControlPlaneHost
     /** Projects a stored tenant to its HTTP shape, dropping the internal IdP refs (base URL, CA path, admin-token ref). */
     private static ToTenantDto(record: TenantRecord): TenantDto
     {
-        return { id: record.id, clientId: record.clientId, displayName: record.displayName, createdAt: record.createdAt, ownerEmail: record.ownerEmail, ownerPrincipalId: record.ownerPrincipalId }
+        return {
+            id: record.id, clientId: record.clientId, displayName: record.displayName, createdAt: record.createdAt,
+            ownerEmail: record.ownerEmail, ownerPrincipalId: record.ownerPrincipalId,
+            ...(record.tags !== undefined && record.tags.length > 0 ? { tags: [...record.tags] } : {}),
+        }
     }
 
     /** The tenant's HTTP shape with its statement's summary (its plan, state and budget), absent until a tenant-scope
@@ -1873,8 +2169,13 @@ export class ControlPlaneHost
                 return
             }
             const clientId = body.clientId as string
+            const bornTags = this.BornTags(ctx, body)
+            if (bornTags === undefined)
+            {
+                return
+            }
             const { record, ownerPassword } = await this.entitlements.Run({ ClientId: clientId }, [EntitledOperation.CreateTenant],
-                () => this.options.Provisioning.Provision({ id, clientId, displayName, ownerEmail: body.ownerEmail as string, createdBy: ControlPlaneHost.OperatorKeyOf(ctx) }))
+                () => this.options.Provisioning.Provision({ id, clientId, displayName, ownerEmail: body.ownerEmail as string, createdBy: ControlPlaneHost.OperatorKeyOf(ctx), tags: bornTags }))
             // The one-time Owner password is revealed exactly once here; never logged or stored.
             CacheControl.NoStore(ctx.Response)
             // In-hive sign-in seeds no password: the Owner signs in through the tenant's hive, so none is shown.
@@ -1909,7 +2210,12 @@ export class ControlPlaneHost
                 return
             }
             const tenantId = body.tenantId as string
-            const create = (): Promise<HiveDto> => directory.CreateHive({ id, tenantId, displayName, cluster, registry, trustRootRef: body.trustRootRef as string | undefined })
+            const bornTags = this.BornTags(ctx, body)
+            if (bornTags === undefined)
+            {
+                return
+            }
+            const create = (): Promise<HiveDto> => directory.CreateHive({ id, tenantId, displayName, cluster, registry, trustRootRef: body.trustRootRef as string | undefined, tags: bornTags })
             const tenant = directory.GetTenant(tenantId)
             // An unknown tenant is the directory's own refusal (404); a known one's own plan must allow another hive, and
             // its client must not be suspended (the client-level hold cascades).
@@ -2023,6 +2329,13 @@ export class ControlPlaneHost
             ctx.WriteJson(C.StatusBadRequest, { error: C.OptionalStringMessage })
             return
         }
+        // An ephemeral provision (body `tags` a disposable-only set) borns the new tenant and hive with those tags; the
+        // variant made it Autonomous. A present but invalid `tags` field is a 400 (object-tag ceilings, B-tag-2).
+        const bornTags = this.BornTags(ctx, body)
+        if (bornTags === undefined)
+        {
+            return
+        }
         try
         {
             const result = await this.orchestrator.Provision({
@@ -2032,6 +2345,7 @@ export class ControlPlaneHost
                     : { id: tenant.id as string, displayName: tenant.displayName as string, ownerEmail: tenant.ownerEmail as string },
                 hive: { id: hive.id as string, displayName: hive.displayName, cluster, registry, trustRootRef: hive.trustRootRef as string | undefined },
                 createdBy: ControlPlaneHost.OperatorKeyOf(ctx),
+                tags: bornTags,
             })
             // The one-time secrets (the Owner password only for a new tenant) are revealed exactly once here; never logged or stored.
             CacheControl.NoStore(ctx.Response)
