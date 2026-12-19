@@ -19,10 +19,13 @@ export class ParentIdpSettings
      *  client is registered in so the two can never drift. Not the mesh admin URL. */
     public static readonly PublicIssuerBaseEnvVar = 'PRAGMATIC_ADMIN_PARENT_IDP_PUBLIC_ISSUER_BASE'
     public static readonly OperatorGroupEnvVar = 'PRAGMATIC_ADMIN_PARENT_IDP_OPERATOR_GROUP'
+    /** The prefix of each tenant's own per-tenant admin group (`<prefix><tenantId>`), mapped to `admin` only by that tenant's realm (two-tier). */
+    public static readonly TenantGroupPrefixEnvVar = 'PRAGMATIC_ADMIN_PARENT_IDP_TENANT_GROUP_PREFIX'
     public static readonly GroupsClaimEnvVar = 'PRAGMATIC_ADMIN_PARENT_IDP_GROUPS_CLAIM'
     public static readonly DefaultHiveIdpZone = 'hives.pragmatic-tech.ai'
     public static readonly DefaultPublicIssuerBase = 'https://login.pragmatic-tech.ai'
     public static readonly DefaultOperatorGroup = '/operators'
+    public static readonly DefaultTenantGroupPrefix = '/tenant-admins/'
 
     private static readonly PartialMessage =
         'PRAGMATIC_ADMIN_PARENT_IDP_ADMIN_URL is set, so the parent-IdP seam is on; it also needs ' +
@@ -35,6 +38,7 @@ export class ParentIdpSettings
         public readonly HiveIdpZone: string,
         public readonly PublicIssuerBase: string,
         public readonly OperatorGroup: string,
+        public readonly TenantGroupPrefix: string,
         public readonly GroupsClaim: string | undefined)
     {
     }
@@ -60,6 +64,7 @@ export class ParentIdpSettings
         const hiveIdpZone = ParentIdpSettings.Read(env, ParentIdpSettings.HiveIdpZoneEnvVar) ?? ParentIdpSettings.DefaultHiveIdpZone
         const publicIssuerBase = ParentIdpSettings.Read(env, ParentIdpSettings.PublicIssuerBaseEnvVar) ?? ParentIdpSettings.DefaultPublicIssuerBase
         const operatorGroup = ParentIdpSettings.Read(env, ParentIdpSettings.OperatorGroupEnvVar) ?? ParentIdpSettings.DefaultOperatorGroup
+        const tenantGroupPrefix = ParentIdpSettings.Read(env, ParentIdpSettings.TenantGroupPrefixEnvVar) ?? ParentIdpSettings.DefaultTenantGroupPrefix
         return new ParentIdpSettings(
             adminUrl,
             tokenFile,
@@ -67,6 +72,7 @@ export class ParentIdpSettings
             hiveIdpZone,
             publicIssuerBase,
             operatorGroup,
+            tenantGroupPrefix,
             ParentIdpSettings.Read(env, ParentIdpSettings.GroupsClaimEnvVar))
     }
 

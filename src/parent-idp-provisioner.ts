@@ -1,5 +1,27 @@
 import { randomBytes } from 'node:crypto'
-import { IdpAdminClient } from './tenant-plane/index.js'
+import { IdpAdminClient, type IdpAdminAccount } from './tenant-plane/index.js'
+
+/**
+ * Raised when an operator-management call targets the org-admin operator group — the single control-plane-wide group every
+ * tenant realm maps to `admin`, so a member of it is admin on *every* one of the org's tenants (staff included). That group
+ * is provisioned and managed only by signup (`EnsureOrgRealm`); the agent-triggered operator actions refuse it, so a seeded
+ * operator can never gain org-wide admin, only the reach of whatever per-tenant group a tenant realm maps. The message is a
+ * fixed safe label and never carries the group name.
+ */
+export class ReservedOperatorGroupError extends Error
+{
+    private static readonly ErrorName = 'ReservedOperatorGroupError'
+    private static readonly Label = 'the org-admin operator group cannot be managed through this action'
+
+    public constructor()
+    {
+        super(ReservedOperatorGroupError.Label)
+        this.name = ReservedOperatorGroupError.ErrorName
+    }
+}
+
+/** The account a federated operator is seeded as in an org parent realm (a local/password account the parent authenticates). */
+export type ParentOperatorSeed = IdpAdminAccount
 
 /**
  * The org-scoped parent realm on the public IdP tier (federated-parent IdP). One realm per org (`ClientRecord`), provisioned
@@ -27,13 +49,15 @@ export interface BrokerClientCredential
 
 /**
  * The complete parent link minted for a tenant (T-B5): the broker credential plus the org parent's OIDC `issuer` the
- * tenant realm delegates human sign-in to and the operator `group` that maps to the tenant `admin` role. The issuer
- * always names the realm the broker client is registered in, so the two can never drift.
+ * tenant realm delegates human sign-in to and the operator `groups` that map to the tenant `admin` role — the org-admin
+ * group (every tenant maps it, so its members are admin on any of the org's tenants) and this tenant's own per-tenant
+ * admin group (only this tenant maps it): the two-tier model. The issuer always names the realm the broker client is
+ * registered in, so the two can never drift.
  */
 export interface ParentLinkProvision extends BrokerClientCredential
 {
     issuer: string
-    group: string
+    groups: string[]
     groupsClaim: string | undefined
 }
 
@@ -83,6 +107,24 @@ export interface IParentIdpProvisioner
      * the same provider rotates its secret and settings. A configuration the parent IdP rejects throws (IdpAdminError).
      */
     ConnectHyperscaler(clientId: string, upstream: HyperscalerUpstream): Promise<HyperscalerConnection>
+
+    /** Ensures a per-tenant operator group exists in the org's parent realm. Refuses the org-admin group (ReservedOperatorGroupError). Idempotent. */
+    EnsureOperatorGroup(clientId: string, group: string): Promise<void>
+
+    /** Seeds (or refreshes the display name of) a local operator account in the org's parent realm. Idempotent; never resets an existing account's password. */
+    SeedOperator(clientId: string, account: ParentOperatorSeed): Promise<void>
+
+    /** Adds an operator account to a per-tenant operator group in the org's parent realm. Refuses the org-admin group; IdpAdminError 404 when the group is absent. */
+    AddOperatorToGroup(clientId: string, principalId: string, group: string): Promise<void>
+
+    /** Removes an operator account from a per-tenant operator group in the org's parent realm. Refuses the org-admin group. Idempotent. */
+    RemoveOperatorFromGroup(clientId: string, principalId: string, group: string): Promise<void>
+
+    /** Disables or enables an operator account in the org's parent realm (teardown disables; a disabled account's sessions end). */
+    SetOperatorDisabled(clientId: string, principalId: string, disabled: boolean): Promise<void>
+
+    /** Removes a per-tenant operator group and its memberships from the org's parent realm (teardown). Refuses the org-admin group. Idempotent. */
+    RemoveOperatorGroup(clientId: string, group: string): Promise<void>
 }
 
 /**
@@ -112,13 +154,25 @@ export class ParentIdpProvisioner implements IParentIdpProvisioner
     private static readonly SecretNameSuffix = '-client'
     private static readonly SecretRefPrefix = 'secret:realm/'
 
+    /** The default per-tenant admin group prefix: `/tenant-admins/<tenantId>` is the group only this tenant's realm maps to `admin`. */
+    public static readonly DefaultTenantGroupPrefix = '/tenant-admins/'
+
     public constructor(
         private readonly client: IdpAdminClient,
         private readonly hiveIdpZone: string,
         private readonly publicIssuerBase: string,
+        /** The org-admin operator group every tenant realm maps to `admin` (shared across the org). */
         private readonly operatorGroup: string,
+        /** The prefix of each tenant's own per-tenant admin group (`<prefix><tenantId>`), mapped only by that tenant's realm. */
+        private readonly tenantGroupPrefix: string,
         private readonly groupsClaim: string | undefined)
     {
+    }
+
+    /** This tenant's own per-tenant admin group path in the org parent realm (two-tier: mapped to `admin` only by this tenant's realm). */
+    public PerTenantGroupOf(tenantId: string): string
+    {
+        return this.tenantGroupPrefix + tenantId
     }
 
     public async EnsureOrgRealm(clientId: string, displayName: string): Promise<void>
@@ -137,9 +191,14 @@ export class ParentIdpProvisioner implements IParentIdpProvisioner
         const secret = randomBytes(Reg.SecretBytes).toString(Reg.SecretEncoding)
         const redirectUri = this.RedirectUriFor(tenantId, hiveId)
         await this.client.RegisterClient(orgRealm, { clientId: brokerClientId, redirectUris: [redirectUri], secret })
+        // The per-tenant admin group this tenant's realm maps to `admin` (two-tier). Created empty and idempotently beside the
+        // broker client; the org-admin group was created by EnsureOrgRealm. A seeded operator placed in the per-tenant group
+        // is admin on this tenant only; a member of the org-admin group is admin on every tenant of the org.
+        const tenantGroup = this.PerTenantGroupOf(tenantId)
+        await this.client.EnsureGroup(orgRealm, tenantGroup)
         // The issuer names the org parent realm the client was just registered in, so the tenant realm delegates to exactly
         // the directory that holds the broker client — issuer and registration realm can never drift.
-        return { clientId: brokerClientId, secret, redirectUri, issuer: this.publicIssuerBase + Reg.RealmsSegment + orgRealm, group: this.operatorGroup, groupsClaim: this.groupsClaim }
+        return { clientId: brokerClientId, secret, redirectUri, issuer: this.publicIssuerBase + Reg.RealmsSegment + orgRealm, groups: [this.operatorGroup, tenantGroup], groupsClaim: this.groupsClaim }
     }
 
     public async Deregister(clientId: string, tenantId: string): Promise<void>
@@ -159,6 +218,51 @@ export class ParentIdpProvisioner implements IParentIdpProvisioner
         const settings = { ...upstream.settings, [Reg.ClientSecretSetting]: Reg.SecretRefPrefix + secretName }
         await this.client.ConfigureSource(realmId, upstream.kind, settings)
         return { realmId, callbackUrl: this.CallbackFor(realmId, upstream.kind) }
+    }
+
+    public async EnsureOperatorGroup(clientId: string, group: string): Promise<void>
+    {
+        this.AssertManageableGroup(group)
+        await this.client.EnsureGroup(OrgParentRealm.RealmIdOf(clientId), group)
+    }
+
+    public async SeedOperator(clientId: string, account: ParentOperatorSeed): Promise<void>
+    {
+        await this.client.SeedAccount(OrgParentRealm.RealmIdOf(clientId), account)
+    }
+
+    public async AddOperatorToGroup(clientId: string, principalId: string, group: string): Promise<void>
+    {
+        this.AssertManageableGroup(group)
+        await this.client.AddGroupMember(OrgParentRealm.RealmIdOf(clientId), group, principalId)
+    }
+
+    public async RemoveOperatorFromGroup(clientId: string, principalId: string, group: string): Promise<void>
+    {
+        this.AssertManageableGroup(group)
+        await this.client.RemoveGroupMember(OrgParentRealm.RealmIdOf(clientId), group, principalId)
+    }
+
+    public async SetOperatorDisabled(clientId: string, principalId: string, disabled: boolean): Promise<void>
+    {
+        await this.client.SetAccountDisabled(OrgParentRealm.RealmIdOf(clientId), principalId, disabled)
+    }
+
+    public async RemoveOperatorGroup(clientId: string, group: string): Promise<void>
+    {
+        this.AssertManageableGroup(group)
+        await this.client.RemoveGroup(OrgParentRealm.RealmIdOf(clientId), group)
+    }
+
+    /** The load-bearing safety invariant: a per-tenant operator action may never touch the org-admin group — the one group
+     *  every tenant realm maps to `admin`. Only signup (`EnsureOrgRealm`) manages it; an agent-triggered seed/teardown that
+     *  named it could grant an operator admin on every tenant of the org (staff included), so it is refused outright. */
+    private AssertManageableGroup(group: string): void
+    {
+        if (group === this.operatorGroup)
+        {
+            throw new ReservedOperatorGroupError()
+        }
     }
 
     /** The broker callback at the parent realm's public issuer (`<issuer>/broker/<source>/callback`): what the org

@@ -54,7 +54,7 @@ function Linked(extra: Partial<TenantRecord> = {}): { links: PlatformParentLinks
     credentials.entries.set(SecretRef, Buffer.from(Secret, 'utf8'))
     const tenant: TenantRecord = {
         id: TenantId, clientId: 'c1', displayName: 'Acme', createdAt: '2026-12-18T00:00:00.000Z',
-        parentIssuer: 'https://parent.test/realms/central', brokerClientId: 'broker-acme', brokerSecretRef: SecretRef, operatorGroup: '/operators',
+        parentIssuer: 'https://parent.test/realms/central', brokerClientId: 'broker-acme', brokerSecretRef: SecretRef, operatorGroups: ['/operators'],
         ...extra
     }
     const records = new FakeRecords(new Map([[HiveId, TenantId]]), new Map([[TenantId, tenant]]))
@@ -71,7 +71,7 @@ describe('PlatformParentLinks', () =>
             Issuer: 'https://parent.test/realms/central',
             ClientId: 'broker-acme',
             ClientSecret: Secret,
-            Group: '/operators',
+            Groups: ['/operators'],
             GroupsClaim: 'groups'
         })
     })
@@ -94,7 +94,7 @@ describe('PlatformParentLinks', () =>
 
     it('is null when the descriptor is incomplete (a local-only tenant)', async () =>
     {
-        for (const field of ['parentIssuer', 'brokerClientId', 'brokerSecretRef', 'operatorGroup'] as const)
+        for (const field of ['parentIssuer', 'brokerClientId', 'brokerSecretRef', 'operatorGroups'] as const)
         {
             const { links } = Linked({ [field]: undefined })
             assert.equal(await links.ForHive(HiveId), null, 'missing ' + field + ' is local-only')
