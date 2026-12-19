@@ -184,7 +184,8 @@ export class ProvisioningOrchestrator
             brokerClientId: link.clientId,
             brokerSecretRef: secretRef,
             operatorGroups: link.groups,
-            operatorGroupsClaim: link.groupsClaim
+            operatorGroupsClaim: link.groupsClaim,
+            ...(link.ca === undefined ? {} : { parentCa: link.ca })
         })
         return { brokerClientId: link.clientId, brokerRedirectUri: link.redirectUri }
     }

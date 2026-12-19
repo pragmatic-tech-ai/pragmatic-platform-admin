@@ -46,6 +46,7 @@ class FakeBroker implements IParentIdpProvisioner
     public readonly deregistered: string[] = []
     public failEnsure = false
     public failRegister = false
+    public ca: string | undefined
 
     public async EnsureOrgRealm(clientId: string, displayName: string): Promise<void>
     {
@@ -69,7 +70,8 @@ class FakeBroker implements IParentIdpProvisioner
             redirectUri: 'https://' + hiveId + '-idp.test/realms/' + tenantId + '/broker/parent/callback',
             issuer: FakeBroker.Issuer,
             groups: [FakeBroker.Group, FakeBroker.TenantGroupPrefix + tenantId],
-            groupsClaim: undefined
+            groupsClaim: undefined,
+            ...(this.ca === undefined ? {} : { ca: this.ca })
         }
     }
 
@@ -446,6 +448,20 @@ test('a per-call parent (input.parentIdp) is used in place of the configured sea
     assert.deepEqual(configured.registered, [])
     assert.equal(result.secrets.brokerClientId, 'broker-t1')
     assert.equal(f.credentials?.entries.get(ProvisioningOrchestrator.BrokerSecretRefOf('t1'))?.toString('utf8'), FakeBroker.Secret)
+})
+
+test('a per-call parent that carries a private CA records it on the tenant parent link, and the control plane\'s own parent records none', async () =>
+{
+    const pem = '-----BEGIN CERTIFICATE-----\nMIIBTESTONLY\n-----END CERTIFICATE-----\n'
+    const supplied = new FakeBroker()
+    supplied.ca = pem
+    const f = await OrchestratorFixture.Create(new FakeBroker())
+    await f.orchestrator.Provision({ ...OrchestratorFixture.Input(), parentIdp: supplied })
+    assert.equal(f.directory.GetTenant('t1')?.parentCa, pem)
+
+    const own = await OrchestratorFixture.Create(new FakeBroker())
+    await own.orchestrator.Provision(OrchestratorFixture.Input())
+    assert.equal(own.directory.GetTenant('t1')?.parentCa, undefined)
 })
 
 test('a per-call parent works with no configured seam, and rolls the broker client back at the supplied parent only', async () =>

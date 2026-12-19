@@ -76,6 +76,14 @@ describe('PlatformParentLinks', () =>
         })
     })
 
+    it('carries a throwaway parent\'s private CA into the material only when the descriptor holds one', async () =>
+    {
+        const pem = '-----BEGIN CERTIFICATE-----\nMIIBTESTONLY\n-----END CERTIFICATE-----\n'
+        assert.equal((await Linked({ parentCa: pem }).links.ForHive(HiveId))?.Ca, pem)
+        const plain = await Linked().links.ForHive(HiveId)
+        assert.equal(Object.hasOwn(plain ?? {}, 'Ca'), false)
+    })
+
     it('carries an absent groups claim as undefined', async () =>
     {
         const material = await Linked().links.ForHive(HiveId)
