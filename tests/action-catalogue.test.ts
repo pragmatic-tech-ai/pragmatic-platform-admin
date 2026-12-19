@@ -26,6 +26,8 @@ class Fixture
     private static readonly ApprovalApproveId = 'platform.automation.approval-approve'
     private static readonly ApprovalRefuseId = 'platform.automation.approval-refuse'
     private static readonly RegisterLedgerId = 'platform.tenant.register-ledger'
+    private static readonly OrgOperatorsSeedId = 'platform.org-operators.seed'
+    private static readonly OrgOperatorsTeardownId = 'platform.org-operators.teardown'
     private static readonly MutationPathPattern = '/api/operators/:mutation'
     private static readonly MutationParam = 'mutation'
     /** Each :mutation value and the per-mutation variant id it resolves to (all None). */
@@ -44,6 +46,8 @@ class Fixture
     public static get ApprovalApprove(): string { return Fixture.ApprovalApproveId }
     public static get ApprovalRefuse(): string { return Fixture.ApprovalRefuseId }
     public static get RegisterLedger(): string { return Fixture.RegisterLedgerId }
+    public static get OrgOperatorsSeed(): string { return Fixture.OrgOperatorsSeedId }
+    public static get OrgOperatorsTeardown(): string { return Fixture.OrgOperatorsTeardownId }
 
     /** The POST /api/operators/:mutation route, for Resolve over a probe. */
     public static async MutationRoute(): Promise<Route>
@@ -142,6 +146,17 @@ test('the ledger reconcile route catalogues platform.tenant.register-ledger as S
     const catalogue = await Fixture.Catalogue()
     const ceilingOf = (actionId: string): AutomationCeiling | undefined => catalogue.find(entry => entry.ActionId === actionId)?.Ceiling
     assert.equal(ceilingOf(Fixture.RegisterLedger), AutomationCeiling.Supervised)
+})
+
+test('the federated-parent operator routes catalogue seed and teardown as Supervised (always mounted; the ParentIdp seam is not set here)', async () =>
+{
+    // The routes are mounted unconditionally so the reviewed catalogue is stable whether or not the seam is wired; the
+    // handler answers 409 when the seam is off. Supervised, never None: a human taps each, but the org-admin group is
+    // refused inside ParentIdpProvisioner, so an approved call can never grant org-wide admin.
+    const catalogue = await Fixture.Catalogue()
+    const ceilingOf = (actionId: string): AutomationCeiling | undefined => catalogue.find(entry => entry.ActionId === actionId)?.Ceiling
+    assert.equal(ceilingOf(Fixture.OrgOperatorsSeed), AutomationCeiling.Supervised)
+    assert.equal(ceilingOf(Fixture.OrgOperatorsTeardown), AutomationCeiling.Supervised)
 })
 
 test('operators.mutate catalogues the fallback plus one per-mutation variant, all None', async () =>

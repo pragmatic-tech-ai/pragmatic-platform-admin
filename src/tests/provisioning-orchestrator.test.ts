@@ -68,7 +68,7 @@ class FakeBroker implements IParentIdpProvisioner
             secret: FakeBroker.Secret,
             redirectUri: 'https://' + hiveId + '-idp.test/realms/' + tenantId + '/broker/parent/callback',
             issuer: FakeBroker.Issuer,
-            group: FakeBroker.Group,
+            groups: [FakeBroker.Group, FakeBroker.TenantGroupPrefix + tenantId],
             groupsClaim: undefined
         }
     }
@@ -84,9 +84,19 @@ class FakeBroker implements IParentIdpProvisioner
         return { realmId, callbackUrl: 'https://login.test/realms/' + realmId + '/broker/oidc/callback' }
     }
 
+    // The operator-group management surface is exercised in parent-idp-provisioner.test.ts; the orchestrator never calls it,
+    // so these stubs only satisfy the interface.
+    public async EnsureOperatorGroup(): Promise<void> {}
+    public async SeedOperator(): Promise<void> {}
+    public async AddOperatorToGroup(): Promise<void> {}
+    public async RemoveOperatorFromGroup(): Promise<void> {}
+    public async SetOperatorDisabled(): Promise<void> {}
+    public async RemoveOperatorGroup(): Promise<void> {}
+
     public static readonly Secret = 'broker-secret-should-not-surface'
     public static readonly Issuer = 'https://parent.test/realms/central'
     public static readonly Group = '/operators'
+    public static readonly TenantGroupPrefix = '/tenant-admins/'
 }
 
 class FaultyDirectory extends PlatformDirectory
@@ -367,7 +377,7 @@ test('with the parent-IdP seam on, provisioning a new tenant registers its broke
     assert.equal(tenant?.brokerClientId, 'broker-t1')
     assert.equal(tenant?.brokerSecretRef, ref)
     assert.equal(tenant?.parentIssuer, FakeBroker.Issuer)
-    assert.equal(tenant?.operatorGroup, FakeBroker.Group)
+    assert.deepEqual(tenant?.operatorGroups, [FakeBroker.Group, FakeBroker.TenantGroupPrefix + tenant?.id])
     assert.equal(tenant?.operatorGroupsClaim, undefined)
 })
 

@@ -34,7 +34,8 @@ export class PlatformParentLinks implements IParentLinks
             return null
         }
         const tenant = this.records.GetTenant(hive.tenantId)
-        if (tenant?.parentIssuer === undefined || tenant.brokerClientId === undefined || tenant.brokerSecretRef === undefined || tenant.operatorGroup === undefined)
+        if (tenant?.parentIssuer === undefined || tenant.brokerClientId === undefined || tenant.brokerSecretRef === undefined
+            || tenant.operatorGroups === undefined || tenant.operatorGroups.length === 0)
         {
             return null
         }
@@ -47,7 +48,7 @@ export class PlatformParentLinks implements IParentLinks
             Issuer: tenant.parentIssuer,
             ClientId: tenant.brokerClientId,
             ClientSecret: secret.toString('utf8'),
-            Group: tenant.operatorGroup,
+            Groups: tenant.operatorGroups,
             GroupsClaim: tenant.operatorGroupsClaim
         }
     }
