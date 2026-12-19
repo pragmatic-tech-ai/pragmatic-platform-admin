@@ -3,6 +3,7 @@ import type { TenantRegistry } from './tenant-registry.js'
 import type { HiveRegistry } from './hive-registry.js'
 import { type EnvironmentRecord, HivePlacementError, RecordId, type TenantRecord, type TenantParentLink, type HiveRecord, type ClusterSpec, type RegistrySpec, K8sManifestBuilder, EmailDomainPolicy, type HiveConsoleSpec, type ITenantRecordSource, HiveBackend, InfraMode } from './tenant-plane/index.js'
 import { UnknownHiveError } from '@pragmatic-tech-ai/pragmatic-platform-link'
+import type { ObjectTag } from '@pragmatic-tech-ai/pragmatic-app-host'
 import { HiveConsoleSpecs } from './hive-console-spec.js'
 import { HiveLevel } from '@pragmatic-tech-ai/pragmatic-customer-api-contract'
 import { ConsoleAddressOption, SigningPublicKey } from '@pragmatic-tech-ai/pragmatic-hive-protocol'
@@ -244,7 +245,7 @@ export class PlatformDirectory implements ITenantRecordSource
     }
 
     /** Records a tenant; with an Owner (email and principal) when its sign-in runs in its hive rather than in a platform IdP. */
-    public async CreateTenant(input: { id: string; clientId: string; displayName: string; ownerEmail?: string; ownerPrincipalId?: string; createdBy?: string }): Promise<PlatformTenantRecord>
+    public async CreateTenant(input: { id: string; clientId: string; displayName: string; ownerEmail?: string; ownerPrincipalId?: string; createdBy?: string; tags?: readonly ObjectTag[] }): Promise<PlatformTenantRecord>
     {
         this.AssertNew(RecordKind.Tenant, input.id, this.tenants.Get(input.id))
         if (this.clients.Get(input.clientId) === undefined)
@@ -256,6 +257,10 @@ export class PlatformDirectory implements ITenantRecordSource
         {
             record.createdBy = input.createdBy
         }
+        if (input.tags !== undefined && input.tags.length > 0)
+        {
+            record.tags = [...input.tags]
+        }
         if (input.ownerEmail !== undefined && input.ownerPrincipalId !== undefined)
         {
             record.ownerEmail = input.ownerEmail
@@ -265,7 +270,7 @@ export class PlatformDirectory implements ITenantRecordSource
         return record
     }
 
-    public async CreateProvisionedTenant(input: { id: string; clientId: string; displayName: string; ownerEmail: string; ownerPrincipalId: string; idpBaseUrl: string; idpCaRef?: string; idpAdminTokenRef?: string; createdBy?: string }): Promise<PlatformTenantRecord>
+    public async CreateProvisionedTenant(input: { id: string; clientId: string; displayName: string; ownerEmail: string; ownerPrincipalId: string; idpBaseUrl: string; idpCaRef?: string; idpAdminTokenRef?: string; createdBy?: string; tags?: readonly ObjectTag[] }): Promise<PlatformTenantRecord>
     {
         this.AssertCanCreateTenant(input.id, input.clientId)
         const record: PlatformTenantRecord = {
@@ -282,6 +287,12 @@ export class PlatformDirectory implements ITenantRecordSource
         if (input.createdBy !== undefined)
         {
             record.createdBy = input.createdBy
+        }
+        // A tenant born tagged (the ephemeral provision path tags its throwaway tenant disposable, B-tag-2). An empty list
+        // leaves the tenant untagged (production).
+        if (input.tags !== undefined && input.tags.length > 0)
+        {
+            record.tags = [...input.tags]
         }
         await this.tenants.Put(record)
         return record
@@ -344,6 +355,23 @@ export class PlatformDirectory implements ITenantRecordSource
         return updated
     }
 
+    /** Sets the tenant's automation tags (object-tag ceilings, B-tag-2), or removes them with an empty list. The caller
+     *  (the set-tags route) has already enforced the production-protection justification rule; this is the plain write.
+     *  The record is re-read and written in one synchronous step, so no other change to the tenant is lost.
+     *  UnknownTenantError for an unknown id. */
+    public async SetTenantTags(tenantId: string, tags: readonly ObjectTag[]): Promise<TenantRecord>
+    {
+        const tenant = this.tenants.Get(tenantId)
+        if (tenant === undefined)
+        {
+            throw new UnknownTenantError(tenantId)
+        }
+        const { tags: _previous, ...rest } = tenant
+        const updated: TenantRecord = tags.length === 0 ? rest : { ...rest, tags: [...tags] }
+        await this.tenants.Put(updated)
+        return updated
+    }
+
     public async DeleteTenant(id: string): Promise<void>
     {
         this.AssertTenantDeletable(id)
@@ -363,7 +391,7 @@ export class PlatformDirectory implements ITenantRecordSource
 
     /** Records a hive at its management level: an operator-created hive is Hosted (the default), the level of every hive
      *  the platform manages fully; customers bring their own hives at the other levels through enrolment (C3.3). */
-    public async CreateHive(input: { id: string; tenantId: string; displayName: string; cluster: ClusterSpec; registry: RegistrySpec; trustRootRef?: string; level?: HiveLevel }): Promise<PlatformHiveRecord>
+    public async CreateHive(input: { id: string; tenantId: string; displayName: string; cluster: ClusterSpec; registry: RegistrySpec; trustRootRef?: string; level?: HiveLevel; tags?: readonly ObjectTag[] }): Promise<PlatformHiveRecord>
     {
         // The id becomes Kubernetes names and the pragmatic/hive label value: it must be a valid one.
         K8sManifestBuilder.AssertValidHiveId(input.id)
@@ -381,6 +409,11 @@ export class PlatformDirectory implements ITenantRecordSource
             trustRootRef: input.trustRootRef === undefined || input.trustRootRef === '' ? this.defaultTrustRootRef : input.trustRootRef,
             createdAt: this.Stamp(),
             level: input.level ?? HiveLevel.Hosted,
+        }
+        // A hive born tagged (the ephemeral provision path tags its throwaway hive disposable, B-tag-2); empty leaves it untagged.
+        if (input.tags !== undefined && input.tags.length > 0)
+        {
+            record.tags = [...input.tags]
         }
         await this.hives.Put(record)
         return record
@@ -419,6 +452,22 @@ export class PlatformDirectory implements ITenantRecordSource
         }
         await this.hives.Put(record)
         return record
+    }
+
+    /** Sets the hive's automation tags (object-tag ceilings, B-tag-2), or removes them with an empty list. The record is
+     *  re-read and written in one synchronous step, so no other change to the hive is lost. UnknownHiveError for an
+     *  unknown id. */
+    public async SetHiveTags(id: string, tags: readonly ObjectTag[]): Promise<HiveRecord>
+    {
+        const hive = this.hives.Get(id) as PlatformHiveRecord | undefined
+        if (hive === undefined)
+        {
+            throw new UnknownHiveError(id)
+        }
+        const { tags: _previous, ...rest } = hive
+        const updated: PlatformHiveRecord = tags.length === 0 ? rest : { ...rest, tags: [...tags] }
+        await this.hives.Put(updated)
+        return updated
     }
 
     public HasTenant(id: string): boolean

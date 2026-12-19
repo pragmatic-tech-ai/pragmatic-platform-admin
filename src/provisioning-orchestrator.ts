@@ -1,4 +1,5 @@
 import { RecordId, K8sManifestBuilder, type ClusterSpec, type HiveRecord, type ISealedSecrets, type RegistrySpec, type TenantRecord } from './tenant-plane/index.js'
+import type { ObjectTag } from '@pragmatic-tech-ai/pragmatic-app-host'
 import { RecordExistsError, RecordKind, TenantClientMismatchError, UnknownClientError, UnknownTenantError, type PlatformDirectory } from './platform-directory.js'
 import type { TenantProvisioningService } from './tenant-provisioning-service.js'
 import type { ClientRecord } from './platform-records.js'
@@ -20,6 +21,10 @@ export type ProvisionInput = {
     hive: { id: string; displayName: string; cluster: ClusterSpec; registry: RegistrySpec; trustRootRef?: string }
     /** Who asked (`operator:<email>`): recorded on a new tenant. */
     createdBy?: string
+    /** Automation tags to born the new tenant and hive with (object-tag ceilings, B-tag-2). The ephemeral provision path
+     *  passes a disposable-only set (temporary/teardown); absent or empty borns them untagged (production). Ignored for an
+     *  existing tenant (its tags are not touched here). */
+    tags?: readonly ObjectTag[]
 }
 
 // The Owner's email and password are present only when a new tenant was created. The broker-client fields are present only
@@ -111,7 +116,8 @@ export class ProvisioningOrchestrator
                 displayName: input.hive.displayName,
                 cluster: input.hive.cluster,
                 registry: input.hive.registry,
-                trustRootRef: input.hive.trustRootRef
+                trustRootRef: input.hive.trustRootRef,
+                tags: input.tags
             })
             completed.hive = true
             return { client, tenant, hive, secrets: { ...secrets, ...brokerSecrets } }
@@ -137,7 +143,8 @@ export class ProvisioningOrchestrator
             clientId: input.client.id,
             displayName: input.tenant.displayName,
             ownerEmail: input.tenant.ownerEmail,
-            createdBy: input.createdBy
+            createdBy: input.createdBy,
+            tags: input.tags
         })
         completed.tenant = true
         return {

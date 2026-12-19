@@ -1,3 +1,5 @@
+import type { ObjectTag } from '@pragmatic-tech-ai/pragmatic-app-host'
+
 export enum EnvStatus
 {
     Running = 'running',
@@ -50,6 +52,10 @@ export type EnvironmentRecord = {
     endpoint?: { httpUrl: string; wsUrl: string }
     createdAt: string
     status: EnvStatus
+    /** The automation tags on this environment (object-tag ceilings, B-tag-2); untagged reads as production. The gate folds
+     *  these into the effective level for a tag-governed action on the environment (its graph ops). Kept across Reconcile
+     *  (only `status` is reconcile-owned). Absent (or empty) means untagged. */
+    tags?: ObjectTag[]
 }
 
 /** The kind of lifecycle change fanned out over the environment OnChanged seam. */
