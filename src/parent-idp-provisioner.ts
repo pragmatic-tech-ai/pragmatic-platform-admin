@@ -11,7 +11,7 @@ import { IdpAdminClient, type IdpAdminAccount } from './tenant-plane/index.js'
 export class ReservedOperatorGroupError extends Error
 {
     private static readonly ErrorName = 'ReservedOperatorGroupError'
-    private static readonly Label = 'the org-admin operator group cannot be managed through this action'
+    private static readonly Label = 'only a per-tenant operator group may be managed through this action; the org-admin group and other groups are reserved'
 
     public constructor()
     {
@@ -108,22 +108,22 @@ export interface IParentIdpProvisioner
      */
     ConnectHyperscaler(clientId: string, upstream: HyperscalerUpstream): Promise<HyperscalerConnection>
 
-    /** Ensures a per-tenant operator group exists in the org's parent realm. Refuses the org-admin group (ReservedOperatorGroupError). Idempotent. */
+    /** Ensures a per-tenant operator group exists in the org's parent realm. Refuses any non-per-tenant group — the org-admin group included (ReservedOperatorGroupError). Idempotent. */
     EnsureOperatorGroup(clientId: string, group: string): Promise<void>
 
     /** Seeds (or refreshes the display name of) a local operator account in the org's parent realm. Idempotent; never resets an existing account's password. */
     SeedOperator(clientId: string, account: ParentOperatorSeed): Promise<void>
 
-    /** Adds an operator account to a per-tenant operator group in the org's parent realm. Refuses the org-admin group; IdpAdminError 404 when the group is absent. */
+    /** Adds an operator account to a per-tenant operator group in the org's parent realm. Refuses any non-per-tenant group (org-admin included); IdpAdminError 404 when the group is absent. */
     AddOperatorToGroup(clientId: string, principalId: string, group: string): Promise<void>
 
-    /** Removes an operator account from a per-tenant operator group in the org's parent realm. Refuses the org-admin group. Idempotent. */
+    /** Removes an operator account from a per-tenant operator group in the org's parent realm. Refuses any non-per-tenant group (org-admin included). Idempotent. */
     RemoveOperatorFromGroup(clientId: string, principalId: string, group: string): Promise<void>
 
     /** Disables or enables an operator account in the org's parent realm (teardown disables; a disabled account's sessions end). */
     SetOperatorDisabled(clientId: string, principalId: string, disabled: boolean): Promise<void>
 
-    /** Removes a per-tenant operator group and its memberships from the org's parent realm (teardown). Refuses the org-admin group. Idempotent. */
+    /** Removes a per-tenant operator group and its memberships from the org's parent realm (teardown). Refuses any non-per-tenant group (org-admin included). Idempotent. */
     RemoveOperatorGroup(clientId: string, group: string): Promise<void>
 }
 
@@ -254,12 +254,17 @@ export class ParentIdpProvisioner implements IParentIdpProvisioner
         await this.client.RemoveGroup(OrgParentRealm.RealmIdOf(clientId), group)
     }
 
-    /** The load-bearing safety invariant: a per-tenant operator action may never touch the org-admin group — the one group
-     *  every tenant realm maps to `admin`. Only signup (`EnsureOrgRealm`) manages it; an agent-triggered seed/teardown that
-     *  named it could grant an operator admin on every tenant of the org (staff included), so it is refused outright. */
+    /** The load-bearing safety invariant: a per-tenant operator action may manage ONLY a per-tenant operator group — one
+     *  named `<tenantGroupPrefix><tenantId>`. This is an allow-list, not a single deny: the org-admin group (the one group
+     *  every tenant realm maps to `admin`) and every other shared or unknown group are refused outright, so an
+     *  agent-triggered seed/teardown can never grant an operator admin on every tenant of the org (staff included). Only
+     *  signup (`EnsureOrgRealm`) manages the org-admin group. An exact-string deny of just the org-admin group would be
+     *  bypassable: the accepted-input pattern permits uppercase, so a case-variant (`/Operators`) or any other
+     *  non-prefixed name would slip past it and reach a group an IdP with case-insensitive names could fold to the
+     *  org-admin group — the allow-list closes that off because only a genuine per-tenant group is ever manageable. */
     private AssertManageableGroup(group: string): void
     {
-        if (group === this.operatorGroup)
+        if (!group.startsWith(this.tenantGroupPrefix) || group.length <= this.tenantGroupPrefix.length)
         {
             throw new ReservedOperatorGroupError()
         }

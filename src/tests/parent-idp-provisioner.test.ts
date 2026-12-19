@@ -200,6 +200,28 @@ test('ensure-operator-group REFUSES the org-admin group (never created/touched t
     assert.deepEqual(client.ensuredGroups, [])
 })
 
+test('operator-group guard is an allow-list: a case-variant of the org-admin group is refused, not accepted as a new group', async () =>
+{
+    const client = new RecordingIdpAdminClient()
+    const provisioner = new ParentIdpProvisioner(client, HiveIdpZone, PublicIssuerBase, OperatorGroup, TenantGroupPrefix, undefined)
+    // `/Operators` is !== `/operators`, so an exact-string deny would let it through; an IdP that folds case could then
+    // resolve it to the org-admin group every tenant maps to `admin`. The prefix allow-list refuses it outright.
+    await assert.rejects(() => provisioner.EnsureOperatorGroup('c1', '/Operators'), (e: unknown) => e instanceof ReservedOperatorGroupError)
+    await assert.rejects(() => provisioner.AddOperatorToGroup('c1', 'e2e-op', '/OPERATORS'), (e: unknown) => e instanceof ReservedOperatorGroupError)
+    assert.deepEqual(client.ensuredGroups, [])
+    assert.deepEqual(client.addedMembers, [])
+})
+
+test('operator-group guard refuses any group outside the per-tenant prefix (only genuine per-tenant groups are manageable)', async () =>
+{
+    const client = new RecordingIdpAdminClient()
+    const provisioner = new ParentIdpProvisioner(client, HiveIdpZone, PublicIssuerBase, OperatorGroup, TenantGroupPrefix, undefined)
+    await assert.rejects(() => provisioner.EnsureOperatorGroup('c1', '/some-shared-group'), (e: unknown) => e instanceof ReservedOperatorGroupError)
+    // the bare prefix with no tenant id is not a per-tenant group either
+    await assert.rejects(() => provisioner.EnsureOperatorGroup('c1', TenantGroupPrefix), (e: unknown) => e instanceof ReservedOperatorGroupError)
+    assert.deepEqual(client.ensuredGroups, [])
+})
+
 test('seed-operator seeds the account into the org parent realm (no group touched)', async () =>
 {
     const client = new RecordingIdpAdminClient()
