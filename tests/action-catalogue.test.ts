@@ -33,7 +33,6 @@ class Fixture
     private static readonly HiveSetTagsId = 'platform.hive.set-tags'
     private static readonly EnvironmentSetTagsId = 'platform.environment.set-tags'
     private static readonly TenantCreateEphemeralId = 'platform.tenant.create-ephemeral'
-    private static readonly HiveCreateEphemeralId = 'platform.hive.create-ephemeral'
     private static readonly ProvisionEphemeralId = 'platform.provision.ephemeral'
     private static readonly TenantDeleteId = 'platform.tenant.delete'
     private static readonly HiveDeleteId = 'platform.hive.delete'
@@ -59,7 +58,6 @@ class Fixture
     public static get HiveSetTags(): string { return Fixture.HiveSetTagsId }
     public static get EnvironmentSetTags(): string { return Fixture.EnvironmentSetTagsId }
     public static get TenantCreateEphemeral(): string { return Fixture.TenantCreateEphemeralId }
-    public static get HiveCreateEphemeral(): string { return Fixture.HiveCreateEphemeralId }
     public static get ProvisionEphemeral(): string { return Fixture.ProvisionEphemeralId }
     public static get TenantDelete(): string { return Fixture.TenantDeleteId }
     public static get HiveDelete(): string { return Fixture.HiveDeleteId }
@@ -168,7 +166,7 @@ test('the object-tag-governed ops carry the Autonomous code ceiling (the tag-max
     const ceilingOf = (actionId: string): AutomationCeiling | undefined => catalogue.find(entry => entry.ActionId === actionId)?.Ceiling
     for (const id of [
         Fixture.RegisterLedger, Fixture.TenantSetTags, Fixture.HiveSetTags, Fixture.EnvironmentSetTags,
-        Fixture.TenantCreateEphemeral, Fixture.HiveCreateEphemeral, Fixture.ProvisionEphemeral,
+        Fixture.TenantCreateEphemeral, Fixture.ProvisionEphemeral,
         Fixture.TenantDelete, Fixture.HiveDelete,
     ])
     {

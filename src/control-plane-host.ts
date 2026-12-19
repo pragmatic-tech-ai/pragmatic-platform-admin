@@ -374,7 +374,6 @@ export class ControlPlaneHost
     // requested disposable set (temporary/teardown, never production), so an autonomous create can only ever make a
     // throwaway object, never a production one.
     private static readonly ActionTenantCreateEphemeral = 'platform.tenant.create-ephemeral'
-    private static readonly ActionHiveCreateEphemeral = 'platform.hive.create-ephemeral'
     private static readonly ActionProvisionEphemeral = 'platform.provision.ephemeral'
     private static readonly TenantPolicyArea = 'platform.tenant-policy.'
     private static readonly HivePolicyArea = 'platform.hive-policy.'
@@ -395,6 +394,8 @@ export class ControlPlaneHost
     // the hive (with its registry) under `hive`, and redaction is top-level, so the whole `hive` sub-object is masked.
     private static readonly BodyFieldRegistry = 'registry'
     private static readonly BodyFieldHive = 'hive'
+    private static readonly BodyFieldTenant = 'tenant'
+    private static readonly ExistingKey = 'existing'
     private static readonly EnvParam = 'env'
     private static readonly GraphParam = 'graph'
     // Set-tags body fields (object-tag ceilings, B-tag-2).
@@ -680,9 +681,10 @@ export class ControlPlaneHost
         read(C.RolloutsPath, ctx => this.HandleRollouts(ctx))
         read(C.FleetPath, ctx => ctx.WriteJson(C.StatusOk, this.BuildFleet()))
         // Sensitive: the `hive` sub-object carries registry.credentialRef (a sealed registry-credential reference); masked in the preview.
-        // An ephemeral provision (body `tags` a disposable-only set) runs Autonomous and the handler births the tenant and hive
-        // with exactly those tags; the normal provision (no/other tags) stays Supervised and births a production tenant.
-        write(HttpMethod.Post, C.ProvisionPath, C.ActionProvisionRun, AutomationCeiling.Supervised, ctx => this.HandleProvision(ctx), undefined, [C.BodyFieldHive], undefined, C.EphemeralCreateVariants(C.ActionProvisionEphemeral))
+        // An ephemeral provision (body `tags` a disposable-only set AND a NEW tenant) runs Autonomous and borns the tenant
+        // and hive with exactly those tags; the normal provision, and any provision onto an EXISTING tenant, stays
+        // Supervised — an autonomous caller must not attach a hive to an existing (possibly production) tenant.
+        write(HttpMethod.Post, C.ProvisionPath, C.ActionProvisionRun, AutomationCeiling.Supervised, ctx => this.HandleProvision(ctx), undefined, [C.BodyFieldHive], undefined, C.EphemeralProvisionVariants(C.ActionProvisionEphemeral))
         // Platform records.
         // Clients are read-only: the clients ledger owns them (operators never type commercial facts into the console).
         for (const resource of Object.values(PlatformResource))
@@ -695,12 +697,15 @@ export class ControlPlaneHost
                 const isTenant = resource === PlatformResource.Tenants
                 const createId = isTenant ? C.ActionTenantCreate : C.ActionHiveCreate
                 const deleteId = isTenant ? C.ActionTenantDelete : C.ActionHiveDelete
-                const createEphemeralId = isTenant ? C.ActionTenantCreateEphemeral : C.ActionHiveCreateEphemeral
                 // Hive create carries registry.credentialRef at top-level `registry`; a tenant create carries no secret.
                 const createSensitive = isTenant ? undefined : [C.BodyFieldRegistry]
-                // Create: Supervised by default (a production object); the ephemeral variant (disposable-only `tags`) is
-                // Autonomous and the handler births the object with exactly those tags (object-tag ceilings, B-tag-2).
-                write(HttpMethod.Post, collection, createId, AutomationCeiling.Supervised, ctx => this.HandleCreatePlatform(resource, ctx), undefined, createSensitive, undefined, C.EphemeralCreateVariants(createEphemeralId))
+                // Tenant create: Supervised by default (a production tenant); the ephemeral variant (disposable-only `tags`)
+                // is Autonomous and borns a NEW throwaway tenant. Hive create stays Supervised for a service principal: an
+                // autonomous caller must not attach a hive to an arbitrary (possibly production) tenant — the autonomous
+                // create path is an ephemeral provision of a new tenant, or the owner-ruled placement request. A hive is
+                // still born tagged when a request carries disposable `tags` (object-tag ceilings, B-tag-2).
+                const createVariants = isTenant ? C.EphemeralCreateVariants(C.ActionTenantCreateEphemeral) : undefined
+                write(HttpMethod.Post, collection, createId, AutomationCeiling.Supervised, ctx => this.HandleCreatePlatform(resource, ctx), undefined, createSensitive, undefined, createVariants)
                 // Delete is TagGovernance(Delete): Autonomous only on a teardown-tagged object, Supervised on production.
                 write(HttpMethod.Delete, collection + C.ItemSuffix, deleteId, AutomationCeiling.Autonomous, ctx => this.HandleDeletePlatform(resource, ctx), undefined, undefined, isTenant ? tenantDelete : hiveDelete)
             }
@@ -818,6 +823,27 @@ export class ControlPlaneHost
             ActionId: actionId,
             Ceiling: AutomationCeiling.Autonomous,
             Applies: (probe: ActionProbe) => probe.Body !== undefined && ControlPlaneHost.DisposableOnly(ControlPlaneHost.ParseObjectTags(probe.Body[ControlPlaneHost.TagsKey])),
+        }]
+    }
+
+    /** The ephemeral-provision variant: like EphemeralCreateVariants, but Autonomous only when the provision also borns a
+     *  NEW tenant (`tenant.existing` not true). A provision onto an existing tenant stays Supervised, so an autonomous
+     *  caller can never attach a disposable hive to an existing (possibly production) tenant — the autonomous create path
+     *  only ever makes a brand-new throwaway tenant and its hive (object-tag ceilings, B-tag-2). */
+    private static EphemeralProvisionVariants(actionId: string): readonly ActionVariant[]
+    {
+        return [{
+            ActionId: actionId,
+            Ceiling: AutomationCeiling.Autonomous,
+            Applies: (probe: ActionProbe) =>
+            {
+                if (probe.Body === undefined || !ControlPlaneHost.DisposableOnly(ControlPlaneHost.ParseObjectTags(probe.Body[ControlPlaneHost.TagsKey])))
+                {
+                    return false
+                }
+                const tenant = probe.Body[ControlPlaneHost.BodyFieldTenant]
+                return ControlPlaneHost.IsObject(tenant) && tenant[ControlPlaneHost.ExistingKey] !== true
+            },
         }]
     }
 
