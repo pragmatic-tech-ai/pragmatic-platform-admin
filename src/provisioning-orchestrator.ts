@@ -25,6 +25,11 @@ export type ProvisionInput = {
      *  passes a disposable-only set (temporary/teardown); absent or empty borns them untagged (production). Ignored for an
      *  existing tenant (its tags are not touched here). */
     tags?: readonly ObjectTag[]
+    /** An explicit parent-IdP seam for THIS provision only (per-call parent target), used in place of the orchestrator's own
+     *  configured one — for the org realm, the broker client, and the rollback of that broker client. The caller (the
+     *  control-plane host) has already checked the tenant is temporary+teardown-tagged and the target is not production;
+     *  absent, the configured seam (or none) applies exactly as before. */
+    parentIdp?: IParentIdpProvisioner
 }
 
 // The Owner's email and password are present only when a new tenant was created. The broker-client fields are present only
@@ -161,12 +166,13 @@ export class ProvisioningOrchestrator
     // Rollback.
     private async ProvisionParentLink(input: ProvisionInput, client: ClientRecord, completed: CompletedSteps): Promise<ProvisionSecrets>
     {
-        if (this.parentIdp === undefined || this.credentials === undefined || input.tenant.existing === true)
+        const parentIdp = input.parentIdp ?? this.parentIdp
+        if (parentIdp === undefined || this.credentials === undefined || input.tenant.existing === true)
         {
             return {}
         }
-        await this.parentIdp.EnsureOrgRealm(input.client.id, client.displayName)
-        const link = await this.parentIdp.Register(input.client.id, input.tenant.id, input.hive.id)
+        await parentIdp.EnsureOrgRealm(input.client.id, client.displayName)
+        const link = await parentIdp.Register(input.client.id, input.tenant.id, input.hive.id)
         completed.brokerClient = true
         // Seal the broker secret into the store and record the link on the tenant (the ref, never the secret). The hive reads
         // the secret later through a signed ParentLinkGrant; it never travels in this provision response.
@@ -230,9 +236,9 @@ export class ProvisioningOrchestrator
             const credentials = this.credentials
             await this.Compensate(ProvisioningOrchestrator.BrokerSecretPrefix + input.tenant.id, () => credentials.Delete(ProvisioningOrchestrator.BrokerSecretRefOf(input.tenant.id)), rolledBack, residue)
         }
-        if (completed.brokerClient && this.parentIdp !== undefined)
+        const parentIdp = input.parentIdp ?? this.parentIdp
+        if (completed.brokerClient && parentIdp !== undefined)
         {
-            const parentIdp = this.parentIdp
             await this.Compensate(ProvisioningOrchestrator.BrokerClientPrefix + input.tenant.id, () => parentIdp.Deregister(input.client.id, input.tenant.id), rolledBack, residue)
         }
         if (completed.tenant)

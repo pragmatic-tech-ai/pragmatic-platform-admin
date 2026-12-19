@@ -1,3 +1,12 @@
+/** The parent-IdP settings that do not depend on which parent is targeted (see ParentIdpSettings.SharedOf). */
+export interface ParentIdpSharedSettings
+{
+    HiveIdpZone: string
+    OperatorGroup: string
+    TenantGroupPrefix: string
+    GroupsClaim: string | undefined
+}
+
 /**
  * Where the control plane reaches the public/parent IdP's `/_admin` to register per-tenant broker clients at signup
  * (federated-parent IdP, tasks T-B2/T-B4/T-B5): the parent IdP's admin base URL (its mesh-only `/_admin` vhost), the file
@@ -61,19 +70,54 @@ export class ParentIdpSettings
         {
             throw new Error(ParentIdpSettings.PartialMessage)
         }
-        const hiveIdpZone = ParentIdpSettings.Read(env, ParentIdpSettings.HiveIdpZoneEnvVar) ?? ParentIdpSettings.DefaultHiveIdpZone
-        const publicIssuerBase = ParentIdpSettings.Read(env, ParentIdpSettings.PublicIssuerBaseEnvVar) ?? ParentIdpSettings.DefaultPublicIssuerBase
-        const operatorGroup = ParentIdpSettings.Read(env, ParentIdpSettings.OperatorGroupEnvVar) ?? ParentIdpSettings.DefaultOperatorGroup
-        const tenantGroupPrefix = ParentIdpSettings.Read(env, ParentIdpSettings.TenantGroupPrefixEnvVar) ?? ParentIdpSettings.DefaultTenantGroupPrefix
+        const shared = ParentIdpSettings.SharedOf(env)
         return new ParentIdpSettings(
             adminUrl,
             tokenFile,
             caFile,
-            hiveIdpZone,
-            publicIssuerBase,
-            operatorGroup,
-            tenantGroupPrefix,
-            ParentIdpSettings.Read(env, ParentIdpSettings.GroupsClaimEnvVar))
+            shared.HiveIdpZone,
+            ParentIdpSettings.PublicIssuerBaseOf(env),
+            shared.OperatorGroup,
+            shared.TenantGroupPrefix,
+            shared.GroupsClaim)
+    }
+
+    /**
+     * The target-independent settings (the hive IdP zone and the operator-group naming), read whether or not the control
+     * plane's own parent seam is on. A per-call parent target (an explicit admin URL, issuer base, CA and token supplied with
+     * one governed request) takes only these from the control plane's configuration, so provisioning against a supplied
+     * parent names its groups and builds its broker redirects exactly as against the configured one.
+     */
+    public static SharedOf(env: NodeJS.ProcessEnv): ParentIdpSharedSettings
+    {
+        return {
+            HiveIdpZone: ParentIdpSettings.Read(env, ParentIdpSettings.HiveIdpZoneEnvVar) ?? ParentIdpSettings.DefaultHiveIdpZone,
+            OperatorGroup: ParentIdpSettings.Read(env, ParentIdpSettings.OperatorGroupEnvVar) ?? ParentIdpSettings.DefaultOperatorGroup,
+            TenantGroupPrefix: ParentIdpSettings.Read(env, ParentIdpSettings.TenantGroupPrefixEnvVar) ?? ParentIdpSettings.DefaultTenantGroupPrefix,
+            GroupsClaim: ParentIdpSettings.Read(env, ParentIdpSettings.GroupsClaimEnvVar),
+        }
+    }
+
+    /**
+     * The URLs that locate the PRODUCTION parent IdP, whether or not the seam is on: the configured admin URL (even a
+     * partial configuration), the configured public issuer base, and the built-in default public issuer base. A per-call
+     * parent target is barred from every host these name (ParentTargetPolicy), so the override can never be pointed at the
+     * production parent however the control plane happens to be configured.
+     */
+    public static ProductionUrlsOf(env: NodeJS.ProcessEnv): readonly string[]
+    {
+        const urls = [ParentIdpSettings.DefaultPublicIssuerBase, ParentIdpSettings.PublicIssuerBaseOf(env)]
+        const adminUrl = ParentIdpSettings.Read(env, ParentIdpSettings.AdminUrlEnvVar)
+        if (adminUrl !== undefined)
+        {
+            urls.push(adminUrl)
+        }
+        return urls
+    }
+
+    private static PublicIssuerBaseOf(env: NodeJS.ProcessEnv): string
+    {
+        return ParentIdpSettings.Read(env, ParentIdpSettings.PublicIssuerBaseEnvVar) ?? ParentIdpSettings.DefaultPublicIssuerBase
     }
 
     private static Read(env: NodeJS.ProcessEnv, name: string): string | undefined

@@ -55,6 +55,7 @@ import type { PlatformEmailDomains } from './platform-email-domains.js'
 import { HiveConsoleSpecs } from './hive-console-spec.js'
 import { ProvisioningOrchestrator, ProvisionFailedError } from './provisioning-orchestrator.js'
 import { ReservedOperatorGroupError, type IParentIdpProvisioner, type ParentOperatorSeed } from './parent-idp-provisioner.js'
+import { ParentTarget, ParentTargetPolicy, type ParentIdpTargets } from './parent-idp-target.js'
 import type { PlatformDeploymentRegistry } from './platform-deployment-registry.js'
 import { ReleaseRefresher } from './release/release-refresher.js'
 import type { ReleaseRefreshResult } from './release/release-catalog.js'
@@ -237,6 +238,11 @@ export interface ControlPlaneHostOptions
      *  realm and registers a broker client at the parent (the broker client rolled back on failure); undefined (the default,
      *  until the seam's infra is deployed), provisioning touches the parent IdP not at all and behaves exactly as before. */
     ParentIdp?: IParentIdpProvisioner
+    /** The per-call parent-target seam: resolves an explicit parent target (admin URL, issuer base, CA, admin token) supplied
+     *  with a governed request — `platform.provision.run`, `platform.org-operators.seed` and `.teardown` — to a provisioner
+     *  used in place of ParentIdp for that one call. Accepted only for a temporary+teardown-tagged tenant and never for the
+     *  production parent (ParentTargetPolicy). Undefined, a request carrying a target answers 409. */
+    ParentTargets?: ParentIdpTargets
     /** The sealed secret store the parent-IdP seam keeps broker secrets in (T-B5); required alongside ParentIdp for a parent
      *  link to be persisted and delivered. Undefined with ParentIdp set means no link is persisted (the broker client is still
      *  registered and rolled back). */
@@ -414,6 +420,13 @@ export class ControlPlaneHost
     // Set-tags body fields (object-tag ceilings, B-tag-2).
     private static readonly TagsKey = 'tags'
     private static readonly ReasonKey = 'reason'
+    // Per-call parent target body fields. `parentTarget` ({ adminUrl, publicIssuerBase }) is shown to the approver;
+    // `parentTargetCredential` ({ adminToken, ca }) is masked in the approval preview.
+    private static readonly ParentTargetKey = 'parentTarget'
+    private static readonly ParentTargetCredentialKey = 'parentTargetCredential'
+    private static readonly TenantIdKey = 'tenantId'
+    /** A per-call parent target carries a PEM CA, so those routes take more than the default 4 KiB body. */
+    private static readonly ParentTargetBodyBytes = 32768
     // Messages.
     private static readonly UnauthenticatedMessage = 'Authentication required'
     private static readonly OperatorEmailMessage = 'email (non-empty string) is required'
@@ -466,6 +479,12 @@ export class ControlPlaneHost
     private static readonly ReleasesNotConfiguredMessage = 'The release registry is not configured.'
     private static readonly ParentIdpNotConfiguredMessage = 'The federated-parent IdP seam is not configured.'
     private static readonly ReservedOperatorGroupMessage = 'The org-admin operator group cannot be managed through this action.'
+    private static readonly ParentTargetUnavailableMessage = 'A per-call parent target is not available on this control plane.'
+    private static readonly ParentTargetInvalidMessage = 'parentTarget (adminUrl and publicIssuerBase, https URLs without credentials, query or fragment) and parentTargetCredential (adminToken, and ca as a PEM certificate) must be given together'
+    private static readonly ParentTargetNewTenantMessage = 'a per-call parent target applies only to a new tenant (tenant.existing must not be true)'
+    private static readonly ParentTargetTenantIdMessage = 'tenantId (non-empty string) is required with a per-call parent target'
+    private static readonly ParentTargetTagsMessage = 'a per-call parent target is accepted only for a tenant tagged both temporary and teardown (and not production)'
+    private static readonly ParentTargetProductionMessage = 'a per-call parent target cannot name the production parent IdP'
     private static readonly ParentIdpFailedMessage = 'The federated-parent IdP rejected or could not complete the request.'
     private static readonly OrgOperatorSeedFieldsMessage = 'email (valid), principalId (non-empty), displayName (non-empty) and group (a /-rooted path) are required; password, when given, must be at least ' + ControlPlaneHost.MinOperatorPasswordLength + ' characters'
     private static readonly OrgOperatorTeardownFieldsMessage = 'at least one of group (a /-rooted path) or principals (a non-empty array of principal ids) is required'
@@ -704,11 +723,14 @@ export class ControlPlaneHost
         // An ephemeral provision (body `tags` a disposable-only set AND a NEW tenant) runs Autonomous and borns the tenant
         // and hive with exactly those tags; the normal provision, and any provision onto an EXISTING tenant, stays
         // Supervised — an autonomous caller must not attach a hive to an existing (possibly production) tenant.
-        write(HttpMethod.Post, C.ProvisionPath, C.ActionProvisionRun, AutomationCeiling.Supervised, ctx => this.HandleProvision(ctx), undefined, [C.BodyFieldHive], undefined, C.EphemeralProvisionVariants(C.ActionProvisionEphemeral))
+        write(HttpMethod.Post, C.ProvisionPath, C.ActionProvisionRun, AutomationCeiling.Supervised, ctx => this.HandleProvision(ctx), C.ParentTargetBodyBytes, [C.BodyFieldHive, C.ParentTargetCredentialKey], undefined, C.EphemeralProvisionVariants(C.ActionProvisionEphemeral))
         // Federated-parent IdP operators (always mounted so the catalogue is stable; the handler answers 409 when the seam is
         // off). Seed's `password` is masked in the audit preview. Both refuse the org-admin group in ParentIdpProvisioner.
-        write(HttpMethod.Post, C.OrgOperatorsPath, C.ActionOrgOperatorsSeed, AutomationCeiling.Supervised, ctx => this.HandleSeedOrgOperator(ctx), undefined, [C.BodyFieldPassword])
-        write(HttpMethod.Post, C.OrgOperatorsTeardownPath, C.ActionOrgOperatorsTeardown, AutomationCeiling.Supervised, ctx => this.HandleTeardownOrgOperator(ctx))
+        // All three accept an explicit per-call parent target (`parentTarget` + `parentTargetCredential`, the credential
+        // masked in the preview) for a temporary+teardown tenant only; a request carrying one never takes the ephemeral
+        // Autonomous variant, so it is always Supervised.
+        write(HttpMethod.Post, C.OrgOperatorsPath, C.ActionOrgOperatorsSeed, AutomationCeiling.Supervised, ctx => this.HandleSeedOrgOperator(ctx), C.ParentTargetBodyBytes, [C.BodyFieldPassword, C.ParentTargetCredentialKey])
+        write(HttpMethod.Post, C.OrgOperatorsTeardownPath, C.ActionOrgOperatorsTeardown, AutomationCeiling.Supervised, ctx => this.HandleTeardownOrgOperator(ctx), C.ParentTargetBodyBytes, [C.ParentTargetCredentialKey])
         // Platform records.
         // Clients are read-only: the clients ledger owns them (operators never type commercial facts into the console).
         for (const resource of Object.values(PlatformResource))
@@ -862,6 +884,11 @@ export class ControlPlaneHost
             Applies: (probe: ActionProbe) =>
             {
                 if (probe.Body === undefined || !ControlPlaneHost.DisposableOnly(ControlPlaneHost.ParseObjectTags(probe.Body[ControlPlaneHost.TagsKey])))
+                {
+                    return false
+                }
+                // A supplied parent target is Supervised for now: the autonomous path always uses the control plane's own parent.
+                if (ControlPlaneHost.ParentTargetRequested(probe.Body))
                 {
                     return false
                 }
@@ -2336,6 +2363,22 @@ export class ControlPlaneHost
         {
             return
         }
+        // A per-call parent target: only for a NEW tenant born temporary+teardown by this very request, so it can only ever
+        // provision a throwaway tenant against the supplied parent, never attach to an existing (possibly production) one.
+        let parentIdp: IParentIdpProvisioner | undefined
+        if (C.ParentTargetRequested(body))
+        {
+            if (existingTenant)
+            {
+                ctx.WriteJson(C.StatusBadRequest, { error: C.ParentTargetNewTenantMessage })
+                return
+            }
+            parentIdp = this.ResolveParentTarget(ctx, body, bornTags)
+            if (parentIdp === undefined)
+            {
+                return
+            }
+        }
         try
         {
             const result = await this.orchestrator.Provision({
@@ -2346,6 +2389,7 @@ export class ControlPlaneHost
                 hive: { id: hive.id as string, displayName: hive.displayName, cluster, registry, trustRootRef: hive.trustRootRef as string | undefined },
                 createdBy: ControlPlaneHost.OperatorKeyOf(ctx),
                 tags: bornTags,
+                ...(parentIdp === undefined ? {} : { parentIdp }),
             })
             // The one-time secrets (the Owner password only for a new tenant) are revealed exactly once here; never logged or stored.
             CacheControl.NoStore(ctx.Response)
@@ -2367,13 +2411,6 @@ export class ControlPlaneHost
     private async HandleSeedOrgOperator(ctx: RequestContext): Promise<void>
     {
         const C = ControlPlaneHost
-        const parentIdp = this.options.ParentIdp
-        if (parentIdp === undefined)
-        {
-            JsonApi.Drain(ctx.Request)
-            ctx.WriteJson(C.StatusConflict, { error: C.ParentIdpNotConfiguredMessage })
-            return
-        }
         const body = await this.ReadJsonObject(ctx)
         if (body === undefined)
         {
@@ -2386,6 +2423,11 @@ export class ControlPlaneHost
             || (body.password !== undefined && (typeof body.password !== 'string' || body.password.length < C.MinOperatorPasswordLength)))
         {
             ctx.WriteJson(C.StatusBadRequest, { error: C.OrgOperatorSeedFieldsMessage })
+            return
+        }
+        const parentIdp = this.OrgOperatorParentIdp(ctx, body, clientId)
+        if (parentIdp === undefined)
+        {
             return
         }
         const password = typeof body.password === 'string' ? body.password : C.MintOperatorPassword()
@@ -2408,13 +2450,6 @@ export class ControlPlaneHost
     private async HandleTeardownOrgOperator(ctx: RequestContext): Promise<void>
     {
         const C = ControlPlaneHost
-        const parentIdp = this.options.ParentIdp
-        if (parentIdp === undefined)
-        {
-            JsonApi.Drain(ctx.Request)
-            ctx.WriteJson(C.StatusConflict, { error: C.ParentIdpNotConfiguredMessage })
-            return
-        }
         const body = await this.ReadJsonObject(ctx)
         if (body === undefined)
         {
@@ -2426,6 +2461,11 @@ export class ControlPlaneHost
         if (group === null || principals === null || (group === undefined && principals.length === 0))
         {
             ctx.WriteJson(C.StatusBadRequest, { error: C.OrgOperatorTeardownFieldsMessage })
+            return
+        }
+        const parentIdp = this.OrgOperatorParentIdp(ctx, body, clientId)
+        if (parentIdp === undefined)
+        {
             return
         }
         await this.WithParentIdp(ctx, async () =>
@@ -2440,6 +2480,79 @@ export class ControlPlaneHost
             }
             ctx.WriteJson(C.StatusOk, { clientId, disabled: principals, removedGroup: group ?? null })
         })
+    }
+
+    /**
+     * The parent IdP an org-operator action (seed / teardown) acts on. With a per-call parent target in the body, the
+     * supplied parent — for the tenant named by `tenantId`, which must belong to this client and be temporary+teardown
+     * tagged (so the override can only ever manage a throwaway tenant's operators); otherwise the control plane's own
+     * configured parent (409 when that seam is off). undefined when an error response has been written.
+     */
+    private OrgOperatorParentIdp(ctx: RequestContext, body: Record<string, unknown>, clientId: string): IParentIdpProvisioner | undefined
+    {
+        const C = ControlPlaneHost
+        if (!C.ParentTargetRequested(body))
+        {
+            if (this.options.ParentIdp === undefined)
+            {
+                ctx.WriteJson(C.StatusConflict, { error: C.ParentIdpNotConfiguredMessage })
+            }
+            return this.options.ParentIdp
+        }
+        if (!C.NonEmpty(body[C.TenantIdKey]))
+        {
+            ctx.WriteJson(C.StatusBadRequest, { error: C.ParentTargetTenantIdMessage })
+            return undefined
+        }
+        const tenant = this.options.Directory.GetTenant(body[C.TenantIdKey] as string)
+        if (tenant === undefined)
+        {
+            ctx.WriteJson(C.StatusNotFound, { error: C.NotFoundMessage })
+            return undefined
+        }
+        // A tenant of another client is refused with the same answer as an untagged one: the override reaches only this
+        // client's own throwaway tenant.
+        const tags = tenant.clientId === clientId ? tenant.tags : undefined
+        return this.ResolveParentTarget(ctx, body, tags)
+    }
+
+    /** Whether a request body carries a per-call parent target (either part): the request is then handled as an override. */
+    private static ParentTargetRequested(body: Record<string, unknown>): boolean
+    {
+        return ControlPlaneHost.ParentTargetKey in body || ControlPlaneHost.ParentTargetCredentialKey in body
+    }
+
+    /**
+     * The provisioner for a request's per-call parent target, or undefined with the error response written: 409 when the
+     * control plane has no targets seam, 400 for a malformed target, 403 when the tenant (its `tags`) is not both temporary
+     * and teardown, or when the target names the production parent. The target and its credential never appear in a response.
+     */
+    private ResolveParentTarget(ctx: RequestContext, body: Record<string, unknown>, tags: readonly ObjectTag[] | undefined): IParentIdpProvisioner | undefined
+    {
+        const C = ControlPlaneHost
+        const targets = this.options.ParentTargets
+        if (targets === undefined)
+        {
+            ctx.WriteJson(C.StatusConflict, { error: C.ParentTargetUnavailableMessage })
+            return undefined
+        }
+        const target = ParentTarget.Parse(body[C.ParentTargetKey], body[C.ParentTargetCredentialKey])
+        if (target === undefined)
+        {
+            ctx.WriteJson(C.StatusBadRequest, { error: C.ParentTargetInvalidMessage })
+            return undefined
+        }
+        if (!ParentTargetPolicy.AllowsTags(tags))
+        {
+            ctx.WriteJson(C.StatusForbidden, { error: C.ParentTargetTagsMessage })
+            return undefined
+        }
+        if (targets.Policy.IsProduction(target))
+        {
+            ctx.WriteJson(C.StatusForbidden, { error: C.ParentTargetProductionMessage })
+            return undefined
+        }
+        return targets.Provisioner(target)
     }
 
     /** Runs a parent-IdP operation, mapping its failures: the reserved-group guard to 403, any parent IdP admin/transport

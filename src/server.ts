@@ -92,6 +92,7 @@ import { IdpRegistry } from './idp-registry.js'
 import { IdpService } from './idp-service.js'
 import { TenantProvisioningService } from './tenant-provisioning-service.js'
 import { ParentIdpSettings } from './parent-idp-settings.js'
+import { ParentIdpTargets } from './parent-idp-target.js'
 import { ParentIdpProvisioner, type IParentIdpProvisioner } from './parent-idp-provisioner.js'
 import { PlatformParentLinks } from './parent-link/parent-links.js'
 import { AuditTrail, AutomationGate, OidcRelyingParty } from '@pragmatic-tech-ai/pragmatic-app-host'
@@ -425,6 +426,8 @@ export class ControlPlaneServer
             Intents: new OperatorIntentRoutes(intentPublisher, intents, deployments), Registry: new RegistryOperatorRoutes(directory),
             Ledger: ledgerTenants,
             ParentIdp: parentIdp,
+            // The per-call parent target (a throwaway parent supplied with one governed request, temporary+teardown tenants only).
+            ParentTargets: ParentIdpTargets.FromEnvironment(process.env),
             Credentials: sealed,
             EnvironmentTags: environmentTags,
         })
