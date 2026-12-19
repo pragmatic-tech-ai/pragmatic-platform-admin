@@ -159,7 +159,7 @@ export class ProvisioningOrchestrator
             return {}
         }
         await this.parentIdp.EnsureOrgRealm(input.client.id, client.displayName)
-        const link = await this.parentIdp.Register(input.tenant.id, input.hive.id)
+        const link = await this.parentIdp.Register(input.client.id, input.tenant.id, input.hive.id)
         completed.brokerClient = true
         // Seal the broker secret into the store and record the link on the tenant (the ref, never the secret). The hive reads
         // the secret later through a signed ParentLinkGrant; it never travels in this provision response.
@@ -226,7 +226,7 @@ export class ProvisioningOrchestrator
         if (completed.brokerClient && this.parentIdp !== undefined)
         {
             const parentIdp = this.parentIdp
-            await this.Compensate(ProvisioningOrchestrator.BrokerClientPrefix + input.tenant.id, () => parentIdp.Deregister(input.tenant.id), rolledBack, residue)
+            await this.Compensate(ProvisioningOrchestrator.BrokerClientPrefix + input.tenant.id, () => parentIdp.Deregister(input.client.id, input.tenant.id), rolledBack, residue)
         }
         if (completed.tenant)
         {

@@ -56,7 +56,7 @@ class FakeBroker implements IParentIdpProvisioner
         this.ensured.push({ clientId, displayName })
     }
 
-    public async Register(tenantId: string, hiveId: string): Promise<ParentLinkProvision>
+    public async Register(_clientId: string, tenantId: string, hiveId: string): Promise<ParentLinkProvision>
     {
         if (this.failRegister)
         {
@@ -73,7 +73,7 @@ class FakeBroker implements IParentIdpProvisioner
         }
     }
 
-    public async Deregister(tenantId: string): Promise<void>
+    public async Deregister(_clientId: string, tenantId: string): Promise<void>
     {
         this.deregistered.push(tenantId)
     }
