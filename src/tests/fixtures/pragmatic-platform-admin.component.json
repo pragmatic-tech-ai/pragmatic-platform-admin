@@ -326,7 +326,15 @@
           "required": false,
           "secret": false,
           "default": "/operators",
-          "description": "PRAGMATIC_ADMIN_PARENT_IDP_OPERATOR_GROUP: The parent-realm group whose members map to the tenant operator role, delivered to the hive in the parent link (default `/operators`)."
+          "description": "PRAGMATIC_ADMIN_PARENT_IDP_OPERATOR_GROUP: The org-admin parent-realm group whose members map to the operator role on EVERY tenant of the org, delivered to the hive in the parent link (default `/operators`)."
+        },
+        {
+          "name": "tenantGroupPrefix",
+          "type": "string",
+          "required": false,
+          "secret": false,
+          "default": "/tenant-admins/",
+          "description": "PRAGMATIC_ADMIN_PARENT_IDP_TENANT_GROUP_PREFIX: The prefix of each tenant's own per-tenant admin group (`<prefix><tenantId>`), mapped to the operator role only by that tenant's realm (two-tier model; default `/tenant-admins/`)."
         },
         {
           "name": "groupsClaim",

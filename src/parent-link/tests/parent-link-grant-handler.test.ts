@@ -28,7 +28,7 @@ class LinkCases
         const credentials = new FakeCredentials()
         credentials.entries.set(SecretRef, Buffer.from(Secret, 'utf8'))
         await world.Directory.SetTenantParentLink(HiveChannelWorld.TenantA, {
-            parentIssuer: Issuer, brokerClientId: 'broker-acme', brokerSecretRef: SecretRef, operatorGroup: '/operators'
+            parentIssuer: Issuer, brokerClientId: 'broker-acme', brokerSecretRef: SecretRef, operatorGroups: ['/operators']
         })
         return LinkCases.With(world, new PlatformParentLinks(world.Directory, credentials))
     }
@@ -66,7 +66,7 @@ describe('ParentLinkGrantHandler', () =>
         assert.equal(grant.Issuer, Issuer)
         assert.equal(grant.ClientId, 'broker-acme')
         assert.equal(grant.ClientSecret, Secret)
-        assert.equal(grant.Group, '/operators')
+        assert.deepEqual([...grant.Groups], ['/operators'])
         assert.equal(grant.GroupsClaim, null)
         assert.equal(grant.ExpiresAt.getTime() - grant.IssuedAt.getTime(), 24 * 3_600_000)
     })
@@ -85,7 +85,7 @@ describe('ParentLinkGrantHandler', () =>
         assert.equal(await LinkCases.Ask(Hive), null)
         credentials.entries.set(SecretRef, Buffer.from(Secret, 'utf8'))
         await world.Directory.SetTenantParentLink(HiveChannelWorld.TenantA, {
-            parentIssuer: Issuer, brokerClientId: 'broker-acme', brokerSecretRef: SecretRef, operatorGroup: '/operators'
+            parentIssuer: Issuer, brokerClientId: 'broker-acme', brokerSecretRef: SecretRef, operatorGroups: ['/operators']
         })
         assert.ok(await LinkCases.Ask(Hive) !== null)
     })

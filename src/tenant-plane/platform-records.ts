@@ -54,7 +54,8 @@ export type TenantRecord = {
     parentIssuer?: string
     brokerClientId?: string
     brokerSecretRef?: string
-    operatorGroup?: string
+    /** The parent operator groups that map to the tenant `admin` role: the org-admin group (every tenant maps it) plus this tenant's own per-tenant admin group (two-tier). Non-empty when set. */
+    operatorGroups?: string[]
     operatorGroupsClaim?: string
     /** The automation tags on this tenant (object-tag ceilings, B-tag-2). A predefined set (ObjectTag); untagged reads as
      *  production (the supervised floor). The gate folds these into the effective level for a tag-governed action on the
@@ -67,7 +68,8 @@ export type TenantParentLink = {
     parentIssuer: string
     brokerClientId: string
     brokerSecretRef: string
-    operatorGroup: string
+    /** The org-admin group and this tenant's per-tenant admin group (two-tier); at least one. */
+    operatorGroups: string[]
     operatorGroupsClaim?: string
 }
 

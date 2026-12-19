@@ -340,7 +340,7 @@ export class PlatformDirectory implements ITenantRecordSource
         {
             throw new UnknownTenantError(tenantId)
         }
-        const { parentIssuer: _issuer, brokerClientId: _clientId, brokerSecretRef: _secretRef, operatorGroup: _group, operatorGroupsClaim: _claim, ...rest } = tenant
+        const { parentIssuer: _issuer, brokerClientId: _clientId, brokerSecretRef: _secretRef, operatorGroups: _groups, operatorGroupsClaim: _claim, ...rest } = tenant
         const updated: TenantRecord = link === undefined
             ? rest
             : {
@@ -348,7 +348,7 @@ export class PlatformDirectory implements ITenantRecordSource
                 parentIssuer: link.parentIssuer,
                 brokerClientId: link.brokerClientId,
                 brokerSecretRef: link.brokerSecretRef,
-                operatorGroup: link.operatorGroup,
+                operatorGroups: [...link.operatorGroups],
                 ...(link.operatorGroupsClaim === undefined ? {} : { operatorGroupsClaim: link.operatorGroupsClaim })
             }
         await this.tenants.Put(updated)

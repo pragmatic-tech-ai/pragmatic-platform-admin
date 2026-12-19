@@ -594,7 +594,7 @@ export class ControlPlaneServer
         const adminToken = readFileSync(settings.AdminTokenFile, ControlPlaneServer.Utf8).replace(ControlPlaneServer.TrailingNewline, '')
         const ca = readFileSync(settings.CaFile)
         const client = new IdpAdminClient({ baseUrl: settings.AdminUrl, adminToken, ca })
-        return new ParentIdpProvisioner(client, settings.HiveIdpZone, settings.PublicIssuerBase, settings.OperatorGroup, settings.GroupsClaim)
+        return new ParentIdpProvisioner(client, settings.HiveIdpZone, settings.PublicIssuerBase, settings.OperatorGroup, settings.TenantGroupPrefix, settings.GroupsClaim)
     }
 
     /** Pure: splits a comma-separated host list, trimming blanks and dropping empties. */

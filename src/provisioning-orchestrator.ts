@@ -177,7 +177,7 @@ export class ProvisioningOrchestrator
             parentIssuer: link.issuer,
             brokerClientId: link.clientId,
             brokerSecretRef: secretRef,
-            operatorGroup: link.group,
+            operatorGroups: link.groups,
             operatorGroupsClaim: link.groupsClaim
         })
         return { brokerClientId: link.clientId, brokerRedirectUri: link.redirectUri }
