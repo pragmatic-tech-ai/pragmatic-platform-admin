@@ -434,6 +434,33 @@ test('a failure after a successful broker registration (CreateHive) deregisters 
     f.AssertStoresEmpty()
 })
 
+test('a per-call parent (input.parentIdp) is used in place of the configured seam, and only it', async () =>
+{
+    const configured = new FakeBroker()
+    const supplied = new FakeBroker()
+    const f = await OrchestratorFixture.Create(configured)
+    const result = await f.orchestrator.Provision({ ...OrchestratorFixture.Input(), parentIdp: supplied })
+    assert.deepEqual(supplied.ensured, [{ clientId: 'c1', displayName: 'Existing' }])
+    assert.deepEqual(supplied.registered, ['t1'])
+    assert.deepEqual(configured.ensured, [])
+    assert.deepEqual(configured.registered, [])
+    assert.equal(result.secrets.brokerClientId, 'broker-t1')
+    assert.equal(f.credentials?.entries.get(ProvisioningOrchestrator.BrokerSecretRefOf('t1'))?.toString('utf8'), FakeBroker.Secret)
+})
+
+test('a per-call parent works with no configured seam, and rolls the broker client back at the supplied parent only', async () =>
+{
+    const supplied = new FakeBroker()
+    const f = await OrchestratorFixture.Create(new FakeBroker())
+    // Rebuild without a configured parent but with the sealed store, as a control plane with the seam off would have it.
+    f.orchestrator = new ProvisioningOrchestrator(f.directory, f.provisioning.AsService(), TestEntitlements.Gate(f.directory, f.statements), undefined, f.credentials)
+    f.directory.FailCreateHive = true
+    await assert.rejects(() => f.orchestrator.Provision({ ...OrchestratorFixture.Input(), parentIdp: supplied }), (e: unknown) => e instanceof ProvisionFailedError)
+    assert.deepEqual(supplied.registered, ['t1'])
+    assert.deepEqual(supplied.deregistered, ['t1'], 'the rollback deregisters at the supplied parent')
+    f.AssertStoresEmpty()
+})
+
 test('a failing broker Deregister during rollback is reported in residue, not rolledBack', async () =>
 {
     const broker = new class extends FakeBroker

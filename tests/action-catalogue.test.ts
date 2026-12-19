@@ -39,6 +39,8 @@ class Fixture
     private static readonly OrgOperatorsSeedId = 'platform.org-operators.seed'
     private static readonly OrgOperatorsTeardownId = 'platform.org-operators.teardown'
     private static readonly MutationPathPattern = '/api/operators/:mutation'
+    private static readonly ProvisionPathPattern = '/api/provision'
+    private static readonly ProvisionRunId = 'platform.provision.run'
     private static readonly MutationParam = 'mutation'
     /** Each :mutation value and the per-mutation variant id it resolves to (all None). */
     public static readonly MutationVariants: ReadonlyArray<readonly [string, string]> = [
@@ -61,6 +63,7 @@ class Fixture
     public static get EnvironmentSetTags(): string { return Fixture.EnvironmentSetTagsId }
     public static get TenantCreateEphemeral(): string { return Fixture.TenantCreateEphemeralId }
     public static get ProvisionEphemeral(): string { return Fixture.ProvisionEphemeralId }
+    public static get ProvisionRun(): string { return Fixture.ProvisionRunId }
     public static get TenantDelete(): string { return Fixture.TenantDeleteId }
     public static get HiveDelete(): string { return Fixture.HiveDeleteId }
     public static get OrgOperatorsSeed(): string { return Fixture.OrgOperatorsSeedId }
@@ -72,6 +75,19 @@ class Fixture
         const route = (await Fixture.Host()).Routes().All().find(r => r.Definition.Method === HttpMethod.Post && r.Definition.Pattern === Fixture.MutationPathPattern)
         assert.ok(route !== undefined, 'the operators mutation route is declared')
         return route
+    }
+
+    /** The POST /api/provision route, for Resolve over a probe carrying a body. */
+    public static async ProvisionRoute(): Promise<Route>
+    {
+        const route = (await Fixture.Host()).Routes().All().find(r => r.Definition.Method === HttpMethod.Post && r.Definition.Pattern === Fixture.ProvisionPathPattern)
+        assert.ok(route !== undefined, 'the provision route is declared')
+        return route
+    }
+
+    public static BodyProbe(body: Record<string, unknown>): ActionProbe
+    {
+        return { Params: new Map(), Body: body }
     }
 
     public static Probe(mutation: string): ActionProbe
@@ -222,4 +238,14 @@ test('the role→action projection names operator.full as a projectable applicat
     const set = sets.find(s => s.Role.Equals(operatorFull))
     assert.ok(set !== undefined, 'operator.full is enumerated as an application role')
     assert.ok(set.Actions.includes(Fixture.MutateId), 'operator.full reaches platform.operators.mutate')
+})
+
+test('an ephemeral provision is Autonomous, but one carrying a per-call parent target always resolves to the Supervised provision.run', async () =>
+{
+    const route = await Fixture.ProvisionRoute()
+    const ephemeral = { client: { existing: true, id: 'acme' }, tenant: { id: 't1' }, tags: ['temporary', 'teardown'] }
+    assert.equal(RouteCatalogue.Resolve(route, Fixture.BodyProbe(ephemeral)).ActionId, Fixture.ProvisionEphemeral, 'the ephemeral variant applies without a parent target')
+    const withTarget = { ...ephemeral, parentTarget: { adminUrl: 'https://p.test', publicIssuerBase: 'https://p.test' }, parentTargetCredential: { adminToken: 't', ca: 'pem' } }
+    assert.equal(RouteCatalogue.Resolve(route, Fixture.BodyProbe(withTarget)).ActionId, Fixture.ProvisionRun, 'a parent target never takes the autonomous variant')
+    assert.equal(RouteCatalogue.Resolve(route, Fixture.BodyProbe({ ...ephemeral, parentTargetCredential: {} })).ActionId, Fixture.ProvisionRun, 'even a bare credential part keeps it Supervised')
 })
