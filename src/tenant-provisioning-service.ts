@@ -2,9 +2,11 @@ import { randomBytes } from 'node:crypto';
 import { IdpAdminError, IdpAdminTransportError, type IdpAdminClient, type IIdpService, type TenantRecord, type TenantAccountIndex, TenantOwner, type IOwnerSessionRevoker } from './tenant-plane/index.js';
 import type { IdpConnection } from './idp-service.js';
 import { UnknownTenantError, type PlatformDirectory } from './platform-directory.js';
+import type { ObjectTag } from '@pragmatic-tech-ai/pragmatic-app-host';
 
-/** `createdBy`: who asked (`operator:<email>` for an operator; recorded on the tenant). */
-export type TenantProvisionInput = { id: string; clientId: string; displayName: string; ownerEmail: string; createdBy?: string };
+/** `createdBy`: who asked (`operator:<email>` for an operator; recorded on the tenant). `tags`: automation tags to born the
+ *  tenant with (object-tag ceilings, B-tag-2); the ephemeral provision path passes a disposable-only set. */
+export type TenantProvisionInput = { id: string; clientId: string; displayName: string; ownerEmail: string; createdBy?: string; tags?: readonly ObjectTag[] };
 
 /** The created tenant, and the Owner's one-time password when the platform seeded one (only when the platform seeds the IdP). */
 export type TenantProvisionResult = { record: TenantRecord; ownerPassword?: string };
@@ -172,7 +174,8 @@ export class TenantProvisioningService
             idpBaseUrl: conn.baseUrl,
             idpCaRef: conn.caDir,
             idpAdminTokenRef: conn.adminTokenRef,
-            createdBy: input.createdBy
+            createdBy: input.createdBy,
+            tags: input.tags
         });
         await this.IndexOwner(record);
         return { record, ownerPassword };
@@ -188,6 +191,7 @@ export class TenantProvisioningService
             ownerEmail: input.ownerEmail,
             ownerPrincipalId: TenantProvisioningService.OwnerPrincipalId,
             createdBy: input.createdBy,
+            tags: input.tags,
         });
         await this.IndexOwner(record);
         return record;

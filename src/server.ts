@@ -12,7 +12,7 @@ import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { mkdir, rename, writeFile } from 'node:fs/promises'
 import { isIP } from 'node:net'
 import { dirname, join, resolve } from 'node:path'
-import { TenantAccountIndex, UserSeeder, type IEnvironmentService, HiveOrchestratorFactory, ManifestRegistry, AdoptionLedgerRegistry, ConsoleFingerprintKeys, type ITenantEmailDomains, EnvironmentPlacement, BundleBuilderAdapter, UserSeederAdapter, EnvironmentRuntimeResolver, InClusterEnvironmentRuntime, EnvironmentRegistry, EnvironmentService, GraphService, NetPortProbe, PortAllocator, type IIdpService, IdpAdminClient, TenantSessions, TenantPrincipalSessions, MasterKeyFile } from './tenant-plane/index.js'
+import { TenantAccountIndex, UserSeeder, type IEnvironmentService, HiveOrchestratorFactory, ManifestRegistry, AdoptionLedgerRegistry, ConsoleFingerprintKeys, type ITenantEmailDomains, EnvironmentPlacement, BundleBuilderAdapter, UserSeederAdapter, EnvironmentRuntimeResolver, InClusterEnvironmentRuntime, EnvironmentRegistry, EnvironmentTagStore, EnvironmentService, GraphService, NetPortProbe, PortAllocator, type IIdpService, IdpAdminClient, TenantSessions, TenantPrincipalSessions, MasterKeyFile } from './tenant-plane/index.js'
 import { SealedSecretStore } from './sealed-secret-store.js'
 import { LocalDesktopDiscoveryBackend } from './desktop-discovery-backend.js'
 import { DesktopDiscoveryEndpoint } from '@pragmatic-tech-ai/pragmatic-platform-link'
@@ -70,6 +70,7 @@ import { PlatformDeploymentRegistry } from './platform-deployment-registry.js'
 import { ClientRegistry } from './client-registry.js'
 import { HiveRegistry } from './hive-registry.js'
 import { PlatformDirectory } from './platform-directory.js'
+import { PlatformObjectTagSource } from './platform-object-tag-source.js'
 import { TenantRegistry } from './tenant-registry.js'
 import { ReleaseApp, FileKeyStore, type IKeyStore, type IImageSigner, type IImageDigest, ImageSigner, type ISignatureStore } from '@pragmatic-tech-ai/pragmatic-release-toolkit'
 import { KeyStores } from './key-stores.js'
@@ -244,7 +245,8 @@ export class ControlPlaneServer
         // service session can exist, so it simply never fires. Its policy + approval stores are this console's own database.
         // A queued approval carries its console link (<publicUrl>/?approval=<id>, when operator sign-in names the public URL)
         // and, with approval email on, mails the configured recipients after the 202 (best effort, never the request's fate).
-        const automation = new AutomationGate(await database.AutomationPolicies(), await database.Approvals(), undefined, approvalMail.GateOptions(operatorOidc?.PublicUrl))
+        // The gate is built just below, after the directory and environment registry exist: it also reads a target object's
+        // automation tags (object-tag ceilings, B-tag-2) through PlatformObjectTagSource, which those two back.
         const masterKey = MasterKeyFile.Load(opts.masterKeyFile)
         const signatures = await database.Signatures()
         // Secrets sealed under the master key: console keys, the dev CA, and the hosted clusters' credentials (C5.1), which the
@@ -268,6 +270,16 @@ export class ControlPlaneServer
             new HiveRegistry(await database.Map(PlatformAdminRegistry.Hives)),
             registry)
         await directory.Load()
+        // The gate's object-tag source (B-tag-2): a tag-governed action's effective level is folded with its target
+        // object's tags, read here (tenant/hive from the directory, environment from its registry). An untagged or unknown
+        // object reads as production, so tags only ever lower autonomy below the code ceiling and never above it.
+        const environmentTags = new EnvironmentTagStore(registry)
+        const objectTags = new PlatformObjectTagSource(directory, environmentTags)
+        const automation = new AutomationGate(
+            await database.AutomationPolicies(),
+            await database.Approvals(),
+            undefined,
+            { ...approvalMail.GateOptions(operatorOidc?.PublicUrl), TagSource: objectTags })
         // The ledger's entitlement statements (newest per client); opening re-projects them onto the client records.
         const entitlements = await SqlEntitlementSink.Open(database, new ClientProjection(clients))
         // The deployment registry the agent channel serves (through the edge) is built over the manifest signer, which needs
@@ -414,6 +426,7 @@ export class ControlPlaneServer
             Ledger: ledgerTenants,
             ParentIdp: parentIdp,
             Credentials: sealed,
+            EnvironmentTags: environmentTags,
         })
         const port = ControlPlaneServer.ResolvePort(process.env[ControlPlaneServer.PortEnvVar])
         // The channel URL derived above points hive bundles at the edge; the console answers the edge over the internal API.

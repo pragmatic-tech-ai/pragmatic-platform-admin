@@ -1,3 +1,4 @@
+import type { ObjectTag } from '@pragmatic-tech-ai/pragmatic-app-host'
 import type { EnvStatus, EnvType, Template, EnvironmentRecord } from './environment-record.js'
 import { LocalhostUrls } from './environment-runtime.js'
 
@@ -18,6 +19,8 @@ export type EnvironmentDto = {
     uiBundle?: { appName: string; appVersion: string }
     /** Base domain of the federated sign-in host, when the environment is federated to its tenant IdP. */
     idpBaseDomain?: string
+    /** The environment's automation tags (object-tag ceilings, B-tag-2); absent (or empty) when untagged (production). */
+    tags?: ObjectTag[]
 }
 
 /**
@@ -50,6 +53,10 @@ export class EnvironmentDtoMapper
         if (r.idpBaseDomain !== undefined)
         {
             dto.idpBaseDomain = r.idpBaseDomain
+        }
+        if (r.tags !== undefined && r.tags.length > 0)
+        {
+            dto.tags = [...r.tags]
         }
         return dto
     }
