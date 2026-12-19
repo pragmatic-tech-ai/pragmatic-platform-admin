@@ -70,7 +70,11 @@ export class IdpAdminClient
     private static readonly AccountsSuffix = '/accounts';
     private static readonly ClientsSuffix = '/clients';
     private static readonly GroupsSuffix = '/groups';
+    private static readonly GroupMembersSuffix = '/group-members';
     private static readonly GroupField = 'group';
+    private static readonly PrincipalIdField = 'principalId';
+    private static readonly DisableSuffix = '/disable';
+    private static readonly EnableSuffix = '/enable';
     private static readonly PasswordSuffix = '/password';
     private static readonly SourcesSuffix = '/sources/';
     private static readonly SecretsSuffix = '/secrets/';
@@ -136,6 +140,34 @@ export class IdpAdminClient
     public async EnsureGroup(realmId: string, group: string): Promise<void>
     {
         await this.Request(IdpAdminClient.PostMethod, this.RealmPath(realmId) + IdpAdminClient.GroupsSuffix, { [IdpAdminClient.GroupField]: group });
+    }
+
+    /** Removes a realm's local group and its members (federated-parent IdP teardown). Idempotent: an absent group is not an error. */
+    public async RemoveGroup(realmId: string, group: string): Promise<void>
+    {
+        await this.Request(IdpAdminClient.DeleteMethod, this.RealmPath(realmId) + IdpAdminClient.GroupsSuffix, { [IdpAdminClient.GroupField]: group });
+    }
+
+    /** Adds a realm account to a local group; IdpAdminError 404 `unknown_group` when the group does not exist. Idempotent. */
+    public async AddGroupMember(realmId: string, group: string, principalId: string): Promise<void>
+    {
+        await this.Request(IdpAdminClient.PostMethod, this.RealmPath(realmId) + IdpAdminClient.GroupMembersSuffix,
+            { [IdpAdminClient.GroupField]: group, [IdpAdminClient.PrincipalIdField]: principalId });
+    }
+
+    /** Removes a realm account from a local group. Idempotent: a non-member is not an error. */
+    public async RemoveGroupMember(realmId: string, group: string, principalId: string): Promise<void>
+    {
+        await this.Request(IdpAdminClient.DeleteMethod, this.RealmPath(realmId) + IdpAdminClient.GroupMembersSuffix,
+            { [IdpAdminClient.GroupField]: group, [IdpAdminClient.PrincipalIdField]: principalId });
+    }
+
+    /** Disables or enables a realm account; a disabled account's SSO sessions and refresh tokens end. IdpAdminError 404 `unknown_account` when the realm has no such principal. */
+    public async SetAccountDisabled(realmId: string, principalId: string, disabled: boolean): Promise<void>
+    {
+        const suffix = disabled ? IdpAdminClient.DisableSuffix : IdpAdminClient.EnableSuffix;
+        await this.Request(IdpAdminClient.PostMethod,
+            this.RealmPath(realmId) + IdpAdminClient.AccountsSuffix + IdpAdminClient.PathSeparator + encodeURIComponent(principalId) + suffix);
     }
 
     /**

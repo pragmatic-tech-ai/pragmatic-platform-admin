@@ -1,5 +1,6 @@
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
+import { randomBytes } from 'node:crypto'
 import { WebSocket } from 'ws'
 import {
     AppHost,
@@ -26,7 +27,7 @@ import {
     type RequestContext,
     type SocketContext,
 } from '@pragmatic-tech-ai/pragmatic-app-host'
-import { EnvironmentDtoMapper, type EnvironmentDto, type IIdpService, TenantEmailDomainsLimits, HiveBackend, InfraMode, type ClusterSpec, type HiveRecord, type RegistrySpec, type TenantRecord, type HiveRolloutStatus, type ManifestRecord, type IEnvironmentService, type IGraphService, type ISealedSecrets } from './tenant-plane/index.js'
+import { EnvironmentDtoMapper, type EnvironmentDto, type IIdpService, TenantEmailDomainsLimits, HiveBackend, InfraMode, type ClusterSpec, type HiveRecord, type RegistrySpec, type TenantRecord, type HiveRolloutStatus, type ManifestRecord, type IEnvironmentService, type IGraphService, type ISealedSecrets, IdpAdminError, IdpAdminTransportError } from './tenant-plane/index.js'
 import type { HiveObservationRegistry } from './hive-observation-record.js'
 import type { OwnerPasswordReset, TenantProvisioningService } from './tenant-provisioning-service.js'
 import { OperatorRole, OperatorSelfLockoutError, type IOperatorIdentity, type OperatorPrincipal } from './operator-identity.js'
@@ -48,7 +49,7 @@ import type { ConsoleDomainApprovals } from './console-domain-approvals.js'
 import type { PlatformEmailDomains } from './platform-email-domains.js'
 import { HiveConsoleSpecs } from './hive-console-spec.js'
 import { ProvisioningOrchestrator, ProvisionFailedError } from './provisioning-orchestrator.js'
-import type { IParentIdpProvisioner } from './parent-idp-provisioner.js'
+import { ReservedOperatorGroupError, type IParentIdpProvisioner, type ParentOperatorSeed } from './parent-idp-provisioner.js'
 import type { PlatformDeploymentRegistry } from './platform-deployment-registry.js'
 import { ReleaseRefresher } from './release/release-refresher.js'
 import type { ReleaseRefreshResult } from './release/release-catalog.js'
@@ -298,6 +299,8 @@ export class ControlPlaneHost
     private static readonly TenantGatingVersionPath = '/api/tenants/:id/gating/:version'
     private static readonly HiveRolloutPath = '/api/hives/:id/rollout'
     private static readonly TenantOwnerPasswordPath = '/api/tenants/:id/owner-password'
+    private static readonly OrgOperatorsPath = '/api/orgs/:clientId/operators'
+    private static readonly OrgOperatorsTeardownPath = '/api/orgs/:clientId/operators/teardown'
     private static readonly TenantPlacementPath = '/api/tenants/:id/placement'
     private static readonly TenantLedgerRegisterPath = '/api/tenants/:id/ledger-register'
     private static readonly TenantEmailDomainsPath = '/api/tenants/:id/email-domains'
@@ -334,6 +337,11 @@ export class ControlPlaneHost
     private static readonly ActionReleasesWithdraw = 'platform.releases.withdraw'
     private static readonly ActionReleasesRestore = 'platform.releases.restore'
     private static readonly ActionProvisionRun = 'platform.provision.run'
+    // Federated-parent IdP operators: a per-tenant operator seeded into / torn down from the org parent realm. Supervised —
+    // an agent triggers, a human taps — and both refuse the org-admin group (ReservedOperatorGroupError), so an approved
+    // call can grant only the reach of a per-tenant group a tenant realm maps, never org-wide admin.
+    private static readonly ActionOrgOperatorsSeed = 'platform.org-operators.seed'
+    private static readonly ActionOrgOperatorsTeardown = 'platform.org-operators.teardown'
     private static readonly ActionTenantCreate = 'platform.tenant.create'
     private static readonly ActionTenantDelete = 'platform.tenant.delete'
     private static readonly ActionTenantResetOwnerPassword = 'platform.tenant.reset-owner-password'
@@ -361,6 +369,7 @@ export class ControlPlaneHost
     private static readonly SubjectField = 'subject'
     private static readonly ClaimsField = 'claims'
     private static readonly IdParam = 'id'
+    private static readonly ClientIdParam = 'clientId'
     private static readonly VersionParam = 'version'
     private static readonly MutationParam = 'mutation'
     // Supervised route body fields that can carry credential material (a sealed registry-credential reference, registry.credentialRef):
@@ -368,6 +377,10 @@ export class ControlPlaneHost
     // the hive (with its registry) under `hive`, and redaction is top-level, so the whole `hive` sub-object is masked.
     private static readonly BodyFieldRegistry = 'registry'
     private static readonly BodyFieldHive = 'hive'
+    private static readonly BodyFieldPassword = 'password'
+    private static readonly OrgOperatorSecretBytes = 24
+    private static readonly GroupPathPattern = /^\/[A-Za-z0-9][A-Za-z0-9._-]*(?:\/[A-Za-z0-9][A-Za-z0-9._-]*)*$/
+    private static readonly MaxGroupPathLength = 256
     private static readonly EnvParam = 'env'
     private static readonly GraphParam = 'graph'
     // Messages.
@@ -420,6 +433,12 @@ export class ControlPlaneHost
     private static readonly NoteSeparator = ', '
     private static readonly HiveBusyMessage = "Another operation on this hive's agent token or lifecycle (a token reissue or a delete) is in progress. Wait for it to finish, then try again."
     private static readonly ReleasesNotConfiguredMessage = 'The release registry is not configured.'
+    private static readonly ParentIdpNotConfiguredMessage = 'The federated-parent IdP seam is not configured.'
+    private static readonly ReservedOperatorGroupMessage = 'The org-admin operator group cannot be managed through this action.'
+    private static readonly ParentIdpFailedMessage = 'The federated-parent IdP rejected or could not complete the request.'
+    private static readonly OrgOperatorSeedFieldsMessage = 'email (valid), principalId (non-empty), displayName (non-empty) and group (a /-rooted path) are required; password, when given, must be at least ' + ControlPlaneHost.MinOperatorPasswordLength + ' characters'
+    private static readonly OrgOperatorTeardownFieldsMessage = 'at least one of group (a /-rooted path) or principals (a non-empty array of principal ids) is required'
+    private static readonly OrgOperatorGroupMessage = 'group must be a /-rooted path (e.g. /tenant-admins/acme)'
     private static readonly ReleaseRefreshFailedLog = 'release refresh failed: '
     private static readonly ReleaseRefreshFailedMessage = 'The release refresh failed.'
     private static readonly ReleaseLogPrefix = '[control-plane] request failed:'
@@ -462,6 +481,7 @@ export class ControlPlaneHost
     private static readonly StatusConflict = 409
     private static readonly StatusTooManyRequests = 429
     private static readonly StatusInternal = 500
+    private static readonly StatusBadGateway = 502
     private static readonly NotFoundMessage = 'Not found'
 
     private appHost: AppHost | undefined
@@ -637,6 +657,10 @@ export class ControlPlaneHost
         read(C.FleetPath, ctx => ctx.WriteJson(C.StatusOk, this.BuildFleet()))
         // Sensitive: the `hive` sub-object carries registry.credentialRef (a sealed registry-credential reference); masked in the preview.
         write(HttpMethod.Post, C.ProvisionPath, C.ActionProvisionRun, AutomationCeiling.Supervised, ctx => this.HandleProvision(ctx), undefined, [C.BodyFieldHive])
+        // Federated-parent IdP operators (always mounted so the catalogue is stable; the handler answers 409 when the seam is
+        // off). Seed's `password` is masked in the audit preview. Both refuse the org-admin group in ParentIdpProvisioner.
+        write(HttpMethod.Post, C.OrgOperatorsPath, C.ActionOrgOperatorsSeed, AutomationCeiling.Supervised, ctx => this.HandleSeedOrgOperator(ctx), undefined, [C.BodyFieldPassword])
+        write(HttpMethod.Post, C.OrgOperatorsTeardownPath, C.ActionOrgOperatorsTeardown, AutomationCeiling.Supervised, ctx => this.HandleTeardownOrgOperator(ctx))
         // Platform records.
         // Clients are read-only: the clients ledger owns them (operators never type commercial facts into the console).
         for (const resource of Object.values(PlatformResource))
@@ -2022,6 +2046,146 @@ export class ControlPlaneHost
             }
             throw e
         }
+    }
+
+    /** POST /api/orgs/:clientId/operators — seed a federated operator into the org parent realm and add it to a per-tenant
+     *  operator group (never the org-admin group). Mints a password when none is given and reveals it once. (§6.3) */
+    private async HandleSeedOrgOperator(ctx: RequestContext): Promise<void>
+    {
+        const C = ControlPlaneHost
+        const parentIdp = this.options.ParentIdp
+        if (parentIdp === undefined)
+        {
+            JsonApi.Drain(ctx.Request)
+            ctx.WriteJson(C.StatusConflict, { error: C.ParentIdpNotConfiguredMessage })
+            return
+        }
+        const body = await this.ReadJsonObject(ctx)
+        if (body === undefined)
+        {
+            return
+        }
+        const clientId = ctx.Param(C.ClientIdParam)
+        const group = typeof body.group === 'string' ? body.group : undefined
+        if (typeof body.email !== 'string' || !C.PlausibleEmail(body.email) || !C.NonEmpty(body.principalId)
+            || !C.NonEmpty(body.displayName) || group === undefined || !C.IsGroupPath(group)
+            || (body.password !== undefined && (typeof body.password !== 'string' || body.password.length < C.MinOperatorPasswordLength)))
+        {
+            ctx.WriteJson(C.StatusBadRequest, { error: C.OrgOperatorSeedFieldsMessage })
+            return
+        }
+        const password = typeof body.password === 'string' ? body.password : C.MintOperatorPassword()
+        const account: ParentOperatorSeed = { email: body.email, principalId: body.principalId as string, displayName: body.displayName as string, password }
+        await this.WithParentIdp(ctx, async () =>
+        {
+            // The group is created and its membership added at the parent; the account is seeded between the two. The group
+            // guard (ReservedOperatorGroupError) fires on EnsureOperatorGroup first, so nothing is seeded for a refused group.
+            await parentIdp.EnsureOperatorGroup(clientId, group)
+            await parentIdp.SeedOperator(clientId, account)
+            await parentIdp.AddOperatorToGroup(clientId, account.principalId, group)
+            // The seeded password is revealed exactly once here; never logged or stored.
+            CacheControl.NoStore(ctx.Response)
+            ctx.WriteJson(C.StatusCreated, { clientId, principalId: account.principalId, group, password })
+        })
+    }
+
+    /** POST /api/orgs/:clientId/operators/teardown — teardown of parent-realm operator artifacts: disable the named operator
+     *  accounts and remove a per-tenant operator group and its memberships. Never the org-admin group. (§6.4) */
+    private async HandleTeardownOrgOperator(ctx: RequestContext): Promise<void>
+    {
+        const C = ControlPlaneHost
+        const parentIdp = this.options.ParentIdp
+        if (parentIdp === undefined)
+        {
+            JsonApi.Drain(ctx.Request)
+            ctx.WriteJson(C.StatusConflict, { error: C.ParentIdpNotConfiguredMessage })
+            return
+        }
+        const body = await this.ReadJsonObject(ctx)
+        if (body === undefined)
+        {
+            return
+        }
+        const clientId = ctx.Param(C.ClientIdParam)
+        const group = body.group === undefined ? undefined : (typeof body.group === 'string' && C.IsGroupPath(body.group) ? body.group : null)
+        const principals = C.StringList(body.principals)
+        if (group === null || principals === null || (group === undefined && principals.length === 0))
+        {
+            ctx.WriteJson(C.StatusBadRequest, { error: C.OrgOperatorTeardownFieldsMessage })
+            return
+        }
+        await this.WithParentIdp(ctx, async () =>
+        {
+            for (const principalId of principals)
+            {
+                await parentIdp.SetOperatorDisabled(clientId, principalId, true)
+            }
+            if (group !== undefined)
+            {
+                await parentIdp.RemoveOperatorGroup(clientId, group)
+            }
+            ctx.WriteJson(C.StatusOk, { clientId, disabled: principals, removedGroup: group ?? null })
+        })
+    }
+
+    /** Runs a parent-IdP operation, mapping its failures: the reserved-group guard to 403, any parent IdP admin/transport
+     *  failure to 502 with a fixed safe message (never the parent's own text). Other errors propagate to the pipeline. */
+    private async WithParentIdp(ctx: RequestContext, work: () => Promise<void>): Promise<void>
+    {
+        const C = ControlPlaneHost
+        try
+        {
+            await work()
+        }
+        catch (e)
+        {
+            if (e instanceof ReservedOperatorGroupError)
+            {
+                ctx.WriteJson(C.StatusForbidden, { error: C.ReservedOperatorGroupMessage })
+                return
+            }
+            if (e instanceof IdpAdminError || e instanceof IdpAdminTransportError)
+            {
+                ctx.WriteJson(C.StatusBadGateway, { error: C.ParentIdpFailedMessage })
+                return
+            }
+            throw e
+        }
+    }
+
+    /** A realm group path: a leading `/`, then `/`-separated segments of letters, digits, `.`, `_`, `-` (as the IdP validates). */
+    private static IsGroupPath(value: string): boolean
+    {
+        return value.length <= ControlPlaneHost.MaxGroupPathLength && ControlPlaneHost.GroupPathPattern.test(value)
+    }
+
+    /** A throwaway operator password: 24 random bytes, base64url (32 chars, well over the minimum). */
+    private static MintOperatorPassword(): string
+    {
+        return randomBytes(ControlPlaneHost.OrgOperatorSecretBytes).toString('base64url')
+    }
+
+    /** A body field as a list of non-empty principal ids: [] when absent, null when present but not an array of non-empty strings. */
+    private static StringList(value: unknown): string[] | null
+    {
+        if (value === undefined)
+        {
+            return []
+        }
+        if (!Array.isArray(value))
+        {
+            return null
+        }
+        const out: string[] = []
+        for (const item of value)
+        {
+            if (typeof item !== 'string' || item.trim().length === 0)
+            {
+                return null
+            }
+            out.push(item)
+        }
+        return out
     }
 
     private static IsObject(v: unknown): v is Record<string, unknown>
