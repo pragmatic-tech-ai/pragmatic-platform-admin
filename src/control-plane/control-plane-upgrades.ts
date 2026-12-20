@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto'
 import { VersionOrder } from '../version-order.js'
 import { ControlPlaneIntentKind, ControlPlaneIntentStatus, ControlPlaneUpgradeRefusal, ControlPlaneUpgradeRefusedError, type ControlPlaneIntentStore, type ControlPlaneUpgradeCore, type ControlPlaneUpgradeIntent } from './control-plane-upgrade-intent.js'
+import { ControlPlaneComponentStatuses, type ControlPlaneComponentStatus } from './control-plane-component-status.js'
 import type { ControlPlaneIntentSigner } from './control-plane-intent-signer.js'
 
 /** Where the running version of a frontdoor component is read (so an upgrade can refuse a non-newer target). */
@@ -59,6 +60,23 @@ export class ControlPlaneUpgrades
 
     public constructor(private readonly deps: ControlPlaneUpgradesDeps)
     {
+    }
+
+    /** The frontdoor components the self-upgrade action manages (platform-admin only, for now). */
+    public Components(): readonly string[]
+    {
+        return [...ControlPlaneUpgrades.SupportedComponents]
+    }
+
+    /**
+     * The per-component control-plane status the console read serves (GET /api/control-plane/components): for every
+     * managed component, its recorded intent history newest first, the most recent intent, and the running-image digest
+     * and health placeholders a host executor fills once enrolled. A pure read over the intent store — it records nothing
+     * and reaches no host.
+     */
+    public ComponentStatuses(): readonly ControlPlaneComponentStatus[]
+    {
+        return ControlPlaneComponentStatuses.Project(this.Components(), this.deps.Store.List())
     }
 
     /**

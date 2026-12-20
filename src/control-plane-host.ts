@@ -313,6 +313,7 @@ export class ControlPlaneHost
     private static readonly ManifestsPath = '/api/manifests'
     private static readonly ReleasesRefreshPath = '/api/releases/refresh'
     private static readonly ManifestWithdrawnPath = '/api/manifests/:version/withdrawn'
+    private static readonly ControlPlaneComponentsPath = '/api/control-plane/components'
     private static readonly ControlPlaneUpgradePath = '/api/control-plane/components/:component/upgrade'
     private static readonly ControlPlaneRollbackPath = '/api/control-plane/components/:component/rollback'
     private static readonly PoliciesPath = '/api/policies'
@@ -734,6 +735,9 @@ export class ControlPlaneHost
         const controlPlane = this.options.ControlPlane
         if (controlPlane !== undefined)
         {
+            // Ungoverned status read: the per-component intent history, the latest intent and its status, and the
+            // running-image digest / health placeholders a host executor fills once enrolled (both roles may read it).
+            read(C.ControlPlaneComponentsPath, ctx => ctx.WriteJson(C.StatusOk, controlPlane.ComponentStatuses()))
             write(HttpMethod.Post, C.ControlPlaneUpgradePath, C.ActionControlPlaneUpgrade, AutomationCeiling.Supervised, ctx => this.HandleControlPlaneUpgrade(controlPlane, ctx))
             write(HttpMethod.Post, C.ControlPlaneRollbackPath, C.ActionControlPlaneRollback, AutomationCeiling.Supervised, ctx => this.HandleControlPlaneRollback(controlPlane, ctx))
         }

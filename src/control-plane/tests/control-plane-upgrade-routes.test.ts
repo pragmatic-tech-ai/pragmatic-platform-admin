@@ -1,7 +1,7 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { generateKeyPairSync } from 'node:crypto'
-import { AutomationCeiling, AutomationGate, InMemoryApprovalRepository, InMemoryAutomationPolicyRepository, RouteCatalogue } from '@pragmatic-tech-ai/pragmatic-app-host'
+import { AutomationCeiling, AutomationGate, HttpMethod, InMemoryApprovalRepository, InMemoryAutomationPolicyRepository, RouteCatalogue } from '@pragmatic-tech-ai/pragmatic-app-host'
 import type { IEnvironmentService, IGraphService } from '../../tenant-plane/index.js'
 import { MemoryRecordMap } from '../../tenant-plane/index.js'
 import { ControlPlaneHost, type ControlPlaneHostOptions } from '../../control-plane-host.js'
@@ -16,6 +16,7 @@ class RoutesFixture
 {
     public static readonly UpgradeId = 'platform.control-plane.self-upgrade'
     public static readonly RollbackId = 'platform.control-plane.rollback'
+    public static readonly ComponentsPath = '/api/control-plane/components'
     private static readonly KeyType = 'ed25519'
 
     private static Digests(): IControlPlaneDigests
@@ -75,5 +76,13 @@ describe('ControlPlaneHost self-upgrade routes', () =>
         const entries = RouteCatalogue.Of(F.Host().Routes().All())
         assert.equal(entries.find(e => e.ActionId === F.UpgradeId), undefined)
         assert.equal(entries.find(e => e.ActionId === F.RollbackId), undefined)
+    })
+
+    it('mounts the ungoverned components status read only when the action is configured', async () =>
+    {
+        const mounted = F.Host(await F.ControlPlane()).Routes().All().some(r => r.Definition.Method === HttpMethod.Get && r.Definition.Pattern === F.ComponentsPath)
+        assert.equal(mounted, true)
+        const absent = F.Host().Routes().All().some(r => r.Definition.Method === HttpMethod.Get && r.Definition.Pattern === F.ComponentsPath)
+        assert.equal(absent, false)
     })
 })
