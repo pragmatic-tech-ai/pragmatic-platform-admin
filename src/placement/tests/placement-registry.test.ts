@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { CustomerIds } from '@pragmatic-tech-ai/pragmatic-customer-api-contract'
 import { MemoryRecordMap } from '../../tenant-plane/index.js'
 import { PlacementFailure } from '@pragmatic-tech-ai/pragmatic-hive-protocol'
-import { PlacementNotOpenError, PlacementRegistry } from '../placement-registry.js'
+import { PlacementNotOpenError, PlacementRegistry, UnplaceableTenantError } from '../placement-registry.js'
 import { PlacementState, PlacementStore, type PlacementRecord } from '../placement-record.js'
 
 class PlacementCases
@@ -29,6 +29,22 @@ describe('PlacementRegistry', () =>
         assert.match(placement.id, CustomerIds.HiveIdPattern)
         assert.ok(placement.id.startsWith(PlacementRegistry.IdPrefix))
         assert.deepEqual(store.Get(placement.id), placement)
+    })
+
+    it('refuses a placement for a tenant id a placement request could never encode', async () =>
+    {
+        const store = new PlacementStore(new MemoryRecordMap<PlacementRecord>())
+        await store.Load()
+        const registry = new PlacementRegistry(store)
+        // 33 characters: one over the protocol tenant-name limit, so place and remove requests alike fail to encode.
+        const tooLong = 'e2e-fedlogin-20261220-031242-bc39'
+        assert.equal(tooLong.length, 33)
+        await assert.rejects(registry.Request(C.ClientId, tooLong, C.RequestedBy), UnplaceableTenantError)
+        await assert.rejects(registry.Request(C.ClientId, 'Acme', C.RequestedBy), UnplaceableTenantError)
+        await assert.rejects(registry.Request(C.ClientId, 'acme-', C.RequestedBy), UnplaceableTenantError)
+        assert.equal(store.List().length, 0, 'no placement record is created for an unplaceable tenant, so no slot is held')
+        const ok = await registry.Request(C.ClientId, C.TenantA, C.RequestedBy)
+        assert.equal(ok.state, PlacementState.Requested)
     })
 
     it('moves only from the state a move starts from: requested → scheduled → placed → removing → removed', async () =>

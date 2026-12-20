@@ -275,20 +275,20 @@ describe('ControlPlaneHost platform routes', () =>
 
     it('POST /api/tenants/ID/placement requests a hosted hive for the tenant (201) and names the operator as requestedBy', async () =>
     {
-        await Harness.Send(host, 'POST', '/api/tenants', { id: 't1', clientId: 'acme', displayName: 'T', ownerEmail: 'o@x.test' })
-        const r = await Harness.Send(host, 'POST', '/api/tenants/t1/placement')
+        await Harness.Send(host, 'POST', '/api/tenants', { id: 'tenant-1', clientId: 'acme', displayName: 'T', ownerEmail: 'o@x.test' })
+        const r = await Harness.Send(host, 'POST', '/api/tenants/tenant-1/placement')
         assert.equal(r.status, 201)
         const body = JSON.parse(r.body)
         assert.ok(body.id.startsWith(PlacementRegistry.IdPrefix))
-        assert.deepEqual([body.tenantId, body.clientId, body.state], ['t1', 'acme', PlacementState.Requested])
+        assert.deepEqual([body.tenantId, body.clientId, body.state], ['tenant-1', 'acme', PlacementState.Requested])
         assert.match(placements.Get(body.id)?.requestedBy ?? '', /^operator:.+@/)
     })
 
     it('a repeated placement request is idempotent: the tenant\'s live placement is returned (200), not a second one', async () =>
     {
-        await Harness.Send(host, 'POST', '/api/tenants', { id: 't1', clientId: 'acme', displayName: 'T', ownerEmail: 'o@x.test' })
-        const first = JSON.parse((await Harness.Send(host, 'POST', '/api/tenants/t1/placement')).body)
-        const again = await Harness.Send(host, 'POST', '/api/tenants/t1/placement')
+        await Harness.Send(host, 'POST', '/api/tenants', { id: 'tenant-1', clientId: 'acme', displayName: 'T', ownerEmail: 'o@x.test' })
+        const first = JSON.parse((await Harness.Send(host, 'POST', '/api/tenants/tenant-1/placement')).body)
+        const again = await Harness.Send(host, 'POST', '/api/tenants/tenant-1/placement')
         assert.equal(again.status, 200)
         assert.equal(JSON.parse(again.body).id, first.id)
         assert.equal(placements.List().length, 1)

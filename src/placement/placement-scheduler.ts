@@ -120,6 +120,7 @@ export class PlacementScheduler
     {
         const P = this.parts.Placements
         await this.ReconcileOrphans()
+        await this.CompleteUnpublishedRemovals()
         for (const placement of P.List())
         {
             await this.Guarded(placement, () => this.RepublishExpired(placement))
@@ -176,6 +177,26 @@ export class PlacementScheduler
             if (placement.hiveId !== undefined && !live.has(placement.hiveId) && PlacementScheduler.Reconcilable.has(placement.state))
             {
                 await this.Guarded(placement, () => this.parts.Placements.BeginRemoval(placement.id))
+            }
+        }
+    }
+
+    /**
+     * Completes the removal of a placement no host was ever told of: no request of it ever reached a host's queue, so
+     * `requestExpiresAt` is unset (RecordPublished sets it on every publish and, unlike `requestSequence`, BeginRemoval
+     * and Republish keep it). Such a placement holds no cluster on any machine, so its removal needs no host round-trip
+     * and is finished here on the control plane. Without this a removal begun before any request published — a tenant
+     * withdrawn right after being scheduled, or one whose id a placement request can never encode — would stay removing
+     * forever, holding its host slot. A placement whose request did publish keeps `requestExpiresAt` and is left to the
+     * normal path: its host tears the cluster down and answers with the removal.
+     */
+    private async CompleteUnpublishedRemovals(): Promise<void>
+    {
+        for (const placement of this.parts.Placements.List())
+        {
+            if (placement.state === PlacementState.Removing && placement.requestExpiresAt === undefined)
+            {
+                await this.Guarded(placement, () => this.parts.Placements.MarkRemoved(placement.id))
             }
         }
     }

@@ -53,6 +53,34 @@ describe('PlacementScheduler', () =>
         assert.equal(world.Placement(fourth.id).hostId, small.Self.Id, 'big has 1 free, small 2')
     })
 
+    it('completes the removal of a placement no host was ever told of, freeing its slot', async () =>
+    {
+        const world = await HostWorld.Create()
+        const host = await world.ReportingHost(2)
+        const p = await world.Request()
+        // Scheduled onto the host, but its place request is never published (requestSequence stays unset), then its
+        // removal is begun — the case a tenant delete hits before any host hears of the placement.
+        await world.Placements.Schedule(p.id, { HostId: host.Self.Id, Label: 'acme-aaaa', HiveHostName: 'acme-aaaa.hives.pragmatic-tech.ai', EngineVersion: HostWorld.EngineVersion, ChartDigest: HostWorld.ChartDigest })
+        await world.Placements.BeginRemoval(p.id)
+        assert.equal(world.Placement(p.id).state, PlacementState.Removing)
+        assert.equal(world.Placement(p.id).requestExpiresAt, undefined, 'no request of it ever reached a host')
+        await world.Scheduler.Tick()
+        assert.equal(world.Placement(p.id).state, PlacementState.Removed, 'no host round-trip is needed; the control plane completes it')
+        assert.equal(world.Queue().filter(record => record.placementId === p.id).length, 0, 'no remove request is published for a placement no host knows')
+    })
+
+    it('leaves a published placement removing until its host answers', async () =>
+    {
+        const world = await HostWorld.Create()
+        await world.ReportingHost(2)
+        const p = await world.Request()
+        await world.Scheduler.Tick()
+        assert.notEqual(world.Placement(p.id).requestSequence, undefined, 'the place request was published')
+        await world.Placements.BeginRemoval(p.id)
+        await world.Scheduler.Tick()
+        assert.equal(world.Placement(p.id).state, PlacementState.Removing, 'its host must tear the cluster down and answer the removal')
+    })
+
     it('skips full and stale hosts and leaves the placement requested', async () =>
     {
         const world = await HostWorld.Create()

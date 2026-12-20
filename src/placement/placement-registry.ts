@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto'
+import { ProtocolNames } from '@pragmatic-tech-ai/pragmatic-hive-protocol'
 import type { PlacementFailure } from '@pragmatic-tech-ai/pragmatic-hive-protocol'
 import type { IHiveReservations } from '../customer/client-usage.js'
 import { PlacementState, type PlacementApiServer, type PlacementRecord, type PlacementStore } from './placement-record.js'
@@ -13,6 +14,23 @@ export class PlacementNotOpenError extends Error
     {
         super(PlacementNotOpenError.MessagePrefix + id)
         this.name = PlacementNotOpenError.ErrorName
+    }
+}
+
+/**
+ * The tenant id cannot name a hosted hive: a placement request could never encode it (ProtocolNames.Tenant), so a
+ * placement for it would never reach a host to place and, once begun, never reach one to remove — silently holding a
+ * host slot. Refused up front when the placement is requested.
+ */
+export class UnplaceableTenantError extends Error
+{
+    private static readonly ErrorName = 'UnplaceableTenantError'
+    private static readonly MessagePrefix = 'Tenant id cannot host a hive (3-32 chars, a lowercase letter first, letters, digits or hyphens, ending in a letter or digit): '
+
+    public constructor(tenantId: string)
+    {
+        super(UnplaceableTenantError.MessagePrefix + tenantId)
+        this.name = UnplaceableTenantError.ErrorName
     }
 }
 
@@ -55,6 +73,10 @@ export class PlacementRegistry implements IHiveReservations
 
     public async Request(clientId: string, tenantId: string, requestedBy: string): Promise<PlacementRecord>
     {
+        if (!ProtocolNames.Tenant.test(tenantId))
+        {
+            throw new UnplaceableTenantError(tenantId)
+        }
         const record: PlacementRecord = { id: PlacementRegistry.NewId(), clientId, tenantId, state: PlacementState.Requested, requestedBy, requestedAt: this.Stamp() }
         await this.store.Put(record)
         return record
