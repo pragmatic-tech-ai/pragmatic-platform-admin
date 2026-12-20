@@ -1,0 +1,79 @@
+import { describe, it } from 'node:test'
+import assert from 'node:assert/strict'
+import { generateKeyPairSync } from 'node:crypto'
+import { AutomationCeiling, AutomationGate, InMemoryApprovalRepository, InMemoryAutomationPolicyRepository, RouteCatalogue } from '@pragmatic-tech-ai/pragmatic-app-host'
+import type { IEnvironmentService, IGraphService } from '../../tenant-plane/index.js'
+import { MemoryRecordMap } from '../../tenant-plane/index.js'
+import { ControlPlaneHost, type ControlPlaneHostOptions } from '../../control-plane-host.js'
+import { OperatorSessions } from '../../operator-sessions.js'
+import { ControlPlaneIntentSigner } from '../control-plane-intent-signer.js'
+import { RunningComponentVersions } from '../control-plane-component-sources.js'
+import { ControlPlaneUpgrades, type IControlPlaneDigests } from '../control-plane-upgrades.js'
+import { ControlPlaneIntentStore, type ControlPlaneUpgradeIntent } from '../control-plane-upgrade-intent.js'
+
+/** Builds a control-plane host with (and without) the self-upgrade action, to pin its route catalogue + ceilings. */
+class RoutesFixture
+{
+    public static readonly UpgradeId = 'platform.control-plane.self-upgrade'
+    public static readonly RollbackId = 'platform.control-plane.rollback'
+    private static readonly KeyType = 'ed25519'
+
+    private static Digests(): IControlPlaneDigests
+    {
+        return { DigestFor: (_component, _version) => Promise.resolve('sha256:' + 'a'.repeat(64)) }
+    }
+
+    public static async ControlPlane(): Promise<ControlPlaneUpgrades>
+    {
+        const pair = generateKeyPairSync(RoutesFixture.KeyType, { publicKeyEncoding: { type: 'spki', format: 'pem' }, privateKeyEncoding: { type: 'pkcs8', format: 'pem' } })
+        const store = new ControlPlaneIntentStore(new MemoryRecordMap<ControlPlaneUpgradeIntent>())
+        await store.Load()
+        return new ControlPlaneUpgrades({
+            Store: store,
+            Signer: ControlPlaneIntentSigner.FromPrivatePem(pair.privateKey, 'platform-signing'),
+            Digests: RoutesFixture.Digests(),
+            RunningVersions: new RunningComponentVersions(new Map([[ControlPlaneUpgrades.PlatformAdminComponent, '0.1.40']])),
+        })
+    }
+
+    public static Host(controlPlane?: ControlPlaneUpgrades): ControlPlaneHost
+    {
+        const options = {
+            Service: {} as IEnvironmentService,
+            Graphs: {} as IGraphService,
+            Operator: {} as ControlPlaneHostOptions['Operator'],
+            Sessions: new OperatorSessions(OperatorSessions.InMemory(), false),
+            Directory: {} as ControlPlaneHostOptions['Directory'],
+            Deployments: {} as ControlPlaneHostOptions['Deployments'],
+            Provisioning: {} as ControlPlaneHostOptions['Provisioning'],
+            Observations: {} as ControlPlaneHostOptions['Observations'],
+            Automation: new AutomationGate(new InMemoryAutomationPolicyRepository(), new InMemoryApprovalRepository()),
+            ...(controlPlane === undefined ? {} : { ControlPlane: controlPlane }),
+        } as ControlPlaneHostOptions
+        return new ControlPlaneHost(options)
+    }
+}
+
+describe('ControlPlaneHost self-upgrade routes', () =>
+{
+    const F = RoutesFixture
+
+    it('catalogues upgrade and rollback at the Supervised ceiling (so the gate queues an agent call)', async () =>
+    {
+        const entries = RouteCatalogue.Of(F.Host(await F.ControlPlane()).Routes().All())
+        assert.equal(entries.find(e => e.ActionId === F.UpgradeId)?.Ceiling, AutomationCeiling.Supervised)
+        assert.equal(entries.find(e => e.ActionId === F.RollbackId)?.Ceiling, AutomationCeiling.Supervised)
+    })
+
+    it('keeps the whole table a complete catalogue with the self-upgrade routes present', async () =>
+    {
+        RouteCatalogue.AssertComplete(F.Host(await F.ControlPlane()).Routes().All())
+    })
+
+    it('leaves the routes unmounted when the action is not configured', () =>
+    {
+        const entries = RouteCatalogue.Of(F.Host().Routes().All())
+        assert.equal(entries.find(e => e.ActionId === F.UpgradeId), undefined)
+        assert.equal(entries.find(e => e.ActionId === F.RollbackId), undefined)
+    })
+})

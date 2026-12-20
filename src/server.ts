@@ -98,6 +98,11 @@ import { PlatformParentLinks } from './parent-link/parent-links.js'
 import { AuditTrail, AutomationGate, OidcRelyingParty } from '@pragmatic-tech-ai/pragmatic-app-host'
 import { ControlPlaneRoles, ControlPlaneStart, type IControlPlaneListenerStarts } from './control-plane-role.js'
 import { ReleaseCatalogConfig, type IReleaseServices } from './release/release-catalog-config.js'
+import { ControlPlaneUpgrades } from './control-plane/control-plane-upgrades.js'
+import { ControlPlaneIntentStore } from './control-plane/control-plane-upgrade-intent.js'
+import { ControlPlaneIntentSigner } from './control-plane/control-plane-intent-signer.js'
+import { RunningComponentVersions } from './control-plane/control-plane-component-sources.js'
+import { PlatformAdminComponent } from './platform-admin-component.js'
 import { PlatformReleaseCountersigner, type IReleaseCountersigner } from './release/release-countersigner.js'
 import type { ReleasePoll } from './release/release-poll.js'
 
@@ -412,6 +417,11 @@ export class ControlPlaneServer
             })
         // Daily DNS re-check of verified domains (after approvals.Load; its interval timer is unref'd, so no shutdown hook).
         new DomainVerificationRechecker(approvals, domainVerifier).Start()
+        // The frontdoor control-plane self-upgrade action (Option A, in-process half): composed over the GHCR read
+        // credential + the platform signing key. Undefined when no release credential is configured (its routes are
+        // then absent, exactly as the release-refresh route is). Gated off: nothing pulls or acts on the signed intent
+        // until a host executor is enrolled.
+        const controlPlane = await ControlPlaneServer.ControlPlaneUpgradesOf(process.env, database, keys, signing.PlatformSigner.KeyRef)
         const host = new ControlPlaneHost({
             Service: service, Graphs: graphService, PortalRoot: portalRoot, Operator: operator, Sessions: sessions,
             Directory: directory, Deployments: deployments, Provisioning: provisioning, Observations: observations,
@@ -430,6 +440,7 @@ export class ControlPlaneServer
             ParentTargets: ParentIdpTargets.FromEnvironment(process.env),
             Credentials: sealed,
             EnvironmentTags: environmentTags,
+            ControlPlane: controlPlane,
         })
         const port = ControlPlaneServer.ResolvePort(process.env[ControlPlaneServer.PortEnvVar])
         // The channel URL derived above points hive bundles at the edge; the console answers the edge over the internal API.
@@ -529,6 +540,26 @@ export class ControlPlaneServer
     public static ReleasesOf(env: NodeJS.ProcessEnv, repoRoot: string, deployments: PlatformDeploymentRegistry, countersigner?: IReleaseCountersigner): IReleaseServices | undefined
     {
         return ReleaseCatalogConfig.Compose(env, repoRoot, deployments, undefined, countersigner)
+    }
+
+    /**
+     * The frontdoor control-plane self-upgrade action (Option A, in-process half): the signed-intent store over the
+     * console database, the signer under the platform signing key, and the GHCR digest resolver (read credential).
+     * Undefined when no release credential is configured — the action's routes are then absent, exactly as the
+     * release-refresh route is. The running version of platform-admin is this image's own descriptor version.
+     */
+    public static async ControlPlaneUpgradesOf(env: NodeJS.ProcessEnv, database: PlatformAdminDatabase, keys: IKeyStore, signingKeyRef: string): Promise<ControlPlaneUpgrades | undefined>
+    {
+        const digests = ReleaseCatalogConfig.GhcrDigestsOf(env)
+        if (digests === undefined)
+        {
+            return undefined
+        }
+        const store = new ControlPlaneIntentStore(await database.Map(PlatformAdminRegistry.ControlPlaneIntents))
+        await store.Load()
+        const signer = ControlPlaneIntentSigner.FromPrivatePem(await keys.PrivateKey(signingKeyRef), signingKeyRef)
+        const running = new RunningComponentVersions(new Map([[ControlPlaneUpgrades.PlatformAdminComponent, PlatformAdminComponent.Version]]))
+        return new ControlPlaneUpgrades({ Store: store, Signer: signer, Digests: digests, RunningVersions: running })
     }
 
     /** Derives the operator bootstrap settings and cookie policy from the environment (reads the password file, if one is named). */

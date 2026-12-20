@@ -9,6 +9,8 @@ import type { IReleaseCountersigner } from './release-countersigner.js'
 import { GitHubReleaseManifestSource } from './github-release-manifest-source.js'
 import { GitHubRateLimit } from './github-rate-limit.js'
 import { type IReleaseDescriptorSource, ReleaseDescriptorSource } from './release-descriptor-source.js'
+import { OciComponentDigests } from '../control-plane/control-plane-component-sources.js'
+import type { IControlPlaneDigests } from '../control-plane/control-plane-upgrades.js'
 
 /** A release setting is unusable. The sentence names only the variable: never its value or a file's contents. */
 export class ReleaseConfigError extends Error
@@ -103,6 +105,24 @@ export class ReleaseCatalogConfig
             throw new ReleaseConfigError(C.BadPollMessage)
         }
         return seconds
+    }
+
+    /**
+     * The control-plane self-upgrade action's registry-digest resolver, over the same GHCR registry + read credential as
+     * the release catalogue; undefined when no credential is configured (the action's routes are then absent, exactly as
+     * the release-refresh route is). Resolves a component version to its index digest so an upgrade can refuse a target
+     * whose digest does not match the version.
+     */
+    public static GhcrDigestsOf(env: NodeJS.ProcessEnv): IControlPlaneDigests | undefined
+    {
+        const C = ReleaseCatalogConfig
+        const credential = C.CredentialOf(env)
+        if (credential === undefined)
+        {
+            return undefined
+        }
+        const namespace = C.ValueOr(env, C.NamespaceEnvVar, ReleaseRegistry.DefaultNamespace)
+        return new OciComponentDigests(new OciRegistryClient(C.RegistryOf(env), undefined, credential), namespace)
     }
 
     /** The registry credential from the JSON file the variable names; undefined when the variable is unset or blank. */
