@@ -14,6 +14,7 @@ export class PlatformAdminGolden
      *  dead `realm` setting was dropped (the parent realm is derived per-org `org-<clientId>`, not configured; T-B1 gap).
      *  Re-pinned at 0.1.38 for the version bump alone (object-tag automation ceilings, B-tag-2): no settings changed.
      *  Re-pinned at 0.1.39 for the version bump alone (org-level entitlement fallback for a statement-less tenant): no
-     *  settings changed. */
-    public static readonly Digest = 'sha256:6181e6c3367ff06a212e28c7fd2cf270ad6c0e9ca435d8a231e262164bac0fa8'
+     *  settings changed. Re-pinned at 0.1.40 for the version bump alone (operator remove decommissions the placement so
+     *  the host frees the slot, #28): no settings changed. */
+    public static readonly Digest = 'sha256:de1cbdea869b73fc89060ee9ff98bad74998edc9630552fc5011e333e87ee68e'
 }
