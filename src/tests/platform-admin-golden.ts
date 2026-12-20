@@ -15,6 +15,8 @@ export class PlatformAdminGolden
      *  Re-pinned at 0.1.38 for the version bump alone (object-tag automation ceilings, B-tag-2): no settings changed.
      *  Re-pinned at 0.1.39 for the version bump alone (org-level entitlement fallback for a statement-less tenant): no
      *  settings changed. Re-pinned at 0.1.40 for the version bump alone (operator remove decommissions the placement so
-     *  the host frees the slot, #28): no settings changed. */
-    public static readonly Digest = 'sha256:de1cbdea869b73fc89060ee9ff98bad74998edc9630552fc5011e333e87ee68e'
+     *  the host frees the slot, #28): no settings changed. Re-pinned at 0.1.41 for the version bump alone (the scheduler
+     *  completes a never-published removal and an unplaceable tenant id is refused, so a removal can never leak a host
+     *  slot): no settings changed. */
+    public static readonly Digest = 'sha256:7a149279d7bc36031464d368dbca72d24bc5a60dd53a7db6490c5d06be6bbcc7'
 }
