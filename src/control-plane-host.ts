@@ -315,7 +315,6 @@ export class ControlPlaneHost
     private static readonly ManifestWithdrawnPath = '/api/manifests/:version/withdrawn'
     private static readonly ControlPlaneComponentsPath = '/api/control-plane/components'
     private static readonly ControlPlaneUpgradePath = '/api/control-plane/components/:component/upgrade'
-    private static readonly ControlPlaneRollbackPath = '/api/control-plane/components/:component/rollback'
     private static readonly PoliciesPath = '/api/policies'
     private static readonly GatingAllPath = '/api/gating'
     private static readonly SelectionsPath = '/api/selections'
@@ -403,7 +402,6 @@ export class ControlPlaneHost
     // the agent redeems; the handler then records a signed intent a frontdoor host executor pulls. The target digest is
     // the reviewable artifact in the approval preview, so no field is Sensitive. Gated off until an executor is enrolled.
     private static readonly ActionControlPlaneUpgrade = 'platform.control-plane.self-upgrade'
-    private static readonly ActionControlPlaneRollback = 'platform.control-plane.rollback'
     private static readonly TenantPolicyArea = 'platform.tenant-policy.'
     private static readonly HivePolicyArea = 'platform.hive-policy.'
     private static readonly PolicyVerbSetChannels = 'set-channels'
@@ -730,7 +728,7 @@ export class ControlPlaneHost
         write(HttpMethod.Post, C.ReleasesRefreshPath, C.ActionReleasesRefresh, AutomationCeiling.Supervised, ctx => this.HandleReleasesRefresh(ctx))
         write(HttpMethod.Post, C.ManifestWithdrawnPath, C.ActionReleasesWithdraw, AutomationCeiling.Supervised, ctx => this.HandleWithdraw(ctx))
         write(HttpMethod.Delete, C.ManifestWithdrawnPath, C.ActionReleasesRestore, AutomationCeiling.Supervised, ctx => this.HandleRestore(ctx))
-        // Frontdoor control-plane self-upgrade (Option A): mounted only when the action is configured. Both Supervised;
+        // Frontdoor control-plane self-upgrade (Option A): mounted only when the action is configured. Supervised;
         // the handler records a signed intent a host executor pulls (nothing acts on it until one is enrolled).
         const controlPlane = this.options.ControlPlane
         if (controlPlane !== undefined)
@@ -739,7 +737,6 @@ export class ControlPlaneHost
             // running-image digest / health placeholders a host executor fills once enrolled (both roles may read it).
             read(C.ControlPlaneComponentsPath, ctx => ctx.WriteJson(C.StatusOk, controlPlane.ComponentStatuses()))
             write(HttpMethod.Post, C.ControlPlaneUpgradePath, C.ActionControlPlaneUpgrade, AutomationCeiling.Supervised, ctx => this.HandleControlPlaneUpgrade(controlPlane, ctx))
-            write(HttpMethod.Post, C.ControlPlaneRollbackPath, C.ActionControlPlaneRollback, AutomationCeiling.Supervised, ctx => this.HandleControlPlaneRollback(controlPlane, ctx))
         }
         read(C.PoliciesPath, ctx => ctx.WriteJson(C.StatusOk, [...this.options.Deployments.AllPolicies()]))
         read(C.GatingAllPath, ctx => ctx.WriteJson(C.StatusOk, [...this.options.Deployments.AllGating()]))
@@ -1934,15 +1931,6 @@ export class ControlPlaneHost
         await this.RecordControlPlaneIntent(ctx, (component, body, by) => controlPlane.Upgrade(component, body, by, null))
     }
 
-    /**
-     * POST /api/control-plane/components/COMPONENT/rollback `{ dumpBeforeRoll?, reason }`: records a signed rollback
-     * intent (force the component back to its kept `.bak` image).
-     */
-    private async HandleControlPlaneRollback(controlPlane: ControlPlaneUpgrades, ctx: RequestContext): Promise<void>
-    {
-        await this.RecordControlPlaneIntent(ctx, (component, body, by) => controlPlane.Rollback(component, body, by, null))
-    }
-
     /** Reads the body, records the intent through `record`, answers the intent summary or the refusal's HTTP status. */
     private async RecordControlPlaneIntent(ctx: RequestContext, record: (component: string, body: Record<string, unknown>, publishedBy: string) => Promise<ControlPlaneUpgradeIntent>): Promise<void>
     {
@@ -1981,7 +1969,6 @@ export class ControlPlaneHost
         return {
             id: intent.id,
             component: intent.component,
-            kind: intent.kind,
             targetDigest: intent.targetDigest,
             targetVersion: intent.targetVersion,
             dumpBeforeRoll: intent.dumpBeforeRoll,

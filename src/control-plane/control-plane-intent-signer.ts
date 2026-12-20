@@ -1,89 +1,41 @@
-import { createHash, createPrivateKey, createPublicKey, sign, verify, type KeyObject } from 'node:crypto'
-import type { ControlPlaneUpgradeCore } from './control-plane-upgrade-intent.js'
-
-/** What signing a core yields: the canonical wire text, its digest, and the detached signature under the key. */
-export type ControlPlaneSignature =
-{
-    signed: string
-    digest: string
-    signature: string
-    signatureAlg: string
-    keyRef: string
-}
+import { ControlPlaneUpgrade, EnvelopeSigner, MessageKind, Participant, SigningKeyPair, SystemProtocolClock, type ControlPlaneUpgradeOptions, type IProtocolClock, type SignedEnvelope, type SigningPublicKey } from '@pragmatic-tech-ai/pragmatic-hive-protocol'
 
 /**
- * Signs a control-plane self-upgrade intent's core under the platform signing key — the same Ed25519 key that is the
- * default trust root of every hive — so the frontdoor host executor can verify authenticity before acting. The core is
- * serialized canonically (keys sorted recursively) so the bytes are stable across processes, hashed for a content
- * digest, and signed with a detached Ed25519 signature. Verification re-derives nothing: it checks the signature over
- * the exact `signed` text the record carries.
+ * Signs a control-plane self-upgrade order as the platform, addressed to the frontdoor host executor, as a
+ * `MessageKind.ControlPlaneUpgrade` envelope under the platform signing key — the trust root every agent already
+ * verifies against. The executor pulls the envelope and verifies it with the same `EnvelopeVerifier` the host agent
+ * uses: the trust-root signature and the Host audience bind the order to this host; the pinned target digest makes the
+ * roll exact; the kind's Standing freshness and the nonce ledger keep a captured order from being replayed. There is no
+ * detached signature and no canonical-JSON scheme of its own — the signed envelope is the one blessed, shared form.
  */
 export class ControlPlaneIntentSigner
 {
-    /** The signature algorithm recorded on each intent (Ed25519 signs with a null digest algorithm). */
-    public static readonly Algorithm = 'ed25519'
-    private static readonly DigestAlgorithm = 'sha256'
-    private static readonly DigestPrefix = 'sha256:'
-    private static readonly HexEncoding = 'hex'
-    private static readonly Base64Encoding = 'base64'
-    private static readonly Utf8Encoding = 'utf8'
+    /** The platform is the only role that may issue a control-plane upgrade order. */
+    private static readonly Issuer = Participant.Platform
+    private static readonly Kind = MessageKind.ControlPlaneUpgrade
+    private readonly signer: EnvelopeSigner
 
-    public constructor(private readonly privateKey: KeyObject, public readonly KeyRef: string)
+    public constructor(private readonly key: SigningKeyPair, public readonly Audience: Participant, private readonly clock: IProtocolClock)
     {
+        this.signer = new EnvelopeSigner(key, ControlPlaneIntentSigner.Issuer, clock)
     }
 
-    /** Builds a signer from the platform signing key's private PEM (as the key store serves it). */
-    public static FromPrivatePem(privatePem: string, keyRef: string): ControlPlaneIntentSigner
+    /** Builds a signer from the platform signing key's private PEM and the id of the host executor the order addresses. */
+    public static FromPrivatePem(privatePem: string, hostId: string, clock: IProtocolClock = new SystemProtocolClock()): ControlPlaneIntentSigner
     {
-        return new ControlPlaneIntentSigner(createPrivateKey(privatePem), keyRef)
+        return new ControlPlaneIntentSigner(SigningKeyPair.FromPrivatePem(privatePem), Participant.Host(hostId), clock)
     }
 
-    /** Signs `core`, returning the canonical text, its digest and the detached signature. */
-    public Sign(core: ControlPlaneUpgradeCore): ControlPlaneSignature
+    /** The platform trust root's public half — the key an executor (or a test) verifies the order under. */
+    public get PublicKey(): SigningPublicKey
     {
-        const C = ControlPlaneIntentSigner
-        const signed = C.Canonical(core)
-        const bytes = Buffer.from(signed, C.Utf8Encoding)
-        const signature = sign(null, bytes, this.privateKey).toString(C.Base64Encoding)
-        const digest = C.DigestPrefix + createHash(C.DigestAlgorithm).update(bytes).digest(C.HexEncoding)
-        return { signed, digest, signature, signatureAlg: C.Algorithm, keyRef: this.KeyRef }
+        return this.key.PublicKey
     }
 
-    /** The public half of the signing key — the trust root an executor (or a test) verifies against. */
-    public PublicKey(): KeyObject
+    /** Signs `target` as an upgrade order to the host executor, issued now, returning the trust-root-signed envelope. */
+    public Sign(target: ControlPlaneUpgradeOptions): SignedEnvelope
     {
-        return createPublicKey(this.privateKey)
-    }
-
-    /** Checks a detached signature over the exact `signed` text under `publicKey`. */
-    public static Verify(signed: string, signature: string, publicKey: KeyObject): boolean
-    {
-        const C = ControlPlaneIntentSigner
-        return verify(null, Buffer.from(signed, C.Utf8Encoding), publicKey, Buffer.from(signature, C.Base64Encoding))
-    }
-
-    /** A deterministic JSON serialization of `value`: object keys sorted recursively, so the bytes never drift. */
-    public static Canonical(value: unknown): string
-    {
-        return JSON.stringify(ControlPlaneIntentSigner.Ordered(value))
-    }
-
-    private static Ordered(value: unknown): unknown
-    {
-        if (Array.isArray(value))
-        {
-            return value.map(item => ControlPlaneIntentSigner.Ordered(item))
-        }
-        if (value !== null && typeof value === 'object')
-        {
-            const source = value as Record<string, unknown>
-            const ordered: Record<string, unknown> = {}
-            for (const key of Object.keys(source).sort())
-            {
-                ordered[key] = ControlPlaneIntentSigner.Ordered(source[key])
-            }
-            return ordered
-        }
-        return value
+        const order = ControlPlaneUpgrade.Create(target, this.clock.Now())
+        return this.signer.Sign(ControlPlaneIntentSigner.Kind, this.Audience, order)
     }
 }

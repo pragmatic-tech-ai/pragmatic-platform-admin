@@ -1,13 +1,5 @@
+import type { SignedEnvelopeJson } from '@pragmatic-tech-ai/pragmatic-hive-protocol'
 import { JsonRecordStore, type IRecordMap } from '../tenant-plane/index.js'
-
-/** What a control-plane intent asks the frontdoor host executor to do. */
-export enum ControlPlaneIntentKind
-{
-    /** Roll the named component to a target index digest (dump → swap → restart → health-gate → rollback-on-fail). */
-    Upgrade = 'upgrade',
-    /** Force the named component back to its kept `.bak` image (the manual downgrade lever). */
-    Rollback = 'rollback',
-}
 
 /**
  * The lifecycle the host executor reports back over the signed channel (C3.4/C5.1). `pending` is where every intent
@@ -26,51 +18,40 @@ export enum ControlPlaneIntentStatus
 }
 
 /**
- * The security-relevant core of a control-plane self-upgrade intent — the exact bytes signed under the platform signing
- * key (serialized canonically by the signer). The host executor verifies this before acting, so every field it trusts
- * lives here; mutable metadata (status, reason, who published it) is kept out of the signed core.
+ * One signed control-plane self-upgrade intent for one frontdoor component, kept until a host executor pulls, verifies
+ * and reports on it. The authority over what the executor acts on is the signed `MessageKind.ControlPlaneUpgrade`
+ * `envelope`: the platform trust root signs it, the Host audience binds it to this host, and it alone carries the
+ * component, the pinned target digest/version, the dump flag, the issue time, the expiry and the nonce. Everything else
+ * here is unsigned record metadata — the id, the stated reason, who published it, the approval it was redeemed under,
+ * the lifecycle status the executor last reported, and the running image digest an executor reports (`runningDigest`)
+ * so a later manual rollback can target the previous image. `issuedAt`, `expiresAt` and `digest` are denormalized from
+ * the envelope for the status read's ordering and display; the envelope bytes themselves are the executor's to verify,
+ * never the console's status surface to echo.
  */
-export type ControlPlaneUpgradeCore =
+export type ControlPlaneUpgradeIntent =
 {
     id: string
     component: string
-    kind: ControlPlaneIntentKind
-    /** The target index digest (`sha256:<64 hex>`) for an upgrade; null for a rollback (the `.bak` is the target). */
-    targetDigest: string | null
-    /** The release version the target digest belongs to for an upgrade; null for a rollback. */
-    targetVersion: string | null
+    /** The target index digest (`sha256:<64 hex>`) the component must end on. */
+    targetDigest: string
+    /** The release version the target digest publishes as. */
+    targetVersion: string
     /** Whether the executor takes a pre-roll Postgres dump before swapping (default true for stateful components). */
     dumpBeforeRoll: boolean
-    /** A fresh random nonce, so two identical requests are two distinct signed intents. */
-    nonce: string
-    issuedAt: string
-    expiresAt: string
-    /** The approval this intent was redeemed under, when it was gated (Supervised); null for a direct operator call. */
-    approvalId: string | null
-}
-
-/**
- * One signed control-plane self-upgrade (or rollback) intent for one frontdoor component, kept until a host executor
- * pulls, verifies and reports on it. It carries the signed core, the canonical wire text that was signed (`signed`,
- * served verbatim to the executor's pulls) and its digest, the detached signature under the platform signing key, the
- * unsigned metadata (reason, who published it), and the status the executor last reported.
- */
-export type ControlPlaneUpgradeIntent = ControlPlaneUpgradeCore &
-{
     /** The operator's stated reason (unsigned metadata; shown in the approval preview and the activity log). */
     reason: string
     /** `operator:<email>` or `agent:<id>` — who invoked the action. */
     publishedBy: string
-    /** The canonical JSON of the core, exactly as signed and served to the executor. */
-    signed: string
-    /** `sha256:<hex>` of `signed`. */
+    /** The approval this intent was redeemed under, when it was gated (Supervised); null for a direct operator call. */
+    approvalId: string | null
+    /** The index digest the component was running when the executor rolled it; null until a host executor reports it. */
+    runningDigest: string | null
+    issuedAt: string
+    expiresAt: string
+    /** `sha256:<hex>` content digest of the signed envelope (safe to show; the envelope bytes stay with the executor). */
     digest: string
-    /** The detached signature of `signed`, base64. */
-    signature: string
-    /** The signature algorithm (`ed25519`). */
-    signatureAlg: string
-    /** The platform signing-key reference the signature was made under (the trust root the executor verifies against). */
-    keyRef: string
+    /** The trust-root-signed `MessageKind.ControlPlaneUpgrade` envelope the host executor pulls and verifies. */
+    envelope: SignedEnvelopeJson
     status: ControlPlaneIntentStatus
 }
 

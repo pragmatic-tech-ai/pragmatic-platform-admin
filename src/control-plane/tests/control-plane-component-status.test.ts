@@ -2,21 +2,19 @@ import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { generateKeyPairSync } from 'node:crypto'
 import { MemoryRecordMap } from '../../tenant-plane/index.js'
+import type { SignedEnvelopeJson } from '@pragmatic-tech-ai/pragmatic-hive-protocol'
 import { ControlPlaneIntentSigner } from '../control-plane-intent-signer.js'
 import { RunningComponentVersions } from '../control-plane-component-sources.js'
 import { ControlPlaneUpgrades, type IControlPlaneDigests } from '../control-plane-upgrades.js'
-import { ControlPlaneIntentKind, ControlPlaneIntentStatus, ControlPlaneIntentStore, type ControlPlaneUpgradeIntent } from '../control-plane-upgrade-intent.js'
+import { ControlPlaneIntentStatus, ControlPlaneIntentStore, type ControlPlaneUpgradeIntent } from '../control-plane-upgrade-intent.js'
 import { ControlPlaneComponentStatuses, ControlPlaneComponentHealth } from '../control-plane-component-status.js'
 
 /** Builds intent records for the projector (the fields the view carries, plus the signed envelope it must drop). */
 class Intents
 {
     public static readonly Component = ControlPlaneUpgrades.PlatformAdminComponent
-    private static readonly SignedEnvelope = '{"canonical":"core"}'
-    private static readonly Signature = 'c2ln'
-    private static readonly SignatureAlg = 'ed25519'
-    private static readonly KeyRef = 'platform-signing'
-    private static readonly Nonce = 'noncenonce42'
+    /** A stand-in signed envelope; the projector never reads it, so a minimal shape is enough to prove it is dropped. */
+    private static readonly Envelope = { Protocol: 1, Kind: 'platform.control-plane-upgrade', Body: { Component: 'platform-admin' } } as unknown as SignedEnvelopeJson
 
     public static Upgrade(overrides: Partial<ControlPlaneUpgradeIntent> = {}): ControlPlaneUpgradeIntent
     {
@@ -24,21 +22,17 @@ class Intents
         return {
             id: overrides.id ?? 'cpuaaaaaaaaaa',
             component: overrides.component ?? Intents.Component,
-            kind: overrides.kind ?? ControlPlaneIntentKind.Upgrade,
             targetDigest: overrides.targetDigest ?? 'sha256:' + 'a'.repeat(64),
             targetVersion: overrides.targetVersion ?? '0.1.41',
             dumpBeforeRoll: overrides.dumpBeforeRoll ?? true,
-            nonce: overrides.nonce ?? Intents.Nonce,
-            issuedAt,
-            expiresAt: overrides.expiresAt ?? '2026-12-27T10:00:00.000Z',
-            approvalId: overrides.approvalId ?? null,
             reason: overrides.reason ?? 'roll admin to the signed 0.1.41 index',
             publishedBy: overrides.publishedBy ?? 'operator:admin@control-plane.test',
-            signed: overrides.signed ?? Intents.SignedEnvelope,
+            approvalId: overrides.approvalId ?? null,
+            runningDigest: overrides.runningDigest ?? null,
+            issuedAt,
+            expiresAt: overrides.expiresAt ?? '2026-12-27T10:00:00.000Z',
             digest: overrides.digest ?? 'sha256:' + 'd'.repeat(64),
-            signature: overrides.signature ?? Intents.Signature,
-            signatureAlg: overrides.signatureAlg ?? Intents.SignatureAlg,
-            keyRef: overrides.keyRef ?? Intents.KeyRef,
+            envelope: overrides.envelope ?? Intents.Envelope,
             status: overrides.status ?? ControlPlaneIntentStatus.Pending,
         }
     }
@@ -86,7 +80,7 @@ describe('ControlPlaneComponentStatuses.Project', () =>
         const [status] = ControlPlaneComponentStatuses.Project([Intents.Component], [Intents.Upgrade()])
         const view = status?.latest as Record<string, unknown>
         assert.ok(view !== undefined)
-        for (const secret of ['signed', 'signature', 'signatureAlg', 'keyRef', 'nonce'])
+        for (const secret of ['envelope', 'signed', 'signature', 'signatureAlg', 'keyRef', 'nonce'])
         {
             assert.equal(secret in view, false, `the status view must not carry ${secret}`)
         }
@@ -133,7 +127,7 @@ class ServiceCases
         await store.Load()
         return new ControlPlaneUpgrades({
             Store: store,
-            Signer: ControlPlaneIntentSigner.FromPrivatePem(pair.privateKey, 'platform-signing'),
+            Signer: ControlPlaneIntentSigner.FromPrivatePem(pair.privateKey, 'frontdoor-host'),
             Digests: new FakeDigests(new Map([[ServiceCases.TargetVersion, ServiceCases.TargetDigest]])),
             RunningVersions: new RunningComponentVersions(new Map([[ServiceCases.Component, ServiceCases.Running]])),
         })

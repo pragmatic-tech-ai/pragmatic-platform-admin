@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto'
 import { VersionOrder } from '../version-order.js'
-import { ControlPlaneIntentKind, ControlPlaneIntentStatus, ControlPlaneUpgradeRefusal, ControlPlaneUpgradeRefusedError, type ControlPlaneIntentStore, type ControlPlaneUpgradeCore, type ControlPlaneUpgradeIntent } from './control-plane-upgrade-intent.js'
+import { ControlPlaneIntentStatus, ControlPlaneUpgradeRefusal, ControlPlaneUpgradeRefusedError, type ControlPlaneIntentStore, type ControlPlaneUpgradeIntent } from './control-plane-upgrade-intent.js'
 import { ControlPlaneComponentStatuses, type ControlPlaneComponentStatus } from './control-plane-component-status.js'
 import type { ControlPlaneIntentSigner } from './control-plane-intent-signer.js'
 
@@ -25,21 +25,17 @@ export interface ControlPlaneUpgradesDeps
     Signer: ControlPlaneIntentSigner
     Digests: IControlPlaneDigests
     RunningVersions: IRunningComponentVersions
-    /** The clock (tests pin it); default the system clock. */
-    Now?: () => Date
-    /** The id/nonce random source (tests pin it); default crypto random. */
+    /** The id random source (tests pin it); default crypto random. The signed envelope carries its own nonce and times. */
     Random?: (size: number) => Buffer
-    /** How long a signed intent stands before it expires; default seven days (the standing-order default). */
-    LifetimeMs?: number
 }
 
 /**
- * Builds and persists signed control-plane self-upgrade and rollback intents (the in-process half of Option A). It is
- * the governed action's doer: it validates the component and the target, refuses a non-newer target (an upgrade never
- * silently downgrades — rollback is the lever) and a digest that does not match the version on the registry, then
- * records a signed intent that a frontdoor host executor pulls, verifies and acts on. With no executor enrolled the
- * intent simply sits `pending` and nothing acts on it (the gated-off state). Nothing here reaches the host or any
- * deploy path — this half only mints the signed order.
+ * Builds and persists signed control-plane self-upgrade intents (the in-process half of Option A). It is the governed
+ * action's doer: it validates the component and the target, refuses a non-newer target (an upgrade never silently
+ * downgrades) and a digest that does not match the version on the registry, then records a `MessageKind.ControlPlaneUpgrade`
+ * envelope — signed by the platform trust root, addressed to the host executor — that the executor pulls, verifies and
+ * acts on. With no executor enrolled the intent simply sits `pending` and nothing acts on it (the gated-off state).
+ * Nothing here reaches the host or any deploy path — this half only mints the signed order.
  */
 export class ControlPlaneUpgrades
 {
@@ -50,7 +46,6 @@ export class ControlPlaneUpgrades
     private static readonly IdCharacters = 12
     private static readonly IdAlphabet = 'abcdefghijklmnopqrstuvwxyz234567'
     private static readonly IdCharacterMask = 31
-    private static readonly DefaultLifetimeMs = 7 * 86_400_000
     private static readonly DigestPattern = /^sha256:[0-9a-f]{64}$/
     private static readonly VersionPattern = /^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.]+)?$/
     private static readonly TargetDigestField = 'targetDigest'
@@ -101,20 +96,7 @@ export class ControlPlaneUpgrades
         {
             throw new ControlPlaneUpgradeRefusedError(ControlPlaneUpgradeRefusal.DigestMismatch)
         }
-        return this.Record(ControlPlaneIntentKind.Upgrade, component, targetDigest, targetVersion, dumpBeforeRoll, reason, publishedBy, approvalId)
-    }
-
-    /**
-     * Validates and records a signed rollback intent for `component` (force back to the kept `.bak` image). No target or
-     * newer-than check applies — rollback is the deliberate downgrade lever.
-     */
-    public async Rollback(component: string, body: Record<string, unknown>, publishedBy: string, approvalId: string | null): Promise<ControlPlaneUpgradeIntent>
-    {
-        const C = ControlPlaneUpgrades
-        this.RequireSupported(component)
-        const dumpBeforeRoll = C.DumpBeforeRollOf(body, component)
-        const reason = C.RequireReason(body)
-        return this.Record(ControlPlaneIntentKind.Rollback, component, null, null, dumpBeforeRoll, reason, publishedBy, approvalId)
+        return this.Record(component, targetDigest, targetVersion, dumpBeforeRoll, reason, publishedBy, approvalId)
     }
 
     private RequireSupported(component: string): string
@@ -139,33 +121,23 @@ export class ControlPlaneUpgrades
         }
     }
 
-    private async Record(kind: ControlPlaneIntentKind, component: string, targetDigest: string | null, targetVersion: string | null, dumpBeforeRoll: boolean, reason: string, publishedBy: string, approvalId: string | null): Promise<ControlPlaneUpgradeIntent>
+    private async Record(component: string, targetDigest: string, targetVersion: string, dumpBeforeRoll: boolean, reason: string, publishedBy: string, approvalId: string | null): Promise<ControlPlaneUpgradeIntent>
     {
-        const C = ControlPlaneUpgrades
-        const now = (this.deps.Now ?? (() => new Date()))()
-        const lifetimeMs = this.deps.LifetimeMs ?? C.DefaultLifetimeMs
-        const core: ControlPlaneUpgradeCore = {
+        const envelope = this.deps.Signer.Sign({ Component: component, TargetDigest: targetDigest, TargetVersion: targetVersion, DumpBeforeRoll: dumpBeforeRoll })
+        const record: ControlPlaneUpgradeIntent = {
             id: this.NewId(),
             component,
-            kind,
             targetDigest,
             targetVersion,
             dumpBeforeRoll,
-            nonce: this.NewNonce(),
-            issuedAt: now.toISOString(),
-            expiresAt: new Date(now.getTime() + lifetimeMs).toISOString(),
-            approvalId,
-        }
-        const signed = this.deps.Signer.Sign(core)
-        const record: ControlPlaneUpgradeIntent = {
-            ...core,
             reason,
             publishedBy,
-            signed: signed.signed,
-            digest: signed.digest,
-            signature: signed.signature,
-            signatureAlg: signed.signatureAlg,
-            keyRef: signed.keyRef,
+            approvalId,
+            runningDigest: null,
+            issuedAt: envelope.IssuedAt.toISOString(),
+            expiresAt: envelope.ExpiresAt.toISOString(),
+            digest: envelope.Digest,
+            envelope: envelope.ToJson(),
             status: ControlPlaneIntentStatus.Pending,
         }
         await this.deps.Store.Put(record)
@@ -210,11 +182,6 @@ export class ControlPlaneUpgrades
     {
         const C = ControlPlaneUpgrades
         return C.IdPrefix + this.Base32(C.IdCharacters)
-    }
-
-    private NewNonce(): string
-    {
-        return this.Base32(ControlPlaneUpgrades.IdCharacters)
     }
 
     private Base32(characters: number): string

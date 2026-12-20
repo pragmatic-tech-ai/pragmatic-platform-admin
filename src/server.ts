@@ -174,6 +174,8 @@ export class ControlPlaneServer
     private static readonly DataRootEnvVar = 'PRAGMATIC_ADMIN_DATA_ROOT'
     private static readonly KeysDirName = PlatformHiveOrchestratorFactory.KeysDirName
     private static readonly SigningKeyRefEnvVar = 'PRAGMATIC_ADMIN_SIGNING_KEY_REF'
+    /** The frontdoor host executor the control-plane upgrade order addresses; the action is absent until it is set. */
+    private static readonly ControlPlaneHostIdEnvVar = 'PRAGMATIC_ADMIN_CONTROL_PLANE_HOST_ID'
     private static readonly TempSuffix = '.tmp'
     private static readonly PublicKeyMode = 0o644
     private static readonly SignaturesFileName = PlatformHiveOrchestratorFactory.SignaturesFileName
@@ -551,13 +553,16 @@ export class ControlPlaneServer
     public static async ControlPlaneUpgradesOf(env: NodeJS.ProcessEnv, database: PlatformAdminDatabase, keys: IKeyStore, signingKeyRef: string): Promise<ControlPlaneUpgrades | undefined>
     {
         const digests = ReleaseCatalogConfig.GhcrDigestsOf(env)
-        if (digests === undefined)
+        const hostId = env[ControlPlaneServer.ControlPlaneHostIdEnvVar]?.trim()
+        if (digests === undefined || hostId === undefined || hostId.length === 0)
         {
+            // Gated off until both the registry read credential and the host executor's id are configured: with no
+            // executor to address and verify the order, the action's routes stay absent (as the release-refresh route is).
             return undefined
         }
         const store = new ControlPlaneIntentStore(await database.Map(PlatformAdminRegistry.ControlPlaneIntents))
         await store.Load()
-        const signer = ControlPlaneIntentSigner.FromPrivatePem(await keys.PrivateKey(signingKeyRef), signingKeyRef)
+        const signer = ControlPlaneIntentSigner.FromPrivatePem(await keys.PrivateKey(signingKeyRef), hostId)
         const running = new RunningComponentVersions(new Map([[ControlPlaneUpgrades.PlatformAdminComponent, PlatformAdminComponent.Version]]))
         return new ControlPlaneUpgrades({ Store: store, Signer: signer, Digests: digests, RunningVersions: running })
     }

@@ -15,6 +15,7 @@ export class PlatformAdminGolden
      *  Re-pinned at 0.1.38 for the version bump alone (object-tag automation ceilings, B-tag-2): no settings changed.
      *  Re-pinned at 0.1.39 for the version bump alone (org-level entitlement fallback for a statement-less tenant): no
      *  settings changed. Re-pinned at 0.1.40 for the version bump alone (operator remove decommissions the placement so
-     *  the host frees the slot, #28): no settings changed. */
-    public static readonly Digest = 'sha256:de1cbdea869b73fc89060ee9ff98bad74998edc9630552fc5011e333e87ee68e'
+     *  the host frees the slot, #28): no settings changed. Re-pinned for the controlPlane option group (frontdoor
+     *  control-plane self-upgrade, Task 3b): the new hostId setting (PRAGMATIC_ADMIN_CONTROL_PLANE_HOST_ID). */
+    public static readonly Digest = 'sha256:e2180e227cb5f1c1ea4a68d7f2d45d2bea2f0a9f9cb935a41fbb763855acf875'
 }

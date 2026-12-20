@@ -1,4 +1,4 @@
-import { type ControlPlaneIntentKind, type ControlPlaneIntentStatus, type ControlPlaneUpgradeIntent } from './control-plane-upgrade-intent.js'
+import { type ControlPlaneIntentStatus, type ControlPlaneUpgradeIntent } from './control-plane-upgrade-intent.js'
 
 /**
  * The health a frontdoor component's running workload last reported to the control plane. `Unknown` is the only value
@@ -18,19 +18,18 @@ export enum ControlPlaneComponentHealth
 
 /**
  * One recorded control-plane intent as the status read exposes it: its coordinates, who published it, the approval it
- * was redeemed under, the lifecycle status the executor last reported, and the content digest of the signed core. The
- * signed envelope text, the detached signature and the signing-key reference are deliberately omitted — those are the
- * executor's to pull and verify, never the console's status surface to echo.
+ * was redeemed under, the lifecycle status the executor last reported, and the content digest of the signed envelope.
+ * The signed envelope itself is deliberately omitted — it is the executor's to pull and verify, never the console's
+ * status surface to echo.
  */
 export type ControlPlaneIntentView =
 {
     id: string
     component: string
-    kind: ControlPlaneIntentKind
-    /** The target index digest for an upgrade; null for a rollback. */
-    targetDigest: string | null
-    /** The target release version for an upgrade; null for a rollback. */
-    targetVersion: string | null
+    /** The target index digest the component must end on. */
+    targetDigest: string
+    /** The target release version the digest publishes as. */
+    targetVersion: string
     dumpBeforeRoll: boolean
     reason: string
     publishedBy: string
@@ -105,7 +104,6 @@ export class ControlPlaneComponentStatuses
         return {
             id: intent.id,
             component: intent.component,
-            kind: intent.kind,
             targetDigest: intent.targetDigest,
             targetVersion: intent.targetVersion,
             dumpBeforeRoll: intent.dumpBeforeRoll,
