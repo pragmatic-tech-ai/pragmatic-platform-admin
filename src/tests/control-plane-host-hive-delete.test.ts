@@ -8,7 +8,9 @@ import { afterEach, beforeEach, describe, it } from 'node:test'
 import { FakeProvisioning } from './fake-provisioning.js'
 import { RolloutFixture } from './rollout-fixture.js'
 import { ControlPlaneHost } from '../control-plane-host.js'
-import { type IEnvironmentService, type IGraphService, HiveOrchestratorFactory, HiveBackend, InfraMode } from '../tenant-plane/index.js'
+import { type IEnvironmentService, type IGraphService, HiveOrchestratorFactory, HiveBackend, InfraMode, MemoryRecordMap } from '../tenant-plane/index.js'
+import { PlacementStore, PlacementState, type PlacementRecord } from '../placement/placement-record.js'
+import { PlacementRegistry } from '../placement/placement-registry.js'
 import { OperatorRole, type IOperatorIdentity, type OperatorPrincipal, type OperatorSummary } from '../operator-identity.js'
 import { HostSessions } from './host-sessions.js'
 import { ClientRegistry } from '../client-registry.js'
@@ -69,12 +71,13 @@ class Harness
     }
 }
 
-describe('ControlPlaneHost hive delete removes the records only', () =>
+describe('ControlPlaneHost hive and tenant delete decommission the placements that held the slots', () =>
 {
     let host: ControlPlaneHost
     let parent: string
     let directory: PlatformDirectory
     let deployments: PlatformDeploymentRegistry
+    let placements: PlacementRegistry
     let audit: InMemoryAuditRepository
     let events: string[]
 
@@ -103,11 +106,14 @@ describe('ControlPlaneHost hive delete removes the records only', () =>
         deployments.DeregisterHive = async (id: string) => { events.push('DeregisterHive'); await deregister(id) }
         const remove = directory.DeleteHive.bind(directory)
         directory.DeleteHive = async (id: string) => { events.push('DeleteHive'); await remove(id) }
+        const placementStore = new PlacementStore(new MemoryRecordMap<PlacementRecord>())
+        await placementStore.Load()
+        placements = new PlacementRegistry(placementStore)
         audit = new InMemoryAuditRepository()
         const sessions = await HostSessions.With(FakeOperator.Token, FakeOperator.Principal())
         host = new ControlPlaneHost({ Service: {} as IEnvironmentService, Graphs: {} as IGraphService, PortalRoot: root, Operator: new FakeOperator(), Sessions: sessions.Sessions,
             Directory: directory, Entitlements: TestEntitlements.Gate(directory), Deployments: deployments, Provisioning: new FakeProvisioning(directory).AsService(), Observations: RolloutFixture.Observations(parent),
-            Audit: audit })
+            Placements: placements, Audit: audit })
         await host.Listen(0, '127.0.0.1')
     })
 
@@ -169,5 +175,41 @@ describe('ControlPlaneHost hive delete removes the records only', () =>
         assert.ok(directory.GetHive('local1') !== undefined)
         assert.equal((await Harness.Send(host, 'DELETE', '/api/hives/local1')).status, 200)
         assert.equal(directory.GetHive('local1'), undefined)
+    })
+
+    /** Drives a placement to placed on a host with hive `hiveId` enrolled from it, so it holds the host's slot. */
+    async function placed(hiveId: string, tenantId: string): Promise<string>
+    {
+        const p = await placements.Request('acme', tenantId, 'op')
+        await placements.Schedule(p.id, { HostId: 'h1', Label: hiveId + '-aaaa', HiveHostName: 'x', EngineVersion: '0.1.0', ChartDigest: 'sha256:' + 'a'.repeat(64) })
+        await placements.MarkPlaced(p.id, { host: '10.0.0.1', port: 6443 })
+        await placements.LinkHive(p.id, hiveId)
+        return p.id
+    }
+
+    it('remove means remove: deleting a placed hive begins its placement removal so its host frees the slot', async () =>
+    {
+        const id = await placed('local1', 't-local1')
+        assert.equal((await Harness.Send(host, 'DELETE', '/api/hives/local1')).status, 200)
+        assert.equal(directory.GetHive('local1'), undefined)
+        assert.equal(placements.Get(id)?.state, PlacementState.Removing, 'the slot is freed, not stranded')
+    })
+
+    it('deleting a tenant withdraws a placement no hive enrolled from yet (requested → cancelled)', async () =>
+    {
+        await directory.CreateTenant({ id: 't-empty', clientId: 'acme', displayName: 'Empty' })
+        const p = await placements.Request('acme', 't-empty', 'op')
+        assert.equal((await Harness.Send(host, 'DELETE', '/api/tenants/t-empty')).status, 200)
+        assert.equal(directory.GetTenant('t-empty'), undefined)
+        assert.equal(placements.Get(p.id)?.state, PlacementState.Cancelled)
+    })
+
+    it('deleting a tenant begins removal of its scheduled placement, so its host frees the slot', async () =>
+    {
+        await directory.CreateTenant({ id: 't-sched', clientId: 'acme', displayName: 'Sched' })
+        const p = await placements.Request('acme', 't-sched', 'op')
+        await placements.Schedule(p.id, { HostId: 'h1', Label: 't-sched-aaaa', HiveHostName: 'x', EngineVersion: '0.1.0', ChartDigest: 'sha256:' + 'a'.repeat(64) })
+        assert.equal((await Harness.Send(host, 'DELETE', '/api/tenants/t-sched')).status, 200)
+        assert.equal(placements.Get(p.id)?.state, PlacementState.Removing)
     })
 })

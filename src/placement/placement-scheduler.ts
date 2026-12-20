@@ -76,6 +76,8 @@ export class PlacementScheduler
     private static readonly LogSeparator = ': '
     private static readonly UnknownErrorName = 'Error'
     private static readonly NoLabelText = 'no free hive label was found'
+    /** States that hold a host slot and can still begin removal: an orphan in one of these frees its slot once reconciled. */
+    private static readonly Reconcilable: ReadonlySet<PlacementState> = new Set([PlacementState.Scheduled, PlacementState.Placed])
 
     private running: Promise<void> | undefined
     private timer: ReturnType<typeof setInterval> | undefined
@@ -117,6 +119,7 @@ export class PlacementScheduler
     private async Pass(): Promise<void>
     {
         const P = this.parts.Placements
+        await this.ReconcileOrphans()
         for (const placement of P.List())
         {
             await this.Guarded(placement, () => this.RepublishExpired(placement))
@@ -150,6 +153,30 @@ export class PlacementScheduler
         {
             const name = error instanceof Error ? error.name : S.UnknownErrorName
             ;(this.parts.Log ?? (line => console.error(line)))(S.FailedLogPrefix + placement.id + S.LogSeparator + name)
+        }
+    }
+
+    /**
+     * Frees the slots of orphaned placements: one still holding a host slot (scheduled or placed) whose enrolled hive's
+     * record is gone begins removal, so its host deletes the cluster. A hive record is removed only by an explicit operator
+     * delete (the customer "leave" keeps the record), and a placement carries a hive id only after that hive's record was
+     * created, so a missing record is an unambiguous orphan — this heals any delete whose own decommission did not land, and
+     * the backlog of placements the pre-fix operator delete left stranded. Skipped when the console tracks no hives.
+     */
+    private async ReconcileOrphans(): Promise<void>
+    {
+        const hives = this.parts.Hives
+        if (hives === undefined)
+        {
+            return
+        }
+        const live = new Set(hives.ListHives().map(hive => hive.id))
+        for (const placement of this.parts.Placements.List())
+        {
+            if (placement.hiveId !== undefined && !live.has(placement.hiveId) && PlacementScheduler.Reconcilable.has(placement.state))
+            {
+                await this.Guarded(placement, () => this.parts.Placements.BeginRemoval(placement.id))
+            }
         }
     }
 
