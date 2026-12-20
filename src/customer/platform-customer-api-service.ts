@@ -464,9 +464,12 @@ export class PlatformCustomerApiService implements ICustomerApiService
 
     /**
      * A tenant-scope operation (`enrol-hive`/`verify-email-domain`): the caller administers the client, the tenant
-     * belongs to the client, the client is not suspended (the client-level hold cascades), and the tenant's own plan
-     * allows the operation at `usage` (the tenant's current usage, counted by the caller). A tenant the console holds
-     * no statement for is unentitled (`not-in-plan`). Run inside the tenant's lock.
+     * belongs to the client, the client is not suspended (the client-level hold cascades), and the plan allows the
+     * operation at `usage` (the tenant's current usage, counted by the caller). The plan is org/client-level: the
+     * tenant's own statement refines it once the ledger has issued one, and otherwise the client/org plan governs — so a
+     * just-born tenant (no statement of its own yet) is judged against the org plan, not refused `not-in-plan` for a
+     * per-tenant statement it does not have. A client plan that carries no such budget still refuses by default. Run
+     * inside the tenant's lock.
      */
     protected async RequireTenantEntitled(customer: CentralLoginSubject, clientId: string, tenantId: string, operation: EntitledOperation, usage: number): Promise<EntitlementStatement>
     {
@@ -477,12 +480,13 @@ export class PlatformCustomerApiService implements ICustomerApiService
             throw new CustomerApiError(CustomerErrorCode.NotEntitled, CustomerErrorCodes.ReasonOf(EntitlementDecision.Suspended))
         }
         const tenant = await this.parts.Statements.CurrentTenant(tenantId)
-        const decision = tenant === undefined ? EntitlementDecision.NotInPlan : tenant.Entitlement.Decide(operation, usage)
+        const statement = tenant ?? client
+        const decision = statement.Entitlement.Decide(operation, usage)
         if (decision !== EntitlementDecision.Allowed)
         {
             throw new CustomerApiError(CustomerErrorCode.NotEntitled, CustomerErrorCodes.ReasonOf(decision))
         }
-        return tenant as EntitlementStatement
+        return statement
     }
 
     /** A label is a single DNS label that leaves room for its sign-in name (`<label>-idp`). */

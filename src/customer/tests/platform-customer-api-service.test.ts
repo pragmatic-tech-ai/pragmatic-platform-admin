@@ -197,6 +197,16 @@ describe('PlatformCustomerApiService: tenants and domains', () =>
             assert.deepEqual(await C.Refusal(f.Service().StartDomainVerification(S.Admin(), C.Domains())), { code: CustomerErrorCode.NotEntitled, reason: NotEntitledReason.NotInPlan })
         })
 
+        it(`${backend}: a just-born tenant with no statement of its own is judged against the org plan`, async () =>
+        {
+            const f = await CustomerFixture.Open(await makeSession())
+            await f.State(S.Statement(1))
+            await f.Service().CreateTenant(S.Admin(), C.Create())
+            // The ledger has not issued the new tenant a statement of its own yet; the plan is org-level, so the
+            // client/org plan governs a tenant-scope operation rather than refusing it `not-in-plan`.
+            assert.equal((await f.Service().StartDomainVerification(S.Admin(), C.Domains())).State, DomainVerificationState.Pending)
+        })
+
         it(`${backend}: usage at the limit is limit-reached`, async () =>
         {
             const f = await CustomerFixture.Open(await makeSession())

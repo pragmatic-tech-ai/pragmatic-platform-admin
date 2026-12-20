@@ -133,6 +133,8 @@ describe('OperatorEntitlementGate tenant scope', () =>
     const TenantA = 'tenant-a'
     const TenantB = 'tenant-b'
     const OneHive = { 'hives': 1 }
+    const OrgPlanWithHives = { 'tenants': 1000, 'hives': 1000 }
+    const OrgPlanOneHive = { 'tenants': 1000, 'hives': 1 }
     const Cluster = { backend: HiveBackend.Local, mode: InfraMode.Attach }
     const Registry = { mode: InfraMode.Attach }
 
@@ -187,12 +189,73 @@ describe('OperatorEntitlementGate tenant scope', () =>
         }
     })
 
-    it('a tenant the console holds no statement for is unentitled', async () =>
+    it('a just-born tenant with no statement of its own enrols its first hive against the org plan', async () =>
+    {
+        const { parent, directory } = await World()
+        try
+        {
+            // The ledger has not issued the new tenant its own statement yet; the plan is org-level, so the client/org
+            // plan's hives budget governs its first hive rather than refusing it `not-in-plan`.
+            const statements = new TestEntitlements()
+            statements.State(F.ClientId, { Limits: OrgPlanWithHives })
+            statements.TenantState(TenantA, undefined)
+            const gate = new OperatorEntitlementGate(statements, statements, new ClientUsage(directory, { HeldCount: () => 0 }), new ClientLock())
+            let ran = false
+            await gate.Run({ ClientId: F.ClientId, TenantId: TenantA }, [EntitledOperation.EnrolHive], async () => { ran = true })
+            assert.equal(ran, true, 'the org plan governs a tenant that has no statement of its own yet')
+        }
+        finally
+        {
+            rmSync(parent, { recursive: true, force: true })
+        }
+    })
+
+    it('the org plan still bounds a statement-less tenant: enrol-hive is refused once the plan hives budget is reached', async () =>
+    {
+        const { parent, directory } = await World()
+        try
+        {
+            // Tenant A already holds the one hive the org plan allows; a second is refused even with no tenant statement.
+            await directory.CreateHive({ id: 'hive-a', tenantId: TenantA, displayName: 'A', cluster: Cluster, registry: Registry })
+            const statements = new TestEntitlements()
+            statements.State(F.ClientId, { Limits: OrgPlanOneHive })
+            statements.TenantState(TenantA, undefined)
+            const gate = new OperatorEntitlementGate(statements, statements, new ClientUsage(directory, { HeldCount: () => 0 }), new ClientLock())
+            await assert.rejects(gate.Run({ ClientId: F.ClientId, TenantId: TenantA }, [EntitledOperation.EnrolHive], async () => undefined),
+                (err: unknown) => err instanceof CustomerApiError && err.CustomerCode === CustomerErrorCode.NotEntitled && err.Reason === NotEntitledReason.LimitReached)
+        }
+        finally
+        {
+            rmSync(parent, { recursive: true, force: true })
+        }
+    })
+
+    it('a statement-less tenant under a client plan that carries no hives budget is unentitled', async () =>
+    {
+        const { parent, directory } = await World()
+        try
+        {
+            // The fallback is not a weakening: a client/org plan that states no hives budget refuses by default.
+            const statements = new TestEntitlements()
+            statements.State(F.ClientId, { Limits: F.OneTenant })
+            statements.TenantState(TenantA, undefined)
+            const gate = new OperatorEntitlementGate(statements, statements, new ClientUsage(directory, { HeldCount: () => 0 }), new ClientLock())
+            await assert.rejects(gate.Run({ ClientId: F.ClientId, TenantId: TenantA }, [EntitledOperation.EnrolHive], async () => undefined),
+                (err: unknown) => err instanceof CustomerApiError && err.CustomerCode === CustomerErrorCode.NotEntitled && err.Reason === NotEntitledReason.NotInPlan)
+        }
+        finally
+        {
+            rmSync(parent, { recursive: true, force: true })
+        }
+    })
+
+    it('a client the console holds no statement for is unentitled for a tenant enrol-hive', async () =>
     {
         const { parent, directory } = await World()
         try
         {
             const statements = new TestEntitlements()
+            statements.State(F.ClientId, undefined)
             statements.TenantState(TenantA, undefined)
             const gate = new OperatorEntitlementGate(statements, statements, new ClientUsage(directory, { HeldCount: () => 0 }), new ClientLock())
             await assert.rejects(gate.Run({ ClientId: F.ClientId, TenantId: TenantA }, [EntitledOperation.EnrolHive], async () => undefined),
