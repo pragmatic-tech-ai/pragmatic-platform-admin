@@ -2,6 +2,7 @@ import type { ServerResponse } from 'node:http'
 import { JsonApi, ProblemMapper } from '@pragmatic-tech-ai/pragmatic-app-host'
 import { CreateFailedError, DockerUnavailableError, EnvironmentExistsError, EnvironmentNotFoundError, ImageMissingError, EnvironmentNotDevelopmentError, EnvironmentNotRuntimeError, GraphExistsError, GraphNameInvalidError, GraphNotFoundError, PortUnavailableError, InvalidEnvironmentNameError, AdminProxyError, AdminProxyErrorKind, RecordUnstorableError, HivePlacementError, InvalidEmailDomainError, DomainNotClaimedError, DomainVerificationUnavailableError, DomainVerifyThrottledError, EmailDomainsNotEditableError, InvalidIngressTlsError, InvalidRecordIdError, UnsupportedBackendError } from './tenant-plane/index.js'
 import { InvalidTenantIdError } from './idp-service.js'
+import { UnplaceableTenantError } from './placement/placement-registry.js'
 import { IdpUnreachableError, OwnerAccountMissingError, OwnerIdpRefusedError, OwnerNotRecordedError, OwnerResetInProgressError, TenantIdpMissingError } from './tenant-provisioning-service.js'
 import { LastOperatorError, OperatorExistsError, OperatorNotFoundError, OperatorProtectedError, OperatorSelfLockoutError } from './operator-identity.js'
 import { HiveHasEnvironmentsError, InHiveConsoleTakenError, RecordExistsError, TenantClientMismatchError, TenantHasHivesError, UnknownClientError, UnknownTenantError } from './platform-directory.js'
@@ -61,6 +62,7 @@ export class ControlPlaneProblems extends ProblemMapper
             .Register(EnvironmentNotRuntimeError, P.CodeBadRequest)
             .Register(InvalidRecordIdError, P.CodeBadRequest)
             .Register(InvalidTenantIdError, P.CodeBadRequest)
+            .Register(UnplaceableTenantError, P.CodeBadRequest)
             .Register(RecordExistsError, P.CodeConflict)
             .Register(TenantClientMismatchError, P.CodeBadRequest)
             .Register(UnknownClientError, P.CodeNotFound)
