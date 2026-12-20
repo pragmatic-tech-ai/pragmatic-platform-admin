@@ -51,6 +51,7 @@ import { HostRoutes } from './hosts/host-routes.js'
 import { PlatformSealingKey } from './hosts/platform-sealing-key.js'
 import { CatalogueOfferedReleases } from './placement/offered-releases.js'
 import { PlacementHiveLink } from './placement/placement-hive-link.js'
+import { BrokerRedirectUpdater } from './parent-link/broker-redirect-updater.js'
 import { PlacementQueueStore } from './placement/placement-queue.js'
 import { fileURLToPath } from 'node:url'
 import { ControlPlaneHost } from './control-plane-host.js'
@@ -202,6 +203,7 @@ export class ControlPlaneServer
     private static readonly AgentChannelUrlEnvVar = 'PRAGMATIC_AGENT_CHANNEL_URL'
     private static readonly HttpProtocols: ReadonlySet<string> = new Set(['http:', 'https:'])
     private static readonly AgentChannelUrlInvalidWarning = 'Ignoring invalid PRAGMATIC_AGENT_CHANNEL_URL (expected an absolute http(s) URL); hive install bundles are unavailable: '
+    private static readonly BrokerRedirectDeferredWarning = '[control-plane] could not set the parent broker redirect for the enrolled hive of tenant; will retry on a later tick: '
     // How a pod in Docker Desktop's Kubernetes reaches this machine; override with PRAGMATIC_AGENT_CHANNEL_URL elsewhere.
     private static readonly DefaultAgentChannelUrlPrefix = 'http://host.docker.internal:'
     private static readonly RetiredTenantPlaneSettings: readonly string[] = [
@@ -353,10 +355,17 @@ export class ControlPlaneServer
         const issuers = new ServiceAccountIssuers(issuerStore, new PlacementIssuerLabels(hostedPlacements, directory))
         // Hosts and hosted placements (C5.1): host agents enrol, report and pull their placements over the signed exchange; the
         // scheduler fills their queues with the release the platform offers each tenant.
+        // The parent-IdP provisioning seam (federated-parent IdP): built once and shared by the customer API (connect-your-IdP,
+        // T-B4), the control-plane host (signup/enrolment), and the broker-redirect updater below. Undefined when the seam is unconfigured.
+        const parentIdp = ControlPlaneServer.ParentIdpOf(process.env)
+        // Corrects a federated tenant's parent broker redirect to the hive that actually serves it, once that hive has enrolled
+        // (padmin #32): the placed-hive serving-host listener, driving the configured parent. Undefined (no-op) when the seam is off.
+        const brokerRedirect = parentIdp === undefined ? undefined : new BrokerRedirectUpdater(directory, sealed, parentIdp,
+            (tenantId, error) => console.warn(ControlPlaneServer.BrokerRedirectDeferredWarning + tenantId, error instanceof Error ? error.name : error))
         const hostRegistry = new HostRegistry(hostStore)
         const hostChannel = new HostChannel({
             Hosts: hostRegistry, Placements: hostedPlacements, QueueStore: placementQueue, Codes: codes, Releases: new CatalogueOfferedReleases(deployments),
-            Link: new PlacementHiveLink(hostedPlacements, directory), Credentials: sealed, SealingKey: sealingKey, Hives: directory,
+            Link: new PlacementHiveLink(hostedPlacements, directory, brokerRedirect), Credentials: sealed, SealingKey: sealingKey, Hives: directory,
         })
         const usage = new ClientUsage(directory, emailDomains, [codes, hostedPlacements])
         const clientLock = new ClientLock()
@@ -370,9 +379,6 @@ export class ControlPlaneServer
         {
             console.warn(LedgerTenantClient.OffWarning)
         }
-        // The parent-IdP provisioning seam (federated-parent IdP): built once and shared by the customer API (connect-your-IdP,
-        // T-B4) and the control-plane host (signup/enrolment). Undefined when the seam is unconfigured.
-        const parentIdp = ControlPlaneServer.ParentIdpOf(process.env)
         const customerApi = new PlatformCustomerApiService({
             Statements: entitlements, Directory: directory, Domains: emailDomains, Usage: usage, Lock: clientLock, Codes: codes, Placements: hostedPlacements,
             Releases: deployments, Registrations: deployments, Reports: observations, Adverts: adverts, Intents: intentPublisher, Names: hiveNames,
