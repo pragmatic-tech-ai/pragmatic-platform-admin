@@ -247,4 +247,51 @@ describe('PlacementScheduler', () =>
         // A placement holds acme-bbbb-idp's console: a label acme-bbbb-idp would collide with acme-bbbb's sign-in name.
         assert.ok(world.Placements.LabelTaken('acme-bbbb'))
     })
+
+    /** Drives a request to placed with a hive enrolled from it, so the placement holds its host's slot and carries a hive id. */
+    async function placedWithHive(world: HostWorld, hiveId: string): Promise<string>
+    {
+        const placement = await world.Request()
+        await world.Scheduler.Tick()
+        await world.Directory.EnrolHive({
+            id: hiveId, tenantId: HostWorld.TenantA, level: HostWorld.HostedLevel, publicKey: 'k', keyId: 'kid', engineVersion: '0.1.0',
+            consoleAddress: { Option: ConsoleAddressOption.RelayedHiveSubdomain, Host: world.Placement(placement.id).label + '.' + ConsoleAddress.HiveDomain, IngressAddress: null }, enrolledBy: 'x',
+        })
+        await world.Placements.MarkPlaced(placement.id, { host: '10.0.0.1', port: 6443 })
+        await world.Placements.LinkHive(placement.id, hiveId)
+        return placement.id
+    }
+
+    it('reconciles an orphaned placement: its hive record gone, it begins removal so the host frees the slot', async () =>
+    {
+        const world = await HostWorld.Create()
+        await world.ReportingHost()
+        const id = await placedWithHive(world, 'hvaaaaaaaaaa')
+        await world.Scheduler.Tick()
+        assert.equal(world.Placement(id).state, PlacementState.Placed, 'its hive still stands: nothing to reconcile')
+        await world.Directory.DeleteHive('hvaaaaaaaaaa')
+        await world.Scheduler.Tick()
+        assert.equal(world.Placement(id).state, PlacementState.Removing, 'the orphan now frees its slot')
+    })
+
+    it('leaves a placement whose hive has only left (its record stands) for the customer-leave removal, not the orphan sweep', async () =>
+    {
+        const world = await HostWorld.Create()
+        await world.ReportingHost()
+        const id = await placedWithHive(world, 'hvaaaaaaaaaa')
+        await world.Directory.MarkHiveLeft('hvaaaaaaaaaa')
+        await world.Scheduler.Tick()
+        assert.equal(world.Placement(id).state, PlacementState.Placed, 'a left hive keeps its record; the sweep touches only a gone record')
+    })
+
+    it('never sweeps a placement no hive enrolled from yet (no hive id), however its host placed it', async () =>
+    {
+        const world = await HostWorld.Create()
+        await world.ReportingHost()
+        const placement = await world.Request()
+        await world.Scheduler.Tick()
+        await world.Placements.MarkPlaced(placement.id, { host: '10.0.0.1', port: 6443 })
+        await world.Scheduler.Tick()
+        assert.equal(world.Placement(placement.id).state, PlacementState.Placed, 'no hive id: never an orphan')
+    })
 })

@@ -47,8 +47,8 @@ import type { HostRoutes } from './hosts/host-routes.js'
 import type { OperatorIntentRoutes } from './intents/operator-intent-routes.js'
 import type { RegistryOperatorRoutes } from './registry/registry-operator-routes.js'
 import type { PlatformDirectory } from './platform-directory.js'
-import type { PlacementRegistry } from './placement/placement-registry.js'
-import type { PlacementRecord } from './placement/placement-record.js'
+import { PlacementRegistry } from './placement/placement-registry.js'
+import { PlacementState, type PlacementRecord } from './placement/placement-record.js'
 import type { ConsoleAdvertRegistry } from './console-advert-registry.js'
 import type { ConsoleDomainApprovals } from './console-domain-approvals.js'
 import type { PlatformEmailDomains } from './platform-email-domains.js'
@@ -2054,6 +2054,9 @@ export class ControlPlaneHost
                 // Fail-closed: the hives guard runs first, then the per-tenant IdP is torn down BEFORE the record is removed,
                 // so a teardown failure leaves the tenant record for retry rather than stranding a live IdP.
                 directory.AssertTenantDeletable(id)
+                // Remove means remove: the tenant's placements that no hive enrolled from yet (requested/scheduled/placed)
+                // are decommissioned so their hosts free the slots they hold; a placement with a hive is removed with its hive.
+                await this.DecommissionTenantPlacements(id)
                 await this.options.Idp?.TeardownForTenant(id)
                 await directory.DeleteTenant(id)
                 await this.options.Provisioning.ForgetTenant(id)
@@ -2139,17 +2142,50 @@ export class ControlPlaneHost
 
     /**
      * Deletes a hive's records: the environments guard runs first so a non-empty hive is never dropped, then its rollout
-     * registration, the record and finally its console advert. The platform reaches into no cluster (the customer's own engine
-     * removes its workloads), so `force` changes nothing but the audit note.
+     * registration, the record and finally its console advert. A hive the console placed on a host (C5.1) also has its
+     * placement decommissioned — remove means remove: the host-agent deletes the cluster and the host frees the slot the
+     * placement held, exactly as the customer "leave hive" flow does. The platform reaches into no cluster itself (the
+     * customer's own engine removes its workloads for a self-run hive), so `force` changes nothing but the audit note.
      */
     private async DeleteHiveEverywhere(id: string): Promise<HiveDeleteOutcome>
     {
         const directory = this.options.Directory
         directory.AssertHiveDeletable(id)
+        const placements = this.options.Placements
+        const placement = placements?.OfHive(id)
         await this.options.Deployments.DeregisterHive(id)
         await directory.DeleteHive(id)
+        if (placements !== undefined && placement !== undefined && PlacementRegistry.IsRemovable(placement))
+        {
+            await placements.BeginRemoval(placement.id)
+        }
         await this.ForgetHiveAdvert(ControlPlaneHost.ForgetFailedLogPrefix, id)
         return { retained: [], failed: [] }
+    }
+
+    /**
+     * Decommissions every live placement of a tenant being deleted: one no hive enrolled from yet is withdrawn — cancelled
+     * while requested, otherwise its removal is begun so its host frees the slot. A placement already removing, removed,
+     * failed or cancelled is left as it is. A no-op when the console takes no hosts (no placements).
+     */
+    private async DecommissionTenantPlacements(tenantId: string): Promise<void>
+    {
+        const placements = this.options.Placements
+        if (placements === undefined)
+        {
+            return
+        }
+        for (const placement of placements.List().filter(record => record.tenantId === tenantId))
+        {
+            if (placement.state === PlacementState.Requested)
+            {
+                await placements.Cancel(placement.id)
+            }
+            else if (PlacementRegistry.IsRemovable(placement))
+            {
+                await placements.BeginRemoval(placement.id)
+            }
+        }
     }
 
     /**
