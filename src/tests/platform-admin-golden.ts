@@ -12,6 +12,8 @@ export class PlatformAdminGolden
      *  IdP), including publicIssuerBase (T-B4) and the operatorGroup/groupsClaim parent-link settings (T-B5); the
      *  descriptor's option groups are part of the signed descriptor, so a settings change re-pins it. Re-pinned when the
      *  dead `realm` setting was dropped (the parent realm is derived per-org `org-<clientId>`, not configured; T-B1 gap).
-     *  Re-pinned at 0.1.38 for the version bump alone (object-tag automation ceilings, B-tag-2): no settings changed. */
-    public static readonly Digest = 'sha256:4e5b4d5b62865710ef6203c3397918337a2f7cbddefdb5808d56631c7585b316'
+     *  Re-pinned at 0.1.38 for the version bump alone (object-tag automation ceilings, B-tag-2): no settings changed.
+     *  Re-pinned at 0.1.39 for the version bump alone (org-level entitlement fallback for a statement-less tenant): no
+     *  settings changed. */
+    public static readonly Digest = 'sha256:6181e6c3367ff06a212e28c7fd2cf270ad6c0e9ca435d8a231e262164bac0fa8'
 }
