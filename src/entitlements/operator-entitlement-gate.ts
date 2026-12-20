@@ -49,9 +49,11 @@ export class MissingTenantScopeError extends Error
 /**
  * The operator side's entitlement check, in the two-scope model: `create-tenant` is decided against the client's
  * client-scope statement (its `tenants` cap) at the client's current tenant count; `enrol-hive` and
- * `verify-email-domain` are decided against the tenant's own tenant-scope statement (its `hives`/`verified-domains`
- * budget) at that tenant's current usage, and additionally require the client's statement to be non-suspended (a
- * client-level hold cascades to every tenant). An operator creating a tenant or a hive for a client passes the same
+ * `verify-email-domain` are decided against a `hives`/`verified-domains` budget — the tenant's own tenant-scope
+ * statement when the ledger has issued one, otherwise the client/org plan's budget (the plan is org-level, so a
+ * just-born tenant with no statement of its own is judged against the org plan, not refused for a statement it does
+ * not have yet) — at that tenant's current usage, and additionally require the client's statement to be non-suspended
+ * (a client-level hold cascades to every tenant). An operator creating a tenant or a hive for a client passes the same
  * decision as the client's own admins. A client-scope decision and reservation are taken in the client's ClientLock
  * section; a tenant-scope one in the tenant's; a call spanning both nests client then tenant. The operator's work (an
  * IdP set-up, a provisioning: slow) runs after the section, outside the lock, and the reservation is released when the
@@ -161,8 +163,11 @@ export class OperatorEntitlementGate
         OperatorEntitlementGate.Admit(decision)
     }
 
-    /** A tenant-scope operation (`enrol-hive`/`verify-email-domain`): the tenant's own budget at its current usage, and
-     *  the client's statement must be non-suspended (the client-level hold cascades). */
+    /** A tenant-scope operation (`enrol-hive`/`verify-email-domain`): the budget at the tenant's current usage, and the
+     *  client's statement must be non-suspended (the client-level hold cascades). The plan is org/client-level, so the
+     *  budget is the tenant's own statement when the ledger has issued one and otherwise the client/org plan — a
+     *  just-born tenant (no statement of its own yet) is judged against the org plan, not refused `not-in-plan` for a
+     *  per-tenant statement it does not have. A client whose plan carries no such budget still refuses by default. */
     private async RequireTenantScope(clientId: string, tenantId: string, operation: EntitledOperation): Promise<void>
     {
         const client = await this.clientStatements?.Current(clientId)
@@ -176,10 +181,12 @@ export class OperatorEntitlementGate
             OperatorEntitlementGate.Admit(EntitlementDecision.Suspended)
             return
         }
+        // The plan is org/client-level: a tenant's own statement refines it once the ledger has issued one; until then
+        // the client/org plan (which carries the hives/verified-domains budget too) governs, so a just-born tenant can
+        // enrol its first hive. A client plan that carries no such budget still yields `not-in-plan` by default.
         const tenant = await this.tenantStatements?.CurrentTenant(tenantId)
-        const decision = tenant === undefined
-            ? EntitlementDecision.NotInPlan
-            : tenant.Entitlement.Decide(operation, await this.usage.Of(tenantId, operation))
+        const entitlement = tenant?.Entitlement ?? client.Entitlement
+        const decision = entitlement.Decide(operation, await this.usage.Of(tenantId, operation))
         OperatorEntitlementGate.Admit(decision)
     }
 
