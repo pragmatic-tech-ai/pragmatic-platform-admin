@@ -57,6 +57,8 @@ export type TenantRecord = {
     /** The parent operator groups that map to the tenant `admin` role: the org-admin group (every tenant maps it) plus this tenant's own per-tenant admin group (two-tier). Non-empty when set. */
     operatorGroups?: string[]
     operatorGroupsClaim?: string
+    /** The parent's private CA (PEM, a public certificate), set only when the tenant's parent was supplied per call (a throwaway parent of a temporary+teardown tenant) and chains to a private CA the hive must trust for that parent only. Absent for the control plane's own parent. */
+    parentCa?: string
     /** The automation tags on this tenant (object-tag ceilings, B-tag-2). A predefined set (ObjectTag); untagged reads as
      *  production (the supervised floor). The gate folds these into the effective level for a tag-governed action on the
      *  tenant; readable object metadata, not a secret. Absent (or an empty list) means untagged. */
@@ -71,6 +73,8 @@ export type TenantParentLink = {
     /** The org-admin group and this tenant's per-tenant admin group (two-tier); at least one. */
     operatorGroups: string[]
     operatorGroupsClaim?: string
+    /** The parent's private CA (PEM), set only for a per-call parent supplied with its own CA (see TenantRecord.parentCa). */
+    parentCa?: string
 }
 
 export type HiveRecord = {

@@ -160,7 +160,7 @@ export class ParentIdpTargets
             new ParentTargetPolicy(ParentIdpSettings.ProductionUrlsOf(env)),
             target => new ParentIdpProvisioner(
                 new IdpAdminClient({ baseUrl: target.AdminUrl, adminToken: target.AdminToken, ca: target.Ca }),
-                shared.HiveIdpZone, target.PublicIssuerBase, shared.OperatorGroup, shared.TenantGroupPrefix, shared.GroupsClaim))
+                shared.HiveIdpZone, target.PublicIssuerBase, shared.OperatorGroup, shared.TenantGroupPrefix, shared.GroupsClaim, target.Ca))
     }
 
     /** The provisioner that talks to the supplied parent. */

@@ -130,6 +130,15 @@ test('registers broker-<tenant> at the org parent realm with the hive tenant rea
     assert.deepEqual(client.ensuredGroups, [{ realm: 'org-c1', group: '/tenant-admins/t1' }])
 })
 
+test('a provisioner built over a per-call parent target returns that parent\'s private CA with the link, and none otherwise', async () =>
+{
+    const pem = '-----BEGIN CERTIFICATE-----\nMIIBTESTONLY\n-----END CERTIFICATE-----\n'
+    const own = await new ParentIdpProvisioner(new RecordingIdpAdminClient(), HiveIdpZone, PublicIssuerBase, OperatorGroup, TenantGroupPrefix, undefined).Register('c1', 't1', 'h1')
+    assert.equal(Object.hasOwn(own, 'ca'), false, 'the control plane\'s own parent chains to a public root: no CA rides the link')
+    const supplied = await new ParentIdpProvisioner(new RecordingIdpAdminClient(), HiveIdpZone, PublicIssuerBase, OperatorGroup, TenantGroupPrefix, undefined, pem).Register('c1', 't1', 'h1')
+    assert.equal(supplied.ca, pem)
+})
+
 test('the minted client secret is 32 random bytes, base64url, and fresh on each registration (re-register rotates)', async () =>
 {
     const client = new RecordingIdpAdminClient()

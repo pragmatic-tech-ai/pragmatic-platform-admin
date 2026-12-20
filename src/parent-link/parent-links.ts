@@ -49,7 +49,8 @@ export class PlatformParentLinks implements IParentLinks
             ClientId: tenant.brokerClientId,
             ClientSecret: secret.toString('utf8'),
             Groups: tenant.operatorGroups,
-            GroupsClaim: tenant.operatorGroupsClaim
+            GroupsClaim: tenant.operatorGroupsClaim,
+            ...(tenant.parentCa === undefined ? {} : { Ca: tenant.parentCa })
         }
     }
 }

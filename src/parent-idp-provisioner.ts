@@ -59,6 +59,10 @@ export interface ParentLinkProvision extends BrokerClientCredential
     issuer: string
     groups: string[]
     groupsClaim: string | undefined
+    /** The private CA (PEM) the parent's TLS chains to, present only when the provisioner was built over a per-call parent target
+     *  (a throwaway parent): delivered to the hive so the tenant realm trusts that parent, and only that parent. Absent for the
+     *  control plane's own configured parent, which chains to a public root. */
+    ca?: string
 }
 
 /**
@@ -165,7 +169,9 @@ export class ParentIdpProvisioner implements IParentIdpProvisioner
         private readonly operatorGroup: string,
         /** The prefix of each tenant's own per-tenant admin group (`<prefix><tenantId>`), mapped only by that tenant's realm. */
         private readonly tenantGroupPrefix: string,
-        private readonly groupsClaim: string | undefined)
+        private readonly groupsClaim: string | undefined,
+        /** The PEM CA of a per-call parent target, delivered with the parent link; undefined for the control plane's own parent. */
+        private readonly privateCa?: string)
     {
     }
 
@@ -198,7 +204,7 @@ export class ParentIdpProvisioner implements IParentIdpProvisioner
         await this.client.EnsureGroup(orgRealm, tenantGroup)
         // The issuer names the org parent realm the client was just registered in, so the tenant realm delegates to exactly
         // the directory that holds the broker client — issuer and registration realm can never drift.
-        return { clientId: brokerClientId, secret, redirectUri, issuer: this.publicIssuerBase + Reg.RealmsSegment + orgRealm, groups: [this.operatorGroup, tenantGroup], groupsClaim: this.groupsClaim }
+        return { clientId: brokerClientId, secret, redirectUri, issuer: this.publicIssuerBase + Reg.RealmsSegment + orgRealm, groups: [this.operatorGroup, tenantGroup], groupsClaim: this.groupsClaim, ...(this.privateCa === undefined ? {} : { ca: this.privateCa }) }
     }
 
     public async Deregister(clientId: string, tenantId: string): Promise<void>
