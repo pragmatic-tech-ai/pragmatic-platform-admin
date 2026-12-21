@@ -22,5 +22,5 @@ export class PlatformAdminGolden
      *  (frontdoor control-plane self-upgrade, Task 3b): the new hostId setting (PRAGMATIC_ADMIN_CONTROL_PLANE_HOST_ID).
      *  Re-pinned at Task 4 for the executorSecret setting (PRAGMATIC_ADMIN_CONTROL_PLANE_EXECUTOR_SECRET_FILE) added to
      *  the controlPlane group (the host executor's pull/report link) and that group's description. */
-    public static readonly Digest = 'sha256:fc11a91e7205c76e2835387b1d3a77c167614963fae90b34fe9cdfb87dd82d95'
+    public static readonly Digest = 'sha256:6e2f093553ab4cd556c346ded80716584c904c125f3fdd27d2656ab36de2741f'
 }
