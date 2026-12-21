@@ -393,8 +393,8 @@ export class ControlPlaneHost
     // code ceiling Autonomous: Autonomous on a temporary/teardown test tenant, folded to Supervised on a production
     // (untagged) tenant by the Min clamp. The handlers additionally refuse outright (403) a tenant that is not both
     // temporary and teardown, so an autonomous call can only ever touch a provably-disposable test tenant — never staff.
-    private static readonly ActionRealmRegisterLoginClient = 'platform.tenant.realm.register-login-client'
-    private static readonly ActionRealmDeregisterLoginClient = 'platform.tenant.realm.deregister-login-client'
+    private static readonly ActionRealmRegisterLoginClient = 'platform.tenant-realm.register-login-client'
+    private static readonly ActionRealmDeregisterLoginClient = 'platform.tenant-realm.deregister-login-client'
     private static readonly ActionOrgPrincipalSeed = 'platform.org-operators.seed-principal'
     private static readonly ActionOrgPrincipalTeardown = 'platform.org-operators.teardown-principal'
     private static readonly ActionTenantDeregisterBroker = 'platform.tenant.deregister-broker'

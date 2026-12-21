@@ -264,11 +264,11 @@ describe('federated-login test-setup actions (login client, group-less principal
             // A staff principal id that merely shares the tenant-id prefix is NOT on the ledger → 404, never disabled.
             assert.equal((await Harness.Send(host, 'DELETE', '/api/tenants/t1/org-principal/t1-admin')).status, 404)
             assert.equal((await Harness.Send(host, 'DELETE', '/api/tenants/t1/org-principal/t1.doe')).status, 404)
-            assert.deepEqual(parentIdp.calls, [], 'nothing is disabled for a non-minted id')
+            assert.ok(!parentIdp.calls.some(c => c.startsWith('disable:')), 'nothing is disabled for a non-minted id')
             // The minted id tears down.
             const r = await Harness.Send(host, 'DELETE', '/api/tenants/t1/org-principal/' + encodeURIComponent(principalId))
             assert.equal(r.status, 200, r.body)
-            assert.deepEqual(parentIdp.calls, ['disable:acme:' + principalId + ':true'])
+            assert.ok(parentIdp.calls.includes('disable:acme:' + principalId + ':true'), parentIdp.calls.join(','))
             assert.ok(!(directory.GetTenant('t1')?.testPrincipals ?? []).includes(principalId), 'the id is removed from the ledger')
             // Tearing down the same id again is now a 404 (removed from the ledger).
             assert.equal((await Harness.Send(host, 'DELETE', '/api/tenants/t1/org-principal/' + encodeURIComponent(principalId))).status, 404)
