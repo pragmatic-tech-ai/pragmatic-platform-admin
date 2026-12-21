@@ -139,9 +139,10 @@ export class PlatformAdminComponent
             },
             {
                 name: 'controlPlane',
-                description: 'The frontdoor control-plane self-upgrade action (Option A, in-process half): it mints a signed upgrade order a host executor pulls. Off until a host executor id is set (and the release read credential, which resolves the target digest).',
+                description: 'The frontdoor control-plane self-upgrade action (Option A): it mints a signed upgrade order a host executor pulls, and (with the executor secret) serves the executor its pull/report routes on the internal listener. Off until a host executor id is set (and the release read credential, which resolves the target digest).',
                 settings: [
                     { name: 'hostId', type: SettingType.String, source: 'PRAGMATIC_ADMIN_CONTROL_PLANE_HOST_ID', description: 'The frontdoor host executor the signed upgrade order is addressed to (its envelope audience). Unset, the self-upgrade action is absent.' },
+                    { name: 'executorSecret', type: SettingType.String, source: 'PRAGMATIC_ADMIN_CONTROL_PLANE_EXECUTOR_SECRET_FILE', secret: true, description: 'The shared secret the co-located host executor authenticates its pull/report link with (a mounted secret file, its own HMAC label). Unset, the executor routes are absent and the signed orders sit pending.' },
                 ],
             },
             {

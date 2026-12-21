@@ -19,6 +19,8 @@ export class PlatformAdminGolden
      *  completes a never-published removal and an unplaceable tenant id is refused, so a removal can never leak a host
      *  slot): no settings changed. Re-pinned at 0.1.42 for the version bump alone (set the parent broker redirect to the
      *  real serving host after enrolment, #32): no settings changed. Re-pinned for the controlPlane option group
-     *  (frontdoor control-plane self-upgrade, Task 3b): the new hostId setting (PRAGMATIC_ADMIN_CONTROL_PLANE_HOST_ID). */
+     *  (frontdoor control-plane self-upgrade, Task 3b): the new hostId setting (PRAGMATIC_ADMIN_CONTROL_PLANE_HOST_ID).
+     *  Re-pinned at Task 4 for the executorSecret setting (PRAGMATIC_ADMIN_CONTROL_PLANE_EXECUTOR_SECRET_FILE) added to
+     *  the controlPlane group (the host executor's pull/report link) and that group's description. */
     public static readonly Digest = 'sha256:fc11a91e7205c76e2835387b1d3a77c167614963fae90b34fe9cdfb87dd82d95'
 }

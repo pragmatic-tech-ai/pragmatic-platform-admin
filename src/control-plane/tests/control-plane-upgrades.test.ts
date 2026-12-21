@@ -284,7 +284,7 @@ describe('ControlPlaneUpgrades pending orders', () =>
         const pending = Service.PendingOrders([Cases.Component])
         assert.equal(pending.length, 1)
         assert.deepEqual({ id: pending[0]!.id, component: pending[0]!.component }, { id: intent.id, component: Cases.Component })
-        assert.equal(pending[0]!.envelope, intent.envelope)
+        assert.deepEqual(pending[0]!.envelope, intent.envelope)
     })
 
     it('drops an order once it is reported to a retiring status, but keeps an in-flight one', async () =>
