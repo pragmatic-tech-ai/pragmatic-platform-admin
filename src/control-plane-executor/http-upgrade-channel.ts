@@ -62,11 +62,11 @@ export class HttpUpgradeChannel implements IUpgradeChannel
         return body.orders.map(order => C.OrderOf(order))
     }
 
-    public async Report(id: string, status: ControlPlaneIntentStatus, runningDigest?: string): Promise<void>
+    public async Report(id: string, status: ControlPlaneIntentStatus, runningDigest?: string, reason?: string): Promise<void>
     {
         const C = HttpUpgradeChannel
         const url = new URL(ControlPlaneExecutorLink.ReportPath, this.base)
-        const body: ControlPlaneReportWire = { id, status, ...(runningDigest === undefined ? {} : { runningDigest }) }
+        const body: ControlPlaneReportWire = { id, status, ...(runningDigest === undefined ? {} : { runningDigest }), ...(reason === undefined ? {} : { reason }) }
         await this.Send(url, C.PostMethod, body)
     }
 

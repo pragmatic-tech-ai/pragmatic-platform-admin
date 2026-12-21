@@ -162,14 +162,16 @@ export class ControlPlaneUpgrades
      * image a later manual rollback targets. A report for an unknown intent is refused. This is how the status read
      * stops showing the gated-off placeholders and reflects the roll an enrolled executor is driving.
      */
-    public async Report(intentId: string, status: ControlPlaneIntentStatus, runningDigest?: string): Promise<ControlPlaneUpgradeIntent>
+    public async Report(intentId: string, status: ControlPlaneIntentStatus, runningDigest?: string, reason?: string): Promise<ControlPlaneUpgradeIntent>
     {
         const existing = this.deps.Store.Get(intentId)
         if (existing === undefined)
         {
             throw new ControlPlaneUpgradeRefusedError(ControlPlaneUpgradeRefusal.UnknownIntent)
         }
-        const updated: ControlPlaneUpgradeIntent = { ...existing, status, runningDigest: runningDigest ?? existing.runningDigest }
+        // A reason only ever arrives on a terminal failure (Failed / RolledBack); a successful report carries none and
+        // keeps whatever was recorded (null on a clean roll), so the status read shows why a roll did not land.
+        const updated: ControlPlaneUpgradeIntent = { ...existing, status, runningDigest: runningDigest ?? existing.runningDigest, failureReason: reason ?? existing.failureReason }
         await this.deps.Store.Put(updated)
         return updated
     }
@@ -258,6 +260,7 @@ export class ControlPlaneUpgrades
             publishedBy,
             approvalId,
             runningDigest: null,
+            failureReason: null,
             issuedAt: envelope.IssuedAt.toISOString(),
             expiresAt: envelope.ExpiresAt.toISOString(),
             digest: envelope.Digest,

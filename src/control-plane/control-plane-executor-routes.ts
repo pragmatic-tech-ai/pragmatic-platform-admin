@@ -8,8 +8,9 @@ export interface IControlPlaneOrderService
 {
     /** The pending (non-terminal) orders for `components`, oldest first. */
     PendingOrders(components: readonly string[]): readonly ControlPlaneOrderWire[]
-    /** Applies a host executor's lifecycle report to a recorded intent; refuses an unknown id. */
-    Report(id: string, status: ControlPlaneIntentStatus, runningDigest?: string): Promise<unknown>
+    /** Applies a host executor's lifecycle report to a recorded intent; refuses an unknown id. `reason` is set only on a
+     *  terminal failure, naming the step and host error that abandoned the roll. */
+    Report(id: string, status: ControlPlaneIntentStatus, runningDigest?: string, reason?: string): Promise<unknown>
 }
 
 /**
@@ -29,9 +30,11 @@ export class ControlPlaneExecutorRoutes
     private static readonly IdField = 'id'
     private static readonly StatusField = 'status'
     private static readonly RunningDigestField = 'runningDigest'
+    private static readonly ReasonField = 'reason'
+    private static readonly MaxReasonLength = 1024
     private static readonly DigestPattern = /^sha256:[0-9a-f]{64}$/
     private static readonly OkBody = { ok: true }
-    private static readonly BadReportBody = 'Body must be { id, status, runningDigest? } with a known status and a sha256 digest'
+    private static readonly BadReportBody = 'Body must be { id, status, runningDigest?, reason? } with a known status, a sha256 digest and a reason of at most 1024 characters'
     private static readonly Statuses: ReadonlySet<string> = new Set(Object.values(ControlPlaneIntentStatus))
 
     public constructor(private readonly service: IControlPlaneOrderService)
@@ -72,7 +75,7 @@ export class ControlPlaneExecutorRoutes
         const report = C.ReportOf(await context.ReadJson())
         try
         {
-            await this.service.Report(report.id, report.status, report.runningDigest)
+            await this.service.Report(report.id, report.status, report.runningDigest, report.reason)
         }
         catch (error)
         {
@@ -86,7 +89,7 @@ export class ControlPlaneExecutorRoutes
         context.WriteJson(C.StatusOk, C.OkBody)
     }
 
-    private static ReportOf(body: unknown): { id: string; status: ControlPlaneIntentStatus; runningDigest?: string }
+    private static ReportOf(body: unknown): { id: string; status: ControlPlaneIntentStatus; runningDigest?: string; reason?: string }
     {
         const C = ControlPlaneExecutorRoutes
         if (!JsonFields.IsObject(body))
@@ -96,6 +99,7 @@ export class ControlPlaneExecutorRoutes
         const id = body[C.IdField]
         const status = body[C.StatusField]
         const runningDigest = body[C.RunningDigestField]
+        const reason = body[C.ReasonField]
         if (typeof id !== 'string' || id.length === 0 || typeof status !== 'string' || !C.Statuses.has(status))
         {
             throw new BadRequestProblem(C.BadReportBody)
@@ -104,6 +108,10 @@ export class ControlPlaneExecutorRoutes
         {
             throw new BadRequestProblem(C.BadReportBody)
         }
-        return { id, status: status as ControlPlaneIntentStatus, ...(runningDigest === undefined ? {} : { runningDigest }) }
+        if (reason !== undefined && (typeof reason !== 'string' || reason.length === 0 || reason.length > C.MaxReasonLength))
+        {
+            throw new BadRequestProblem(C.BadReportBody)
+        }
+        return { id, status: status as ControlPlaneIntentStatus, ...(runningDigest === undefined ? {} : { runningDigest }), ...(reason === undefined ? {} : { reason }) }
     }
 }

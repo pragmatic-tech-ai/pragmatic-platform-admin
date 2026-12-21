@@ -87,17 +87,23 @@ class FakeHost implements IHostOperations
 /** Records every transition the engine reports, in order, with the running digest it carried. */
 class Recorder implements IRollReporter
 {
-    public readonly Transitions: { Status: ControlPlaneIntentStatus; RunningDigest: string }[] = []
+    public readonly Transitions: { Status: ControlPlaneIntentStatus; RunningDigest: string; Reason: string | undefined }[] = []
 
-    public Report(status: ControlPlaneIntentStatus, runningDigest: string): Promise<void>
+    public Report(status: ControlPlaneIntentStatus, runningDigest: string, reason?: string): Promise<void>
     {
-        this.Transitions.push({ Status: status, RunningDigest: runningDigest })
+        this.Transitions.push({ Status: status, RunningDigest: runningDigest, Reason: reason })
         return Promise.resolve()
     }
 
     public Statuses(): ControlPlaneIntentStatus[]
     {
         return this.Transitions.map(t => t.Status)
+    }
+
+    /** The reason carried by the last (terminal) transition, or undefined when the terminal carried none. */
+    public LastReason(): string | undefined
+    {
+        return this.Transitions.at(-1)?.Reason
     }
 }
 
@@ -260,5 +266,72 @@ describe('ControlPlaneRoll', () =>
         host.FailReap = true
         const outcome = await new ControlPlaneRoll(host, new Recorder()).Run(Fixture.Order())
         assert.equal(outcome, ControlPlaneIntentStatus.Done)
+    })
+})
+
+describe('ControlPlaneRoll failure reasons', () =>
+{
+    it('records the insufficient-disk reason when free space is below the pull floor', async () =>
+    {
+        const host = new FakeHost(Fixture.From, FailAt.None, [true], 100 * 1024 * 1024)
+        const reporter = new Recorder()
+        await new ControlPlaneRoll(host, reporter).Run(Fixture.Order())
+        assert.equal(reporter.LastReason(), 'insufficient free disk to pull the target image')
+    })
+
+    it('names the failing step and host error when the pre-roll dump fails', async () =>
+    {
+        const host = new FakeHost(Fixture.From, FailAt.Dump)
+        const reporter = new Recorder()
+        await new ControlPlaneRoll(host, reporter).Run(Fixture.Order())
+        const reason = reporter.LastReason() ?? ''
+        assert.ok(reason.startsWith('pre-roll dump failed: '), reason)
+        assert.ok(reason.includes('dump:' + Fixture.Component), reason)
+    })
+
+    it('names the failing step and host error when the snapshot fails (no rollback)', async () =>
+    {
+        const host = new FakeHost(Fixture.From, FailAt.Snapshot)
+        const reporter = new Recorder()
+        await new ControlPlaneRoll(host, reporter).Run(Fixture.Order({ DumpBeforeRoll: false }))
+        const reason = reporter.LastReason() ?? ''
+        assert.ok(reason.startsWith('quadlet snapshot failed: '), reason)
+    })
+
+    it('records the swap error as the rollback reason when a step throws and the snapshot restores healthy', async () =>
+    {
+        const host = new FakeHost(Fixture.From, FailAt.Swap, [true])
+        const reporter = new Recorder()
+        const outcome = await new ControlPlaneRoll(host, reporter).Run(Fixture.Order({ DumpBeforeRoll: false }))
+        assert.equal(outcome, ControlPlaneIntentStatus.RolledBack)
+        const reason = reporter.LastReason() ?? ''
+        assert.ok(reason.startsWith('image swap or restart failed: '), reason)
+        assert.ok(reason.includes('swap:' + Fixture.Component), reason)
+    })
+
+    it('records the health-gate reason when the target never comes healthy and rolls back', async () =>
+    {
+        const host = new FakeHost(Fixture.From, FailAt.None, [false, true])
+        const reporter = new Recorder()
+        const outcome = await new ControlPlaneRoll(host, reporter).Run(Fixture.Order({ DumpBeforeRoll: false }))
+        assert.equal(outcome, ControlPlaneIntentStatus.RolledBack)
+        assert.equal(reporter.LastReason(), 'the target image did not pass its health gate')
+    })
+
+    it('records the rollback-unhealthy reason when the restored image never comes healthy', async () =>
+    {
+        const host = new FakeHost(Fixture.From, FailAt.None, [false, false])
+        const reporter = new Recorder()
+        const outcome = await new ControlPlaneRoll(host, reporter).Run(Fixture.Order({ DumpBeforeRoll: false }))
+        assert.equal(outcome, ControlPlaneIntentStatus.Failed)
+        assert.equal(reporter.LastReason(), 'the restored image did not pass its health gate after rollback')
+    })
+
+    it('carries no reason on a clean roll to Done', async () =>
+    {
+        const host = new FakeHost(Fixture.From)
+        const reporter = new Recorder()
+        await new ControlPlaneRoll(host, reporter).Run(Fixture.Order())
+        assert.ok(reporter.Transitions.every(t => t.Reason === undefined))
     })
 })
