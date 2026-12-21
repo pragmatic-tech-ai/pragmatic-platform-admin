@@ -33,15 +33,31 @@ class RecordingCommands implements IHostCommands
 {
     public readonly Runs: { Command: string; Args: string[] }[] = []
     public readonly Captures: { Command: string; Args: string[]; File: string }[] = []
+    public readonly Outputs: { Command: string; Args: string[] }[] = []
 
-    public constructor(private readonly dumpBytes: string = 'PGDMP')
+    public constructor(private readonly dumpBytes: string = 'PGDMP', private readonly listing: string = '', private readonly failRmi: ReadonlySet<string> = new Set())
     {
     }
 
     public Run(command: string, args: readonly string[]): Promise<void>
     {
         this.Runs.push({ Command: command, Args: [...args] })
+        if (args[0] === 'rmi' && this.failRmi.has(args[1] ?? ''))
+        {
+            return Promise.reject(new Error('image is in use: ' + args[1]))
+        }
         return Promise.resolve()
+    }
+
+    public Output(command: string, args: readonly string[]): Promise<string>
+    {
+        this.Outputs.push({ Command: command, Args: [...args] })
+        return Promise.resolve(this.listing)
+    }
+
+    public RmiArgs(): string[]
+    {
+        return this.Runs.filter(run => run.Args[0] === 'rmi').map(run => run.Args[1] ?? '')
     }
 
     public async Capture(command: string, args: readonly string[], file: string): Promise<void>
@@ -302,7 +318,8 @@ describe('ControlPlaneRoll over real PodmanHostOperations', () =>
         try
         {
             const reporter = new Recorder()
-            const outcome = await new ControlPlaneRoll(bench.FastHealthOperations(), reporter).Run(order({ DumpBeforeRoll: true }))
+            // Floor 0: this integration test exercises the real host ops, not the free-space gate, so it must not depend on the test box's disk.
+            const outcome = await new ControlPlaneRoll(bench.FastHealthOperations(), reporter, 0).Run(order({ DumpBeforeRoll: true }))
             assert.equal(outcome, ControlPlaneIntentStatus.Done)
             // Every reported digest is the bare pre-roll digest, which the admin's report validator accepts.
             assert.ok(reporter.Transitions.every(transition => transition.RunningDigest === Wire.FromDigest))
@@ -311,6 +328,76 @@ describe('ControlPlaneRoll over real PodmanHostOperations', () =>
             assert.equal(bench.commands.Captures.length, 1)
             const quadlet = await readFile(bench.quadletPath, 'utf8')
             assert.equal(bench.ImageLine(quadlet), 'Image=' + Wire.TargetRef)
+        }
+        finally
+        {
+            await bench.Dispose()
+        }
+    })
+})
+
+describe('PodmanHostOperations.Reap', () =>
+{
+    const Old1 = 'sha256:' + 'a'.repeat(64)
+    const Old2 = 'sha256:' + 'b'.repeat(64)
+
+    it('lists the repository images and removes only the digests not kept', async () =>
+    {
+        const listing = [Wire.FromDigest, Wire.TargetDigest, Old1, Old2].join('\n') + '\n'
+        const bench = await Bench.Open(Wire.TargetRef, new RecordingCommands('PGDMP', listing))
+        try
+        {
+            await bench.Operations().Reap(Wire.Component, [Wire.TargetDigest, Wire.FromDigest])
+            assert.deepEqual(bench.commands.Outputs, [{ Command: 'podman', Args: ['images', '--format', '{{.Digest}}', Wire.Repository] }])
+            // The kept target and previous digests survive; only the two superseded images are removed.
+            assert.deepEqual(bench.commands.RmiArgs(), [Wire.Repository + '@' + Old1, Wire.Repository + '@' + Old2])
+        }
+        finally
+        {
+            await bench.Dispose()
+        }
+    })
+
+    it('tolerates an image it cannot remove and still reaps the rest', async () =>
+    {
+        const listing = [Old1, Old2].join('\n') + '\n'
+        const inUse = new Set([Wire.Repository + '@' + Old1])
+        const bench = await Bench.Open(Wire.TargetRef, new RecordingCommands('PGDMP', listing, inUse))
+        try
+        {
+            await bench.Operations().Reap(Wire.Component, [Wire.TargetDigest])
+            assert.deepEqual(bench.commands.RmiArgs(), [Wire.Repository + '@' + Old1, Wire.Repository + '@' + Old2])
+        }
+        finally
+        {
+            await bench.Dispose()
+        }
+    })
+
+    it('ignores blank lines in the image listing', async () =>
+    {
+        const bench = await Bench.Open(Wire.TargetRef, new RecordingCommands('PGDMP', '\n' + Old1 + '\n\n'))
+        try
+        {
+            await bench.Operations().Reap(Wire.Component, [Wire.TargetDigest])
+            assert.deepEqual(bench.commands.RmiArgs(), [Wire.Repository + '@' + Old1])
+        }
+        finally
+        {
+            await bench.Dispose()
+        }
+    })
+})
+
+describe('PodmanHostOperations.FreeBytes', () =>
+{
+    it('returns a positive free-byte count for the filesystem holding the component store', async () =>
+    {
+        const bench = await Bench.Open(Wire.FromRef)
+        try
+        {
+            const free = await bench.Operations().FreeBytes(Wire.Component)
+            assert.ok(Number.isFinite(free) && free > 0)
         }
         finally
         {
