@@ -39,6 +39,8 @@ export enum PlatformAdminRegistry
     PlacementQueue = 'placement_queue',
     /** Each hive's signed intents (C3.4: IntentStore). */
     HiveIntents = 'hive_intents',
+    /** The frontdoor control-plane's signed self-upgrade/rollback intents (ControlPlaneIntentStore). */
+    ControlPlaneIntents = 'control_plane_intents',
     /** Each Hosted hive's newest signed service-account key set, under its label (workload identity). */
     ServiceAccountIssuers = 'service_account_issuers',
     /** The ledger's entitlement statements: SqlEntitlementSink's own rows (an EntitlementRecord per client, written

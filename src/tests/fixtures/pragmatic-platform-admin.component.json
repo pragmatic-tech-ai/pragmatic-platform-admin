@@ -479,6 +479,19 @@
       ]
     },
     {
+      "name": "controlPlane",
+      "description": "The frontdoor control-plane self-upgrade action (Option A, in-process half): it mints a signed upgrade order a host executor pulls. Off until a host executor id is set (and the release read credential, which resolves the target digest).",
+      "settings": [
+        {
+          "name": "hostId",
+          "type": "string",
+          "required": false,
+          "secret": false,
+          "description": "PRAGMATIC_ADMIN_CONTROL_PLANE_HOST_ID: The frontdoor host executor the signed upgrade order is addressed to (its envelope audience). Unset, the self-upgrade action is absent."
+        }
+      ]
+    },
+    {
       "name": "tenantPlane",
       "description": "The tenant plane co-hosted with the operator listener (on when port and baseDomain are set).",
       "settings": [

@@ -1,0 +1,189 @@
+import { describe, it } from 'node:test'
+import assert from 'node:assert/strict'
+import { generateKeyPairSync } from 'node:crypto'
+import { ControlPlaneUpgrade, EnvelopeVerifier, InMemoryNonceLedger, KeyDirectory, MessageKind, Participant, ProtocolVerificationError, SignedEnvelope, SystemProtocolClock, VerificationFailure, type IProtocolClock, type SignedEnvelopeJson, type SigningPublicKey } from '@pragmatic-tech-ai/pragmatic-hive-protocol'
+import { MemoryRecordMap } from '../../tenant-plane/index.js'
+import { ControlPlaneIntentSigner } from '../control-plane-intent-signer.js'
+import { RunningComponentVersions } from '../control-plane-component-sources.js'
+import { ControlPlaneUpgrades, type IControlPlaneDigests } from '../control-plane-upgrades.js'
+import { ControlPlaneIntentStatus, ControlPlaneIntentStore, ControlPlaneUpgradeRefusal, ControlPlaneUpgradeRefusedError, type ControlPlaneUpgradeIntent } from '../control-plane-upgrade-intent.js'
+
+/** A registry stub: answers a fixed digest per version, or throws to stand for an unreachable registry. */
+class FakeDigests implements IControlPlaneDigests
+{
+    public constructor(private readonly byVersion: ReadonlyMap<string, string>, private readonly fail: boolean = false)
+    {
+    }
+
+    public DigestFor(_component: string, version: string): Promise<string>
+    {
+        if (this.fail)
+        {
+            return Promise.reject(new Error('registry down'))
+        }
+        const digest = this.byVersion.get(version)
+        return digest === undefined ? Promise.reject(new Error('no such version')) : Promise.resolve(digest)
+    }
+}
+
+class Cases
+{
+    public static readonly Component = ControlPlaneUpgrades.PlatformAdminComponent
+    public static readonly Running = '0.1.40'
+    public static readonly TargetVersion = '0.1.41'
+    public static readonly TargetDigest = 'sha256:' + 'a'.repeat(64)
+    public static readonly HostId = 'frontdoor-host'
+    public static readonly PublishedBy = 'operator:admin@control-plane.test'
+    private static readonly Reason = 'roll admin to the signed 0.1.41 index'
+    private static readonly KeyType = 'ed25519'
+    private static readonly PemFormat = 'pem'
+
+    public static async Build(options: { digests?: IControlPlaneDigests } = {}): Promise<{ Service: ControlPlaneUpgrades; Signer: ControlPlaneIntentSigner; Store: ControlPlaneIntentStore; Clock: IProtocolClock }>
+    {
+        const pair = generateKeyPairSync(Cases.KeyType, { publicKeyEncoding: { type: 'spki', format: Cases.PemFormat }, privateKeyEncoding: { type: 'pkcs8', format: Cases.PemFormat } })
+        const clock = new SystemProtocolClock()
+        const signer = ControlPlaneIntentSigner.FromPrivatePem(pair.privateKey, Cases.HostId, clock)
+        const store = new ControlPlaneIntentStore(new MemoryRecordMap<ControlPlaneUpgradeIntent>())
+        await store.Load()
+        const digests = options.digests ?? new FakeDigests(new Map([[Cases.TargetVersion, Cases.TargetDigest]]))
+        const service = new ControlPlaneUpgrades({
+            Store: store,
+            Signer: signer,
+            Digests: digests,
+            RunningVersions: new RunningComponentVersions(new Map([[Cases.Component, Cases.Running]])),
+        })
+        return { Service: service, Signer: signer, Store: store, Clock: clock }
+    }
+
+    public static UpgradeBody(overrides: Record<string, unknown> = {}): Record<string, unknown>
+    {
+        return { targetDigest: Cases.TargetDigest, targetVersion: Cases.TargetVersion, dumpBeforeRoll: true, reason: Cases.Reason, ...overrides }
+    }
+
+    /** A host executor's verifier for `hostId`, trusting the platform under `trustRoot` and keyed on the same clock. */
+    public static Verifier(trustRoot: SigningPublicKey, clock: IProtocolClock, hostId: string = Cases.HostId): EnvelopeVerifier
+    {
+        return new EnvelopeVerifier({
+            Self: Participant.Host(hostId),
+            Keys: new KeyDirectory().Add(Participant.Platform, trustRoot),
+            Nonces: new InMemoryNonceLedger(clock),
+            Clock: clock,
+        })
+    }
+
+    /** A fresh independent signer (a foreign trust root), to stand for an order signed under the wrong key. */
+    public static Signer(clock: IProtocolClock): ControlPlaneIntentSigner
+    {
+        const pair = generateKeyPairSync(Cases.KeyType, { publicKeyEncoding: { type: 'spki', format: Cases.PemFormat }, privateKeyEncoding: { type: 'pkcs8', format: Cases.PemFormat } })
+        return ControlPlaneIntentSigner.FromPrivatePem(pair.privateKey, Cases.HostId, clock)
+    }
+
+    public static async RefusalOf(work: () => Promise<unknown>): Promise<ControlPlaneUpgradeRefusal>
+    {
+        try
+        {
+            await work()
+        }
+        catch (err)
+        {
+            assert.ok(err instanceof ControlPlaneUpgradeRefusedError, `expected a refusal, got ${String(err)}`)
+            return err.Code
+        }
+        throw new assert.AssertionError({ message: 'expected a refusal, but the call resolved' })
+    }
+}
+
+describe('ControlPlaneUpgrades', () =>
+{
+    it('records a pending signed upgrade intent for a valid target', async () =>
+    {
+        const { Service, Store } = await Cases.Build()
+        const intent = await Service.Upgrade(Cases.Component, Cases.UpgradeBody(), Cases.PublishedBy, null)
+        assert.equal(intent.component, Cases.Component)
+        assert.equal(intent.targetDigest, Cases.TargetDigest)
+        assert.equal(intent.targetVersion, Cases.TargetVersion)
+        assert.equal(intent.status, ControlPlaneIntentStatus.Pending)
+        // The running digest is an executor-reported slot, empty until one is enrolled.
+        assert.equal(intent.runningDigest, null)
+        assert.ok(intent.digest.startsWith('sha256:'))
+        assert.deepEqual(Store.List().map(r => r.id), [intent.id])
+    })
+
+    it('refuses a target not newer than the running version (no silent downgrade)', async () =>
+    {
+        const { Service } = await Cases.Build()
+        const code = await Cases.RefusalOf(() => Service.Upgrade(Cases.Component, Cases.UpgradeBody({ targetVersion: Cases.Running }), Cases.PublishedBy, null))
+        assert.equal(code, ControlPlaneUpgradeRefusal.NotNewer)
+    })
+
+    it('refuses an unknown component', async () =>
+    {
+        const { Service, Store } = await Cases.Build()
+        const code = await Cases.RefusalOf(() => Service.Upgrade('platform-edge', Cases.UpgradeBody(), Cases.PublishedBy, null))
+        assert.equal(code, ControlPlaneUpgradeRefusal.UnknownComponent)
+        assert.equal(Store.List().length, 0)
+    })
+
+    it('refuses a digest that does not match the version on the registry', async () =>
+    {
+        const digests = new FakeDigests(new Map([[Cases.TargetVersion, 'sha256:' + 'b'.repeat(64)]]))
+        const { Service } = await Cases.Build({ digests })
+        const code = await Cases.RefusalOf(() => Service.Upgrade(Cases.Component, Cases.UpgradeBody(), Cases.PublishedBy, null))
+        assert.equal(code, ControlPlaneUpgradeRefusal.DigestMismatch)
+    })
+
+    it('refuses when the registry cannot be reached', async () =>
+    {
+        const { Service } = await Cases.Build({ digests: new FakeDigests(new Map(), true) })
+        const code = await Cases.RefusalOf(() => Service.Upgrade(Cases.Component, Cases.UpgradeBody(), Cases.PublishedBy, null))
+        assert.equal(code, ControlPlaneUpgradeRefusal.RegistryUnavailable)
+    })
+
+    it('refuses a malformed digest', async () =>
+    {
+        const { Service } = await Cases.Build()
+        const code = await Cases.RefusalOf(() => Service.Upgrade(Cases.Component, Cases.UpgradeBody({ targetDigest: 'not-a-digest' }), Cases.PublishedBy, null))
+        assert.equal(code, ControlPlaneUpgradeRefusal.Malformed)
+    })
+
+    it('signs the upgrade as a ControlPlaneUpgrade envelope that verifies on the host executor', async () =>
+    {
+        const { Service, Signer, Clock } = await Cases.Build()
+        const intent = await Service.Upgrade(Cases.Component, Cases.UpgradeBody(), Cases.PublishedBy, null)
+        const verified = await Cases.Verifier(Signer.PublicKey, Clock).Verify(SignedEnvelope.Parse(intent.envelope), MessageKind.ControlPlaneUpgrade, ControlPlaneUpgrade)
+        assert.equal(verified.Body.Component, Cases.Component)
+        assert.equal(verified.Body.TargetDigest, Cases.TargetDigest)
+        assert.equal(verified.Body.TargetVersion, Cases.TargetVersion)
+        assert.equal(verified.Body.DumpBeforeRoll, true)
+    })
+
+    it('rejects a tampered body, an order signed under the wrong key, and one addressed to another host', async () =>
+    {
+        const { Service, Signer, Clock } = await Cases.Build()
+        const intent = await Service.Upgrade(Cases.Component, Cases.UpgradeBody(), Cases.PublishedBy, null)
+
+        // Tamper: edit the signed digest in the stored envelope; the signature no longer covers the body.
+        const tampered = JSON.parse(JSON.stringify(intent.envelope)) as SignedEnvelopeJson
+        tampered.Body = { ...(tampered.Body as Record<string, unknown>), TargetDigest: 'sha256:' + 'c'.repeat(64) }
+        await assert.rejects(
+            Cases.Verifier(Signer.PublicKey, Clock).Verify(SignedEnvelope.Parse(tampered), MessageKind.ControlPlaneUpgrade, ControlPlaneUpgrade),
+            (err: unknown) => err instanceof ProtocolVerificationError && err.Failure === VerificationFailure.BadSignature)
+
+        // Verified under a foreign trust root: the key id does not match the one the host trusts.
+        await assert.rejects(
+            Cases.Verifier(Cases.Signer(Clock).PublicKey, Clock).Verify(SignedEnvelope.Parse(intent.envelope), MessageKind.ControlPlaneUpgrade, ControlPlaneUpgrade),
+            ProtocolVerificationError)
+
+        // An order for this host is refused by a verifier receiving for another host (the audience binds it).
+        await assert.rejects(
+            Cases.Verifier(Signer.PublicKey, Clock, 'other-host').Verify(SignedEnvelope.Parse(intent.envelope), MessageKind.ControlPlaneUpgrade, ControlPlaneUpgrade),
+            (err: unknown) => err instanceof ProtocolVerificationError && err.Failure === VerificationFailure.WrongAudience)
+    })
+
+    it('records the redeeming approval id as metadata when gated', async () =>
+    {
+        const { Service } = await Cases.Build()
+        const intent = await Service.Upgrade(Cases.Component, Cases.UpgradeBody(), Cases.PublishedBy, 'ap-abc123')
+        assert.equal(intent.approvalId, 'ap-abc123')
+    })
+})

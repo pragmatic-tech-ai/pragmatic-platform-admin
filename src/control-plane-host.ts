@@ -68,6 +68,8 @@ import { GroupApprovalGate } from './automation/group-approval-gate.js'
 import { GroupApprovalEndpoint } from './automation/group-approval-endpoint.js'
 import { RouteGroupDispatcher } from './automation/route-group-dispatcher.js'
 import { InMemoryGroupApprovalRepository, type IGroupApprovalRepository } from './automation/group-approval-repository.js'
+import { ControlPlaneUpgrades } from './control-plane/control-plane-upgrades.js'
+import { ControlPlaneUpgradeRefusedError, type ControlPlaneUpgradeIntent } from './control-plane/control-plane-upgrade-intent.js'
 
 export type { EnvironmentDto }
 
@@ -252,6 +254,11 @@ export interface ControlPlaneHostOptions
      *  hive tags are still served through the directory). The gate reads environment tags through its own object-tag
      *  source, independent of this. */
     EnvironmentTags?: IEnvironmentTagStore
+    /** The frontdoor control-plane self-upgrade action (Option A, in-process half): validates and records a signed
+     *  upgrade/rollback intent a host executor pulls. With it, POST /api/control-plane/components/:component/upgrade and
+     *  .../rollback are mounted (both Supervised); without it those routes are absent. Gated off: with no executor
+     *  enrolled the intent simply sits pending and nothing acts on it. */
+    ControlPlane?: ControlPlaneUpgrades
 }
 
 /**
@@ -306,6 +313,8 @@ export class ControlPlaneHost
     private static readonly ManifestsPath = '/api/manifests'
     private static readonly ReleasesRefreshPath = '/api/releases/refresh'
     private static readonly ManifestWithdrawnPath = '/api/manifests/:version/withdrawn'
+    private static readonly ControlPlaneComponentsPath = '/api/control-plane/components'
+    private static readonly ControlPlaneUpgradePath = '/api/control-plane/components/:component/upgrade'
     private static readonly PoliciesPath = '/api/policies'
     private static readonly GatingAllPath = '/api/gating'
     private static readonly SelectionsPath = '/api/selections'
@@ -389,6 +398,10 @@ export class ControlPlaneHost
     // throwaway object, never a production one.
     private static readonly ActionTenantCreateEphemeral = 'platform.tenant.create-ephemeral'
     private static readonly ActionProvisionEphemeral = 'platform.provision.ephemeral'
+    // Frontdoor control-plane self-upgrade (Option A). Supervised: an agent invokes, the gate queues, a human approves,
+    // the agent redeems; the handler then records a signed intent a frontdoor host executor pulls. The target digest is
+    // the reviewable artifact in the approval preview, so no field is Sensitive. Gated off until an executor is enrolled.
+    private static readonly ActionControlPlaneUpgrade = 'platform.control-plane.self-upgrade'
     private static readonly TenantPolicyArea = 'platform.tenant-policy.'
     private static readonly HivePolicyArea = 'platform.hive-policy.'
     private static readonly PolicyVerbSetChannels = 'set-channels'
@@ -404,6 +417,7 @@ export class ControlPlaneHost
     private static readonly ClientIdParam = 'clientId'
     private static readonly VersionParam = 'version'
     private static readonly MutationParam = 'mutation'
+    private static readonly ComponentParam = 'component'
     // Supervised route body fields that can carry credential material (a sealed registry-credential reference, registry.credentialRef):
     // redacted in the approval preview so no secret reference is ever stored. Hive create carries it at `registry`; provision nests
     // the hive (with its registry) under `hive`, and redaction is top-level, so the whole `hive` sub-object is masked.
@@ -714,6 +728,16 @@ export class ControlPlaneHost
         write(HttpMethod.Post, C.ReleasesRefreshPath, C.ActionReleasesRefresh, AutomationCeiling.Supervised, ctx => this.HandleReleasesRefresh(ctx))
         write(HttpMethod.Post, C.ManifestWithdrawnPath, C.ActionReleasesWithdraw, AutomationCeiling.Supervised, ctx => this.HandleWithdraw(ctx))
         write(HttpMethod.Delete, C.ManifestWithdrawnPath, C.ActionReleasesRestore, AutomationCeiling.Supervised, ctx => this.HandleRestore(ctx))
+        // Frontdoor control-plane self-upgrade (Option A): mounted only when the action is configured. Supervised;
+        // the handler records a signed intent a host executor pulls (nothing acts on it until one is enrolled).
+        const controlPlane = this.options.ControlPlane
+        if (controlPlane !== undefined)
+        {
+            // Ungoverned status read: the per-component intent history, the latest intent and its status, and the
+            // running-image digest / health placeholders a host executor fills once enrolled (both roles may read it).
+            read(C.ControlPlaneComponentsPath, ctx => ctx.WriteJson(C.StatusOk, controlPlane.ComponentStatuses()))
+            write(HttpMethod.Post, C.ControlPlaneUpgradePath, C.ActionControlPlaneUpgrade, AutomationCeiling.Supervised, ctx => this.HandleControlPlaneUpgrade(controlPlane, ctx))
+        }
         read(C.PoliciesPath, ctx => ctx.WriteJson(C.StatusOk, [...this.options.Deployments.AllPolicies()]))
         read(C.GatingAllPath, ctx => ctx.WriteJson(C.StatusOk, [...this.options.Deployments.AllGating()]))
         read(C.SelectionsPath, ctx => ctx.WriteJson(C.StatusOk, [...this.options.Deployments.AllSelections()]))
@@ -1894,6 +1918,66 @@ export class ControlPlaneHost
     {
         JsonApi.Drain(ctx.Request)
         ctx.WriteJson(ControlPlaneHost.StatusOk, await this.options.Deployments.SetWithdrawn(ctx.Param(ControlPlaneHost.VersionParam), false))
+    }
+
+    // ---- Frontdoor control-plane self-upgrade (Option A, in-process half) -----------------------------------------------
+
+    /**
+     * POST /api/control-plane/components/COMPONENT/upgrade `{ targetDigest, targetVersion, dumpBeforeRoll?, reason }`:
+     * records a signed upgrade intent a frontdoor host executor pulls (nothing acts on it until one is enrolled).
+     */
+    private async HandleControlPlaneUpgrade(controlPlane: ControlPlaneUpgrades, ctx: RequestContext): Promise<void>
+    {
+        await this.RecordControlPlaneIntent(ctx, (component, body, by) => controlPlane.Upgrade(component, body, by, null))
+    }
+
+    /** Reads the body, records the intent through `record`, answers the intent summary or the refusal's HTTP status. */
+    private async RecordControlPlaneIntent(ctx: RequestContext, record: (component: string, body: Record<string, unknown>, publishedBy: string) => Promise<ControlPlaneUpgradeIntent>): Promise<void>
+    {
+        const C = ControlPlaneHost
+        const body = await this.ReadJsonObject(ctx)
+        if (body === undefined)
+        {
+            return
+        }
+        try
+        {
+            const intent = await record(ctx.Param(C.ComponentParam), body, C.PublishedByOf(ctx))
+            ctx.WriteJson(C.StatusOk, C.ControlPlaneIntentDto(intent))
+        }
+        catch (err)
+        {
+            if (err instanceof ControlPlaneUpgradeRefusedError)
+            {
+                ctx.WriteJson(err.Status, { error: err.message })
+                return
+            }
+            throw err
+        }
+    }
+
+    /** Who a control-plane intent names: `operator:<email>` for a human, or the session subject (`agent:<id>`) otherwise. */
+    private static PublishedByOf(ctx: RequestContext): string
+    {
+        const who = ControlPlaneHost.Who(ctx)
+        return who.email.length > 0 ? ControlPlaneHost.OperatorKeyPrefix + who.email : ctx.RequireSession().Subject
+    }
+
+    /** The intent as the operator/approval preview reads it: coordinates and status, never the signed envelope bytes. */
+    private static ControlPlaneIntentDto(intent: ControlPlaneUpgradeIntent): Record<string, unknown>
+    {
+        return {
+            id: intent.id,
+            component: intent.component,
+            targetDigest: intent.targetDigest,
+            targetVersion: intent.targetVersion,
+            dumpBeforeRoll: intent.dumpBeforeRoll,
+            reason: intent.reason,
+            status: intent.status,
+            digest: intent.digest,
+            issuedAt: intent.issuedAt,
+            expiresAt: intent.expiresAt,
+        }
     }
 
     // ---- Platform records -----------------------------------------------------------------------------------------------
