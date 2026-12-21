@@ -315,6 +315,7 @@ export class ControlPlaneHost
     private static readonly ManifestWithdrawnPath = '/api/manifests/:version/withdrawn'
     private static readonly ControlPlaneComponentsPath = '/api/control-plane/components'
     private static readonly ControlPlaneUpgradePath = '/api/control-plane/components/:component/upgrade'
+    private static readonly ControlPlaneRollbackPath = '/api/control-plane/components/:component/rollback'
     private static readonly PoliciesPath = '/api/policies'
     private static readonly GatingAllPath = '/api/gating'
     private static readonly SelectionsPath = '/api/selections'
@@ -402,6 +403,10 @@ export class ControlPlaneHost
     // the agent redeems; the handler then records a signed intent a frontdoor host executor pulls. The target digest is
     // the reviewable artifact in the approval preview, so no field is Sensitive. Gated off until an executor is enrolled.
     private static readonly ActionControlPlaneUpgrade = 'platform.control-plane.self-upgrade'
+    // Manual rollback: an upgrade order to a digest the component is recorded to have run (it bypasses the not-newer
+    // guard — rollback is the downgrade lever). Supervised, like the forward roll; the previous digest is the reviewable
+    // artifact in the approval preview. The host executor applies it exactly as any ControlPlaneUpgrade order.
+    private static readonly ActionControlPlaneRollback = 'platform.control-plane.rollback'
     private static readonly TenantPolicyArea = 'platform.tenant-policy.'
     private static readonly HivePolicyArea = 'platform.hive-policy.'
     private static readonly PolicyVerbSetChannels = 'set-channels'
@@ -737,6 +742,7 @@ export class ControlPlaneHost
             // running-image digest / health placeholders a host executor fills once enrolled (both roles may read it).
             read(C.ControlPlaneComponentsPath, ctx => ctx.WriteJson(C.StatusOk, controlPlane.ComponentStatuses()))
             write(HttpMethod.Post, C.ControlPlaneUpgradePath, C.ActionControlPlaneUpgrade, AutomationCeiling.Supervised, ctx => this.HandleControlPlaneUpgrade(controlPlane, ctx))
+            write(HttpMethod.Post, C.ControlPlaneRollbackPath, C.ActionControlPlaneRollback, AutomationCeiling.Supervised, ctx => this.HandleControlPlaneRollback(controlPlane, ctx))
         }
         read(C.PoliciesPath, ctx => ctx.WriteJson(C.StatusOk, [...this.options.Deployments.AllPolicies()]))
         read(C.GatingAllPath, ctx => ctx.WriteJson(C.StatusOk, [...this.options.Deployments.AllGating()]))
@@ -1929,6 +1935,11 @@ export class ControlPlaneHost
     private async HandleControlPlaneUpgrade(controlPlane: ControlPlaneUpgrades, ctx: RequestContext): Promise<void>
     {
         await this.RecordControlPlaneIntent(ctx, (component, body, by) => controlPlane.Upgrade(component, body, by, null))
+    }
+
+    private async HandleControlPlaneRollback(controlPlane: ControlPlaneUpgrades, ctx: RequestContext): Promise<void>
+    {
+        await this.RecordControlPlaneIntent(ctx, (component, body, by) => controlPlane.Rollback(component, body, by, null))
     }
 
     /** Reads the body, records the intent through `record`, answers the intent summary or the refusal's HTTP status. */

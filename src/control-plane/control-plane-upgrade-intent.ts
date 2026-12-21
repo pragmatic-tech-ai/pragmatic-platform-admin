@@ -79,6 +79,10 @@ export enum ControlPlaneUpgradeRefusal
     DigestMismatch = 'digest-mismatch',
     /** The registry could not be reached to resolve the target version's digest. */
     RegistryUnavailable = 'registry-unavailable',
+    /** A rollback target is not a digest this component is recorded to have run (rollback only ever goes back to a known image). */
+    NotPreviouslyRun = 'not-previously-run',
+    /** A report named an intent that is not in the registry. */
+    UnknownIntent = 'unknown-intent',
 }
 
 /** A control-plane request refused with a code; the route answers its HTTP status. */
@@ -91,6 +95,8 @@ export class ControlPlaneUpgradeRefusedError extends Error
         [ControlPlaneUpgradeRefusal.NotNewer]: 'The target version is not newer than the running one; use rollback to go back.',
         [ControlPlaneUpgradeRefusal.DigestMismatch]: 'The target digest does not match the version on the registry.',
         [ControlPlaneUpgradeRefusal.RegistryUnavailable]: 'The registry could not be reached to resolve the target version.',
+        [ControlPlaneUpgradeRefusal.NotPreviouslyRun]: 'The rollback target is not a digest this component is recorded to have run.',
+        [ControlPlaneUpgradeRefusal.UnknownIntent]: 'No control-plane intent with that id is recorded.',
     }
     private static readonly Statuses: Readonly<Record<ControlPlaneUpgradeRefusal, number>> = {
         [ControlPlaneUpgradeRefusal.UnknownComponent]: 400,
@@ -98,6 +104,8 @@ export class ControlPlaneUpgradeRefusedError extends Error
         [ControlPlaneUpgradeRefusal.NotNewer]: 409,
         [ControlPlaneUpgradeRefusal.DigestMismatch]: 409,
         [ControlPlaneUpgradeRefusal.RegistryUnavailable]: 502,
+        [ControlPlaneUpgradeRefusal.NotPreviouslyRun]: 409,
+        [ControlPlaneUpgradeRefusal.UnknownIntent]: 404,
     }
 
     /** The HTTP status this refusal answers with. */

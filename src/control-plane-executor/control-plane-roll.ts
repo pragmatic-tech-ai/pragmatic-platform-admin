@@ -1,0 +1,131 @@
+import { ControlPlaneIntentStatus } from '../control-plane/control-plane-upgrade-intent.js'
+import type { IHostOperations } from './control-plane-host-operations.js'
+
+/** The fields of a verified upgrade order the roll acts on (the decoded `ControlPlaneUpgrade` body). */
+export interface IRollOrder
+{
+    /** The control-plane component to roll. */
+    Component: string
+    /** The exact image (`sha256:…`) the component must end on. */
+    TargetDigest: string
+    /** The version the digest publishes as (names the pre-roll dump). */
+    TargetVersion: string
+    /** Whether a pre-roll state dump is taken before the swap. */
+    DumpBeforeRoll: boolean
+}
+
+/**
+ * Where the roll publishes each lifecycle transition it makes, so the console's status read reflects the roll as it
+ * happens. `runningDigest` is the image the component was running when the roll began — the engine reports it with every
+ * transition so a later manual rollback has the recorded previous image to target, even if the roll fails.
+ */
+export interface IRollReporter
+{
+    Report(status: ControlPlaneIntentStatus, runningDigest: string): Promise<void>
+}
+
+/**
+ * The health-gated roll of one control-plane component to a verified target image, with automatic rollback. It drives
+ * the host steps in the runbook's order — pre-roll dump, Quadlet snapshot, image swap, restart, health gate — and, if
+ * the component does not come healthy within the gate's timeout (or any step after the snapshot throws), restores the
+ * snapshot and rolls back, so the plane is never left on a failed image. It owns the whole sequence over the host-
+ * operations seam and its own in-flight state (the previous digest, the taken snapshot): because the executor runs as a
+ * separate host unit, this keeps running while the component it rolls restarts, so a component that never comes healthy
+ * cannot strand the roll — the engine still restores and reports. The target digest is the platform-signed, pinned
+ * image; the engine re-pulls it (through the swap) and never resolves a tag, so the running image is exactly the order's.
+ */
+export class ControlPlaneRoll
+{
+    public constructor(private readonly host: IHostOperations, private readonly reporter: IRollReporter)
+    {
+    }
+
+    /**
+     * Runs the verified order to a terminal status: `Done` when the component came healthy on the target image,
+     * `RolledBack` when the roll failed its health gate and the snapshot was restored healthy, or `Failed` when the roll
+     * was abandoned before any image change or the rollback itself did not come healthy. Idempotent: an order for the
+     * image the component already runs is a no-op `Done`.
+     */
+    public async Run(order: IRollOrder): Promise<ControlPlaneIntentStatus>
+    {
+        const from = await this.host.RunningDigest(order.Component)
+        if (from === order.TargetDigest)
+        {
+            await this.reporter.Report(ControlPlaneIntentStatus.Done, from)
+            return ControlPlaneIntentStatus.Done
+        }
+        if (order.DumpBeforeRoll && !await this.Dump(order, from))
+        {
+            return ControlPlaneIntentStatus.Failed
+        }
+        try
+        {
+            await this.host.Snapshot(order.Component)
+        }
+        catch
+        {
+            // No snapshot was taken and the image is unchanged: abandon without a rollback.
+            return this.Failed(from)
+        }
+        return this.SwapAndGate(order, from)
+    }
+
+    private async Dump(order: IRollOrder, from: string): Promise<boolean>
+    {
+        await this.reporter.Report(ControlPlaneIntentStatus.Dumping, from)
+        try
+        {
+            await this.host.Dump(order.Component, order.TargetVersion)
+            return true
+        }
+        catch
+        {
+            // The dump failed before any image change: abandon the roll, leaving the component untouched.
+            await this.reporter.Report(ControlPlaneIntentStatus.Failed, from)
+            return false
+        }
+    }
+
+    private async SwapAndGate(order: IRollOrder, from: string): Promise<ControlPlaneIntentStatus>
+    {
+        try
+        {
+            await this.reporter.Report(ControlPlaneIntentStatus.Swapping, from)
+            await this.host.Swap(order.Component, order.TargetDigest)
+            await this.reporter.Report(ControlPlaneIntentStatus.Restarting, from)
+            await this.host.Apply(order.Component)
+            if (await this.host.AwaitHealthy(order.Component))
+            {
+                await this.reporter.Report(ControlPlaneIntentStatus.Healthy, from)
+                await this.reporter.Report(ControlPlaneIntentStatus.Done, from)
+                return ControlPlaneIntentStatus.Done
+            }
+        }
+        catch
+        {
+            // Fall through to the rollback: the snapshot was taken, so the image may be swapped — restore it.
+        }
+        return this.Rollback(order, from)
+    }
+
+    private async Rollback(order: IRollOrder, from: string): Promise<ControlPlaneIntentStatus>
+    {
+        try
+        {
+            await this.host.Restore(order.Component)
+        }
+        catch
+        {
+            return this.Failed(from)
+        }
+        const status = await this.host.AwaitHealthy(order.Component) ? ControlPlaneIntentStatus.RolledBack : ControlPlaneIntentStatus.Failed
+        await this.reporter.Report(status, from)
+        return status
+    }
+
+    private async Failed(from: string): Promise<ControlPlaneIntentStatus>
+    {
+        await this.reporter.Report(ControlPlaneIntentStatus.Failed, from)
+        return ControlPlaneIntentStatus.Failed
+    }
+}

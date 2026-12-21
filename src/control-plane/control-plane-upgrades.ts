@@ -18,6 +18,15 @@ export interface IControlPlaneDigests
     DigestFor(component: string, version: string): Promise<string>
 }
 
+/** The validated target an upgrade or rollback records: the image, the version it publishes as, the dump flag and the reason. */
+interface ControlPlaneTarget
+{
+    TargetDigest: string
+    TargetVersion: string
+    DumpBeforeRoll: boolean
+    Reason: string
+}
+
 /** What the signer, store and seams the service runs over are. */
 export interface ControlPlaneUpgradesDeps
 {
@@ -81,22 +90,52 @@ export class ControlPlaneUpgrades
      */
     public async Upgrade(component: string, body: Record<string, unknown>, publishedBy: string, approvalId: string | null): Promise<ControlPlaneUpgradeIntent>
     {
-        const C = ControlPlaneUpgrades
         const running = this.RequireSupported(component)
-        const targetDigest = C.RequireString(body[C.TargetDigestField], C.DigestPattern)
-        const targetVersion = C.RequireString(body[C.TargetVersionField], C.VersionPattern)
-        const dumpBeforeRoll = C.DumpBeforeRollOf(body, component)
-        const reason = C.RequireReason(body)
-        if (VersionOrder.Compare(targetVersion, running) !== 1)
+        const target = ControlPlaneUpgrades.ParseTarget(body, component)
+        if (VersionOrder.Compare(target.TargetVersion, running) !== 1)
         {
             throw new ControlPlaneUpgradeRefusedError(ControlPlaneUpgradeRefusal.NotNewer)
         }
-        const resolved = await this.ResolveDigest(component, targetVersion)
-        if (resolved !== targetDigest)
+        await this.RequireRegistryDigest(component, target)
+        return this.Record(component, target, publishedBy, approvalId)
+    }
+
+    /**
+     * Validates and records a signed rollback intent for `component` to a digest it is recorded to have run. Unlike an
+     * upgrade, a rollback deliberately goes to an older image, so it does not apply the not-newer guard; instead it
+     * refuses a target that is not a recorded previous running digest of the component (so a rollback only ever returns
+     * the component to an image it actually ran), and the same digest-matches-the-registry and reachable-registry
+     * guards. The signed order is a `MessageKind.ControlPlaneUpgrade` to the recorded previous digest — the one blessed
+     * form — not a second kind; the executor applies it exactly as an upgrade.
+     */
+    public async Rollback(component: string, body: Record<string, unknown>, publishedBy: string, approvalId: string | null): Promise<ControlPlaneUpgradeIntent>
+    {
+        this.RequireSupported(component)
+        const target = ControlPlaneUpgrades.ParseTarget(body, component)
+        if (!this.PreviouslyRan(component, target.TargetDigest))
         {
-            throw new ControlPlaneUpgradeRefusedError(ControlPlaneUpgradeRefusal.DigestMismatch)
+            throw new ControlPlaneUpgradeRefusedError(ControlPlaneUpgradeRefusal.NotPreviouslyRun)
         }
-        return this.Record(component, targetDigest, targetVersion, dumpBeforeRoll, reason, publishedBy, approvalId)
+        await this.RequireRegistryDigest(component, target)
+        return this.Record(component, target, publishedBy, approvalId)
+    }
+
+    /**
+     * Applies a host executor's lifecycle report to a recorded intent: its last-reported `status` and, when the executor
+     * reports it, the image the component was running when the roll began (`runningDigest`) — the recorded previous
+     * image a later manual rollback targets. A report for an unknown intent is refused. This is how the status read
+     * stops showing the gated-off placeholders and reflects the roll an enrolled executor is driving.
+     */
+    public async Report(intentId: string, status: ControlPlaneIntentStatus, runningDigest?: string): Promise<ControlPlaneUpgradeIntent>
+    {
+        const existing = this.deps.Store.Get(intentId)
+        if (existing === undefined)
+        {
+            throw new ControlPlaneUpgradeRefusedError(ControlPlaneUpgradeRefusal.UnknownIntent)
+        }
+        const updated: ControlPlaneUpgradeIntent = { ...existing, status, runningDigest: runningDigest ?? existing.runningDigest }
+        await this.deps.Store.Put(updated)
+        return updated
     }
 
     private RequireSupported(component: string): string
@@ -107,6 +146,16 @@ export class ControlPlaneUpgrades
             throw new ControlPlaneUpgradeRefusedError(ControlPlaneUpgradeRefusal.UnknownComponent)
         }
         return running
+    }
+
+    /** Resolves the target's digest on the registry and refuses a mismatch, an unresolved version, or an unreachable registry. */
+    private async RequireRegistryDigest(component: string, target: ControlPlaneTarget): Promise<void>
+    {
+        const resolved = await this.ResolveDigest(component, target.TargetVersion)
+        if (resolved !== target.TargetDigest)
+        {
+            throw new ControlPlaneUpgradeRefusedError(ControlPlaneUpgradeRefusal.DigestMismatch)
+        }
     }
 
     private async ResolveDigest(component: string, version: string): Promise<string>
@@ -121,16 +170,22 @@ export class ControlPlaneUpgrades
         }
     }
 
-    private async Record(component: string, targetDigest: string, targetVersion: string, dumpBeforeRoll: boolean, reason: string, publishedBy: string, approvalId: string | null): Promise<ControlPlaneUpgradeIntent>
+    /** Whether `digest` is recorded as a running image of `component` — a digest an executor reported it rolled from. */
+    private PreviouslyRan(component: string, digest: string): boolean
     {
-        const envelope = this.deps.Signer.Sign({ Component: component, TargetDigest: targetDigest, TargetVersion: targetVersion, DumpBeforeRoll: dumpBeforeRoll })
+        return this.deps.Store.List().some(intent => intent.component === component && intent.runningDigest === digest)
+    }
+
+    private async Record(component: string, target: ControlPlaneTarget, publishedBy: string, approvalId: string | null): Promise<ControlPlaneUpgradeIntent>
+    {
+        const envelope = this.deps.Signer.Sign({ Component: component, TargetDigest: target.TargetDigest, TargetVersion: target.TargetVersion, DumpBeforeRoll: target.DumpBeforeRoll })
         const record: ControlPlaneUpgradeIntent = {
             id: this.NewId(),
             component,
-            targetDigest,
-            targetVersion,
-            dumpBeforeRoll,
-            reason,
+            targetDigest: target.TargetDigest,
+            targetVersion: target.TargetVersion,
+            dumpBeforeRoll: target.DumpBeforeRoll,
+            reason: target.Reason,
             publishedBy,
             approvalId,
             runningDigest: null,
@@ -142,6 +197,18 @@ export class ControlPlaneUpgrades
         }
         await this.deps.Store.Put(record)
         return record
+    }
+
+    /** Parses and validates the shared target fields of an upgrade or rollback body (digest, version, dump flag, reason). */
+    private static ParseTarget(body: Record<string, unknown>, component: string): ControlPlaneTarget
+    {
+        const C = ControlPlaneUpgrades
+        return {
+            TargetDigest: C.RequireString(body[C.TargetDigestField], C.DigestPattern),
+            TargetVersion: C.RequireString(body[C.TargetVersionField], C.VersionPattern),
+            DumpBeforeRoll: C.DumpBeforeRollOf(body, component),
+            Reason: C.RequireReason(body),
+        }
     }
 
     private static DumpBeforeRollOf(body: Record<string, unknown>, component: string): boolean
