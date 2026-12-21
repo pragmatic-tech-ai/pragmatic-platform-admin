@@ -56,6 +56,7 @@ import { HiveConsoleSpecs } from './hive-console-spec.js'
 import { ProvisioningOrchestrator, ProvisionFailedError } from './provisioning-orchestrator.js'
 import { ReservedOperatorGroupError, type IParentIdpProvisioner, type ParentOperatorSeed } from './parent-idp-provisioner.js'
 import { ParentTarget, ParentTargetPolicy, type ParentIdpTargets } from './parent-idp-target.js'
+import type { TenantRealmTargets, ITenantRealmClient } from './tenant-realm-target.js'
 import type { PlatformDeploymentRegistry } from './platform-deployment-registry.js'
 import { ReleaseRefresher } from './release/release-refresher.js'
 import type { ReleaseRefreshResult } from './release/release-catalog.js'
@@ -245,6 +246,12 @@ export interface ControlPlaneHostOptions
      *  used in place of ParentIdp for that one call. Accepted only for a temporary+teardown-tagged tenant and never for the
      *  production parent (ParentTargetPolicy). Undefined, a request carrying a target answers 409. */
     ParentTargets?: ParentIdpTargets
+    /** The per-call tenant-realm admin seam (federated-login e2e, test login clients): resolves a per-call tenant IdP
+     *  target (the tenant hive IdP's `/_admin` URL, realm admin token and CA, supplied by the on-hive harness) to a
+     *  CA-pinned admin client, used to register / deregister a confidential OIDC login client in a tenant realm. With it,
+     *  the tenant-realm login-client routes act; without it they answer 409 (the routes are always mounted, so the action
+     *  catalogue is stable). The frontdoor holds no tenant realm admin token, so these actions always carry their target. */
+    TenantRealms?: TenantRealmTargets
     /** The sealed secret store the parent-IdP seam keeps broker secrets in (T-B5); required alongside ParentIdp for a parent
      *  link to be persisted and delivered. Undefined with ParentIdp set means no link is persisted (the broker client is still
      *  registered and rolled back). */
@@ -330,6 +337,14 @@ export class ControlPlaneHost
     private static readonly TenantOwnerPasswordPath = '/api/tenants/:id/owner-password'
     private static readonly OrgOperatorsPath = '/api/orgs/:clientId/operators'
     private static readonly OrgOperatorsTeardownPath = '/api/orgs/:clientId/operators/teardown'
+    // Federated-login e2e test-setup routes (all tenant-keyed so object-tag ceilings govern them). Register / deregister a
+    // confidential OIDC login client in a tenant realm; seed / tear down a group-less federated principal in the org parent
+    // realm (for the "no implicit admin" assertion); deregister a tenant's broker client at the org parent (teardown hygiene).
+    private static readonly TenantLoginClientsPath = '/api/tenants/:id/realm/login-clients'
+    private static readonly TenantLoginClientPath = '/api/tenants/:id/realm/login-clients/:clientId'
+    private static readonly TenantOrgPrincipalPath = '/api/tenants/:id/org-principal'
+    private static readonly TenantOrgPrincipalItemPath = '/api/tenants/:id/org-principal/:principalId'
+    private static readonly TenantBrokerClientPath = '/api/tenants/:id/broker-client'
     private static readonly TenantPlacementPath = '/api/tenants/:id/placement'
     private static readonly TenantLedgerRegisterPath = '/api/tenants/:id/ledger-register'
     private static readonly TenantEmailDomainsPath = '/api/tenants/:id/email-domains'
@@ -374,6 +389,15 @@ export class ControlPlaneHost
     // call can grant only the reach of a per-tenant group a tenant realm maps, never org-wide admin.
     private static readonly ActionOrgOperatorsSeed = 'platform.org-operators.seed'
     private static readonly ActionOrgOperatorsTeardown = 'platform.org-operators.teardown'
+    // Federated-login e2e test-setup actions. Every one is tenant-keyed and TagGovernance'd (Mutate / Delete on the tenant),
+    // code ceiling Autonomous: Autonomous on a temporary/teardown test tenant, folded to Supervised on a production
+    // (untagged) tenant by the Min clamp. The handlers additionally refuse outright (403) a tenant that is not both
+    // temporary and teardown, so an autonomous call can only ever touch a provably-disposable test tenant — never staff.
+    private static readonly ActionRealmRegisterLoginClient = 'platform.tenant.realm.register-login-client'
+    private static readonly ActionRealmDeregisterLoginClient = 'platform.tenant.realm.deregister-login-client'
+    private static readonly ActionOrgPrincipalSeed = 'platform.org-operators.seed-principal'
+    private static readonly ActionOrgPrincipalTeardown = 'platform.org-operators.teardown-principal'
+    private static readonly ActionTenantDeregisterBroker = 'platform.tenant.deregister-broker'
     private static readonly ActionTenantCreate = 'platform.tenant.create'
     private static readonly ActionTenantDelete = 'platform.tenant.delete'
     private static readonly ActionTenantResetOwnerPassword = 'platform.tenant.reset-owner-password'
@@ -425,6 +449,7 @@ export class ControlPlaneHost
     private static readonly ClaimsField = 'claims'
     private static readonly IdParam = 'id'
     private static readonly ClientIdParam = 'clientId'
+    private static readonly PrincipalIdParam = 'principalId'
     private static readonly VersionParam = 'version'
     private static readonly MutationParam = 'mutation'
     private static readonly ComponentParam = 'component'
@@ -449,6 +474,22 @@ export class ControlPlaneHost
     private static readonly ParentTargetKey = 'parentTarget'
     private static readonly ParentTargetCredentialKey = 'parentTargetCredential'
     private static readonly TenantIdKey = 'tenantId'
+    // Tenant-realm login-client body fields. `idpTarget` ({ adminUrl, publicIssuerBase }) is shown to the approver;
+    // `idpTargetCredential` ({ adminToken, ca }) is masked in the approval preview. `clientId` and `redirectUris` are the
+    // login client to register; the secret is minted by the control plane, never supplied.
+    private static readonly IdpTargetKey = 'idpTarget'
+    private static readonly IdpTargetCredentialKey = 'idpTargetCredential'
+    private static readonly RedirectUrisKey = 'redirectUris'
+    private static readonly LoginClientSecretBytes = 32
+    private static readonly MaxLoginClientIdLength = 128
+    private static readonly LoginClientIdPattern = /^[A-Za-z0-9][A-Za-z0-9._-]*$/
+    private static readonly BrokerClientPrefix = 'broker-'
+    private static readonly MaxRedirectUris = 8
+    private static readonly MaxRedirectUriLength = 2048
+    private static readonly HttpsProtocol = 'https:'
+    private static readonly HttpProtocol = 'http:'
+    private static readonly LoopbackHosts: ReadonlySet<string> = new Set(['localhost', '127.0.0.1', '[::1]', '::1'])
+    private static readonly PrincipalNamespaceSeparators = /^[-._:]$/
     /** A per-call parent target carries a PEM CA, so those routes take more than the default 4 KiB body. */
     private static readonly ParentTargetBodyBytes = 32768
     // Messages.
@@ -513,6 +554,13 @@ export class ControlPlaneHost
     private static readonly OrgOperatorSeedFieldsMessage = 'email (valid), principalId (non-empty), displayName (non-empty) and group (a /-rooted path) are required; password, when given, must be at least ' + ControlPlaneHost.MinOperatorPasswordLength + ' characters'
     private static readonly OrgOperatorTeardownFieldsMessage = 'at least one of group (a /-rooted path) or principals (a non-empty array of principal ids) is required'
     private static readonly OrgOperatorGroupMessage = 'group must be a /-rooted path (e.g. /tenant-admins/acme)'
+    private static readonly TenantRealmUnavailableMessage = 'Tenant-realm admin is not available on this control plane.'
+    private static readonly LoginClientFieldsMessage = 'clientId (a safe id, not broker-* and not _*) and redirectUris (1-' + ControlPlaneHost.MaxRedirectUris + ' https or loopback URLs, no fragment) are required'
+    private static readonly IdpTargetInvalidMessage = 'idpTarget (adminUrl and publicIssuerBase, https URLs without credentials, query or fragment) and idpTargetCredential (adminToken, and ca as a PEM certificate) must be given together'
+    private static readonly IdpTargetProductionMessage = 'a tenant-realm target cannot name the production parent IdP'
+    private static readonly TenantNotDisposableMessage = 'this action is accepted only for a tenant tagged both temporary and teardown (and not production)'
+    private static readonly OrgPrincipalFieldsMessage = 'email (valid), principalId (non-empty, namespaced to the tenant id) and displayName (non-empty) are required; password, when given, must be at least ' + ControlPlaneHost.MinOperatorPasswordLength + ' characters'
+    private static readonly OrgPrincipalNamespaceMessage = 'principalId must be namespaced to the tenant id (the tenant id, then one of -, ., _ or :, then more)'
     private static readonly ReleaseRefreshFailedLog = 'release refresh failed: '
     private static readonly ReleaseRefreshFailedMessage = 'The release refresh failed.'
     private static readonly ReleaseLogPrefix = '[control-plane] request failed:'
@@ -769,6 +817,19 @@ export class ControlPlaneHost
         // Autonomous variant, so it is always Supervised.
         write(HttpMethod.Post, C.OrgOperatorsPath, C.ActionOrgOperatorsSeed, AutomationCeiling.Supervised, ctx => this.HandleSeedOrgOperator(ctx), C.ParentTargetBodyBytes, [C.BodyFieldPassword, C.ParentTargetCredentialKey])
         write(HttpMethod.Post, C.OrgOperatorsTeardownPath, C.ActionOrgOperatorsTeardown, AutomationCeiling.Supervised, ctx => this.HandleTeardownOrgOperator(ctx), C.ParentTargetBodyBytes, [C.ParentTargetCredentialKey])
+        // Federated-login e2e test setup (always mounted so the catalogue is stable; the handler answers 409 when its seam
+        // is off). Every route is tenant-keyed and TagGovernance'd, code ceiling Autonomous: Autonomous on a
+        // temporary/teardown test tenant, folded to Supervised on a production tenant. Register / deregister a confidential
+        // OIDC login client in a tenant realm — the per-call tenant IdP target the on-hive harness supplies is masked in the
+        // preview and the minted client secret is revealed once (NoStore), never stored. Seed / tear down a group-less
+        // federated principal in the org parent realm (its minted password masked / revealed once). Deregister a tenant's
+        // broker client at the org parent (teardown hygiene). The handlers also refuse (403) any tenant not both
+        // temporary and teardown, so an autonomous call can only ever act for a disposable test tenant, never staff.
+        write(HttpMethod.Post, C.TenantLoginClientsPath, C.ActionRealmRegisterLoginClient, AutomationCeiling.Autonomous, ctx => this.HandleRegisterLoginClient(ctx), C.ParentTargetBodyBytes, [C.IdpTargetCredentialKey], tenantMutate)
+        write(HttpMethod.Delete, C.TenantLoginClientPath, C.ActionRealmDeregisterLoginClient, AutomationCeiling.Autonomous, ctx => this.HandleDeregisterLoginClient(ctx), C.ParentTargetBodyBytes, [C.IdpTargetCredentialKey], tenantDelete)
+        write(HttpMethod.Post, C.TenantOrgPrincipalPath, C.ActionOrgPrincipalSeed, AutomationCeiling.Autonomous, ctx => this.HandleSeedOrgPrincipal(ctx), undefined, [C.BodyFieldPassword], tenantMutate)
+        write(HttpMethod.Delete, C.TenantOrgPrincipalItemPath, C.ActionOrgPrincipalTeardown, AutomationCeiling.Autonomous, ctx => this.HandleTeardownOrgPrincipal(ctx), undefined, undefined, tenantDelete)
+        write(HttpMethod.Delete, C.TenantBrokerClientPath, C.ActionTenantDeregisterBroker, AutomationCeiling.Autonomous, ctx => this.HandleDeregisterBroker(ctx), undefined, undefined, tenantDelete)
         // Platform records.
         // Clients are read-only: the clients ledger owns them (operators never type commercial facts into the console).
         for (const resource of Object.values(PlatformResource))
@@ -2619,6 +2680,297 @@ export class ControlPlaneHost
             }
             ctx.WriteJson(C.StatusOk, { clientId, disabled: principals, removedGroup: group ?? null })
         })
+    }
+
+    /** POST /api/tenants/:id/realm/login-clients — register a confidential OIDC login client in the tenant's realm (for the
+     *  federated-login e2e harness to drive the auth-code flow). The control plane mints the secret and reveals it once; the
+     *  per-call tenant IdP target (the on-hive harness supplies the tenant hive IdP's `/_admin` URL, realm admin token and
+     *  CA) is masked in the preview. Only for a temporary+teardown tenant. */
+    private async HandleRegisterLoginClient(ctx: RequestContext): Promise<void>
+    {
+        const C = ControlPlaneHost
+        const body = await this.ReadJsonObject(ctx)
+        if (body === undefined)
+        {
+            return
+        }
+        const tenantId = ctx.Param(C.IdParam)
+        const clientId = typeof body.clientId === 'string' ? body.clientId : undefined
+        const redirectUris = C.ParseRedirectUris(body[C.RedirectUrisKey])
+        if (clientId === undefined || !C.IsLoginClientId(clientId) || redirectUris === undefined)
+        {
+            ctx.WriteJson(C.StatusBadRequest, { error: C.LoginClientFieldsMessage })
+            return
+        }
+        const client = this.ResolveTenantRealmClient(ctx, tenantId, body)
+        if (client === undefined)
+        {
+            return
+        }
+        const secret = randomBytes(C.LoginClientSecretBytes).toString('base64url')
+        await this.WithParentIdp(ctx, async () =>
+        {
+            await client.RegisterClient(tenantId, { clientId, redirectUris, secret })
+            // The minted secret is revealed exactly once here; never logged or stored.
+            CacheControl.NoStore(ctx.Response)
+            ctx.WriteJson(C.StatusCreated, { tenantId, clientId, redirectUris, secret })
+        })
+    }
+
+    /** DELETE /api/tenants/:id/realm/login-clients/:clientId — remove a login client from the tenant's realm. Idempotent.
+     *  Carries the same per-call tenant IdP target in its body (the frontdoor holds no tenant realm admin token). */
+    private async HandleDeregisterLoginClient(ctx: RequestContext): Promise<void>
+    {
+        const C = ControlPlaneHost
+        const body = await this.ReadJsonObject(ctx)
+        if (body === undefined)
+        {
+            return
+        }
+        const tenantId = ctx.Param(C.IdParam)
+        const clientId = ctx.Param(C.ClientIdParam)
+        const client = this.ResolveTenantRealmClient(ctx, tenantId, body)
+        if (client === undefined)
+        {
+            return
+        }
+        await this.WithParentIdp(ctx, async () =>
+        {
+            await client.DeregisterClient(tenantId, clientId)
+            ctx.WriteJson(C.StatusOk, { tenantId, clientId, deregistered: true })
+        })
+    }
+
+    /** POST /api/tenants/:id/org-principal — seed a GROUP-LESS federated principal into the org parent realm for a
+     *  temporary+teardown tenant's run. Added to no group, so no tenant realm maps it and deny-by-default leaves it with no
+     *  admin anywhere (the "no implicit admin" assertion). Its principal id must be namespaced to the tenant id, so this can
+     *  only ever touch an id minted for this disposable tenant, never a staff principal. Mints a password when none is given
+     *  and reveals it once. */
+    private async HandleSeedOrgPrincipal(ctx: RequestContext): Promise<void>
+    {
+        const C = ControlPlaneHost
+        const body = await this.ReadJsonObject(ctx)
+        if (body === undefined)
+        {
+            return
+        }
+        const tenantId = ctx.Param(C.IdParam)
+        const tenant = this.DisposableTenant(ctx, tenantId)
+        if (tenant === undefined)
+        {
+            return
+        }
+        const principalId = typeof body.principalId === 'string' ? body.principalId : undefined
+        if (typeof body.email !== 'string' || !C.PlausibleEmail(body.email) || principalId === undefined || principalId.length === 0
+            || !C.NonEmpty(body.displayName)
+            || (body.password !== undefined && (typeof body.password !== 'string' || body.password.length < C.MinOperatorPasswordLength)))
+        {
+            ctx.WriteJson(C.StatusBadRequest, { error: C.OrgPrincipalFieldsMessage })
+            return
+        }
+        if (!C.IsNamespacedToTenant(principalId, tenantId))
+        {
+            ctx.WriteJson(C.StatusForbidden, { error: C.OrgPrincipalNamespaceMessage })
+            return
+        }
+        const parentIdp = this.options.ParentIdp
+        if (parentIdp === undefined)
+        {
+            ctx.WriteJson(C.StatusConflict, { error: C.ParentIdpNotConfiguredMessage })
+            return
+        }
+        const password = typeof body.password === 'string' ? body.password : C.MintOperatorPassword()
+        const account: ParentOperatorSeed = { email: body.email, principalId, displayName: body.displayName as string, password }
+        await this.WithParentIdp(ctx, async () =>
+        {
+            await parentIdp.SeedOperator(tenant.clientId, account)
+            // The seeded password is revealed exactly once here; never logged or stored.
+            CacheControl.NoStore(ctx.Response)
+            ctx.WriteJson(C.StatusCreated, { tenantId, clientId: tenant.clientId, principalId, password })
+        })
+    }
+
+    /** DELETE /api/tenants/:id/org-principal/:principalId — disable a group-less org-parent principal seeded for this
+     *  disposable tenant. The principal id must be namespaced to the tenant id, so teardown can only ever disable an id
+     *  minted for this tenant, never a staff principal. Idempotent at the IdP (SetAccountDisabled). */
+    private async HandleTeardownOrgPrincipal(ctx: RequestContext): Promise<void>
+    {
+        const C = ControlPlaneHost
+        const tenantId = ctx.Param(C.IdParam)
+        const principalId = ctx.Param(C.PrincipalIdParam)
+        const tenant = this.DisposableTenant(ctx, tenantId)
+        if (tenant === undefined)
+        {
+            return
+        }
+        if (!C.IsNamespacedToTenant(principalId, tenantId))
+        {
+            ctx.WriteJson(C.StatusForbidden, { error: C.OrgPrincipalNamespaceMessage })
+            return
+        }
+        const parentIdp = this.options.ParentIdp
+        if (parentIdp === undefined)
+        {
+            ctx.WriteJson(C.StatusConflict, { error: C.ParentIdpNotConfiguredMessage })
+            return
+        }
+        await this.WithParentIdp(ctx, async () =>
+        {
+            await parentIdp.SetOperatorDisabled(tenant.clientId, principalId, true)
+            ctx.WriteJson(C.StatusOk, { tenantId, clientId: tenant.clientId, principalId, disabled: true })
+        })
+    }
+
+    /** DELETE /api/tenants/:id/broker-client — deregister the tenant's broker client at its org parent realm (teardown
+     *  hygiene: run before deleting a federated test tenant so no broker client is left orphaned). Only for a
+     *  temporary+teardown tenant; a production tenant's broker client is never removed autonomously. Idempotent. */
+    private async HandleDeregisterBroker(ctx: RequestContext): Promise<void>
+    {
+        const C = ControlPlaneHost
+        const tenantId = ctx.Param(C.IdParam)
+        const tenant = this.DisposableTenant(ctx, tenantId)
+        if (tenant === undefined)
+        {
+            return
+        }
+        const parentIdp = this.options.ParentIdp
+        if (parentIdp === undefined)
+        {
+            ctx.WriteJson(C.StatusConflict, { error: C.ParentIdpNotConfiguredMessage })
+            return
+        }
+        await this.WithParentIdp(ctx, async () =>
+        {
+            await parentIdp.Deregister(tenant.clientId, tenantId)
+            ctx.WriteJson(C.StatusOk, { tenantId, clientId: tenant.clientId, deregistered: true })
+        })
+    }
+
+    /** The tenant named by a tenant-keyed federated-login action, or undefined with the error response written: 404 for an
+     *  unknown tenant, 403 when it is not both temporary and teardown (so these actions can only ever act for a disposable
+     *  test tenant). The gate already folds the same tags into the ceiling; this is the load-bearing handler-side check. */
+    private DisposableTenant(ctx: RequestContext, tenantId: string): TenantRecord | undefined
+    {
+        const C = ControlPlaneHost
+        const tenant = this.options.Directory.GetTenant(tenantId)
+        if (tenant === undefined)
+        {
+            ctx.WriteJson(C.StatusNotFound, { error: C.NotFoundMessage })
+            return undefined
+        }
+        if (!ParentTargetPolicy.AllowsTags(tenant.tags))
+        {
+            ctx.WriteJson(C.StatusForbidden, { error: C.TenantNotDisposableMessage })
+            return undefined
+        }
+        return tenant
+    }
+
+    /** The tenant-realm admin client for a request's per-call tenant IdP target, or undefined with the error response
+     *  written: 404 for an unknown tenant, 409 when the tenant-realm seam is off, 400 for a malformed target, 403 when the
+     *  tenant is not temporary+teardown or the target names the production parent. The target and its credential never
+     *  appear in a response. */
+    private ResolveTenantRealmClient(ctx: RequestContext, tenantId: string, body: Record<string, unknown>): ITenantRealmClient | undefined
+    {
+        const C = ControlPlaneHost
+        const tenant = this.options.Directory.GetTenant(tenantId)
+        if (tenant === undefined)
+        {
+            ctx.WriteJson(C.StatusNotFound, { error: C.NotFoundMessage })
+            return undefined
+        }
+        const realms = this.options.TenantRealms
+        if (realms === undefined)
+        {
+            ctx.WriteJson(C.StatusConflict, { error: C.TenantRealmUnavailableMessage })
+            return undefined
+        }
+        const target = ParentTarget.Parse(body[C.IdpTargetKey], body[C.IdpTargetCredentialKey])
+        if (target === undefined)
+        {
+            ctx.WriteJson(C.StatusBadRequest, { error: C.IdpTargetInvalidMessage })
+            return undefined
+        }
+        if (!ParentTargetPolicy.AllowsTags(tenant.tags))
+        {
+            ctx.WriteJson(C.StatusForbidden, { error: C.TenantNotDisposableMessage })
+            return undefined
+        }
+        if (realms.Policy.IsProduction(target))
+        {
+            ctx.WriteJson(C.StatusForbidden, { error: C.IdpTargetProductionMessage })
+            return undefined
+        }
+        return realms.Client(target)
+    }
+
+    /** A login client id a login-client register accepts: 1-128 chars of `[A-Za-z0-9._-]` starting alphanumeric, and
+     *  neither a broker client (`broker-`) nor an IdP-reserved id (`_`). */
+    private static IsLoginClientId(value: string): boolean
+    {
+        const C = ControlPlaneHost
+        return value.length > 0 && value.length <= C.MaxLoginClientIdLength && C.LoginClientIdPattern.test(value)
+            && !value.startsWith(C.BrokerClientPrefix) && !value.startsWith(C.ReservedIdPrefix)
+    }
+
+    /** A request's `redirectUris` as 1-8 https-or-loopback URLs (no fragment or credentials); undefined when the field is
+     *  absent, not such an array, or any entry is not a valid redirect URI. */
+    private static ParseRedirectUris(value: unknown): readonly string[] | undefined
+    {
+        const C = ControlPlaneHost
+        if (!Array.isArray(value) || value.length === 0 || value.length > C.MaxRedirectUris)
+        {
+            return undefined
+        }
+        const out: string[] = []
+        for (const entry of value)
+        {
+            if (typeof entry !== 'string' || !C.IsRedirectUri(entry))
+            {
+                return undefined
+            }
+            out.push(entry)
+        }
+        return out
+    }
+
+    /** A redirect URI the console accepts for a login client: https, or http on a loopback host; no fragment or credentials.
+     *  The tenant IdP validates again at registration; this gives a clean 400 for an obviously malformed URI. */
+    private static IsRedirectUri(value: string): boolean
+    {
+        const C = ControlPlaneHost
+        if (value.length === 0 || value.length > C.MaxRedirectUriLength)
+        {
+            return false
+        }
+        let url: URL
+        try
+        {
+            url = new URL(value)
+        }
+        catch
+        {
+            return false
+        }
+        if (url.hash !== '' || url.username !== '' || url.password !== '')
+        {
+            return false
+        }
+        if (url.protocol === C.HttpsProtocol)
+        {
+            return true
+        }
+        return url.protocol === C.HttpProtocol && C.LoopbackHosts.has(url.hostname.toLowerCase())
+    }
+
+    /** Whether a principal id is namespaced to the tenant: the tenant id, then a separator (`-`, `.`, `_` or `:`), then
+     *  more. A group-less org-parent principal must be so namespaced, so a seed / teardown in the shared org realm can only
+     *  ever touch an id minted for this disposable tenant — never a staff principal (staff ids are not named after a
+     *  temporary tenant). */
+    private static IsNamespacedToTenant(principalId: string, tenantId: string): boolean
+    {
+        return tenantId.length > 0 && principalId.length > tenantId.length + 1 && principalId.startsWith(tenantId)
+            && ControlPlaneHost.PrincipalNamespaceSeparators.test(principalId.charAt(tenantId.length))
     }
 
     /**
