@@ -316,6 +316,7 @@ export class ControlPlaneHost
     private static readonly ControlPlaneComponentsPath = '/api/control-plane/components'
     private static readonly ControlPlaneUpgradePath = '/api/control-plane/components/:component/upgrade'
     private static readonly ControlPlaneRollbackPath = '/api/control-plane/components/:component/rollback'
+    private static readonly ControlPlaneOrderStatusPath = '/api/control-plane/order-status'
     private static readonly PoliciesPath = '/api/policies'
     private static readonly GatingAllPath = '/api/gating'
     private static readonly SelectionsPath = '/api/selections'
@@ -407,6 +408,10 @@ export class ControlPlaneHost
     // guard — rollback is the downgrade lever). Supervised, like the forward roll; the previous digest is the reviewable
     // artifact in the approval preview. The host executor applies it exactly as any ControlPlaneUpgrade order.
     private static readonly ActionControlPlaneRollback = 'platform.control-plane.rollback'
+    // Governed, agent-callable status read. Autonomous: read-only, no mutation, so a least-privilege agent reads a roll's
+    // outcome (terminal status, running digest, intent history) without the executor's bearer or the admin database —
+    // closing the diagnostic gap where a failed or rolled-back roll was confirmable only from container state.
+    private static readonly ActionControlPlaneOrderStatus = 'platform.control-plane.order-status'
     private static readonly TenantPolicyArea = 'platform.tenant-policy.'
     private static readonly HivePolicyArea = 'platform.hive-policy.'
     private static readonly PolicyVerbSetChannels = 'set-channels'
@@ -743,6 +748,9 @@ export class ControlPlaneHost
             read(C.ControlPlaneComponentsPath, ctx => ctx.WriteJson(C.StatusOk, controlPlane.ComponentStatuses()))
             write(HttpMethod.Post, C.ControlPlaneUpgradePath, C.ActionControlPlaneUpgrade, AutomationCeiling.Supervised, ctx => this.HandleControlPlaneUpgrade(controlPlane, ctx))
             write(HttpMethod.Post, C.ControlPlaneRollbackPath, C.ActionControlPlaneRollback, AutomationCeiling.Supervised, ctx => this.HandleControlPlaneRollback(controlPlane, ctx))
+            // Governed, agent-callable status read (Autonomous): the same per-component status the console read serves, over
+            // the automation catalogue so a least-privilege agent can diagnose a roll without any raw secret or internal API.
+            write(HttpMethod.Post, C.ControlPlaneOrderStatusPath, C.ActionControlPlaneOrderStatus, AutomationCeiling.Autonomous, ctx => ctx.WriteJson(C.StatusOk, controlPlane.ComponentStatuses()))
         }
         read(C.PoliciesPath, ctx => ctx.WriteJson(C.StatusOk, [...this.options.Deployments.AllPolicies()]))
         read(C.GatingAllPath, ctx => ctx.WriteJson(C.StatusOk, [...this.options.Deployments.AllGating()]))

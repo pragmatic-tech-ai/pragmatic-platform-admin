@@ -16,7 +16,9 @@ class RoutesFixture
 {
     public static readonly UpgradeId = 'platform.control-plane.self-upgrade'
     public static readonly RollbackId = 'platform.control-plane.rollback'
+    public static readonly OrderStatusId = 'platform.control-plane.order-status'
     public static readonly ComponentsPath = '/api/control-plane/components'
+    public static readonly OrderStatusPath = '/api/control-plane/order-status'
     private static readonly KeyType = 'ed25519'
 
     private static Digests(): IControlPlaneDigests
@@ -71,11 +73,21 @@ describe('ControlPlaneHost self-upgrade routes', () =>
         RouteCatalogue.AssertComplete(F.Host(await F.ControlPlane()).Routes().All())
     })
 
+    it('catalogues the order-status read as a governed POST action at the Autonomous ceiling (agent-callable, no approval)', async () =>
+    {
+        const routes = F.Host(await F.ControlPlane()).Routes().All()
+        const entries = RouteCatalogue.Of(routes)
+        assert.equal(entries.find(e => e.ActionId === F.OrderStatusId)?.Ceiling, AutomationCeiling.Autonomous)
+        const mounted = routes.some(r => r.Definition.Method === HttpMethod.Post && r.Definition.Pattern === F.OrderStatusPath && r.Definition.ActionId === F.OrderStatusId)
+        assert.equal(mounted, true)
+    })
+
     it('leaves the routes unmounted when the action is not configured', () =>
     {
         const entries = RouteCatalogue.Of(F.Host().Routes().All())
         assert.equal(entries.find(e => e.ActionId === F.UpgradeId), undefined)
         assert.equal(entries.find(e => e.ActionId === F.RollbackId), undefined)
+        assert.equal(entries.find(e => e.ActionId === F.OrderStatusId), undefined)
     })
 
     it('mounts the ungoverned components status read only when the action is configured', async () =>
