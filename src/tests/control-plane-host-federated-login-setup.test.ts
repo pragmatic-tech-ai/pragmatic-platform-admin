@@ -96,7 +96,7 @@ class Samples
 
     public static SeedBody(over: Record<string, unknown> = {}): Record<string, unknown>
     {
-        return { email: 'checkb@t1.e2e.test', principalId: 't1-checkb', displayName: 'Check B', ...over }
+        return { email: 'checkb@t1.e2e.test', displayName: 'Check B', ...over }
     }
 }
 
@@ -231,33 +231,47 @@ describe('federated-login test-setup actions (login client, group-less principal
             assert.deepEqual(realmClient.calls, [])
         })
 
-        it('seeds a GROUP-LESS federated principal, minting and revealing its password, never adding it to any group', async () =>
+        it('seeds a GROUP-LESS federated principal with a MINTED id, revealing its password, never adding it to any group', async () =>
         {
             const r = await Harness.Send(host, 'POST', '/api/tenants/t1/org-principal', Samples.SeedBody())
             assert.equal(r.status, 201, r.body)
             assert.equal(parentIdp.calls.length, 1)
-            assert.ok(parentIdp.calls[0]?.startsWith('seed:acme:t1-checkb:checkb@t1.e2e.test:'), parentIdp.calls[0])
+            assert.ok(parentIdp.calls[0]?.startsWith('seed:acme:t1-e2e-'), parentIdp.calls[0])
+            assert.ok(parentIdp.calls[0]?.includes(':checkb@t1.e2e.test:'), parentIdp.calls[0])
             assert.ok(!parentIdp.calls.some(c => c.startsWith('add:')), 'the principal is added to NO group')
-            const parsed = JSON.parse(r.body) as { principalId: string; password: string; clientId: string }
+            const parsed = JSON.parse(r.body) as { principalId: string; password: string; clientId: string; email: string }
             assert.equal(parsed.clientId, 'acme')
+            assert.ok(parsed.principalId.startsWith('t1-e2e-'), 'the id is minted, not caller-supplied')
+            assert.equal(parsed.email, 'checkb@t1.e2e.test')
             assert.ok(parsed.password.length >= 12)
+            // The minted id is recorded on the tenant ledger (so teardown can find it).
+            assert.ok(directory.GetTenant('t1')?.testPrincipals?.includes(parsed.principalId))
         })
 
-        it('accepts a caller-supplied password and refuses a principalId not namespaced to the tenant (403)', async () =>
+        it('ignores any caller-supplied principalId (always minted) and accepts a caller-supplied password', async () =>
         {
-            assert.equal((await Harness.Send(host, 'POST', '/api/tenants/t1/org-principal', Samples.SeedBody({ password: 'a-long-enough-password' }))).status, 201)
-            for (const principalId of ['eugene', 'pragmatic-001-admin', 't1', 't1x'])
-            {
-                assert.equal((await Harness.Send(host, 'POST', '/api/tenants/t1/org-principal', Samples.SeedBody({ principalId }))).status, 403, principalId)
-            }
+            const r = await Harness.Send(host, 'POST', '/api/tenants/t1/org-principal', Samples.SeedBody({ principalId: 'pragmatic-001-owner', password: 'a-long-enough-password' }))
+            assert.equal(r.status, 201, r.body)
+            const parsed = JSON.parse(r.body) as { principalId: string }
+            assert.ok(parsed.principalId.startsWith('t1-e2e-'), 'a caller principalId is ignored; the control plane mints it')
+            assert.notEqual(parsed.principalId, 'pragmatic-001-owner')
         })
 
-        it('tears down a group-less principal (disable), refusing a non-namespaced id (403)', async () =>
+        it('tears down ONLY a control-plane-minted principal, refusing any id this tenant did not mint (404) — the staff-safety invariant', async () =>
         {
-            const r = await Harness.Send(host, 'DELETE', '/api/tenants/t1/org-principal/t1-checkb')
+            const seed = await Harness.Send(host, 'POST', '/api/tenants/t1/org-principal', Samples.SeedBody())
+            const principalId = (JSON.parse(seed.body) as { principalId: string }).principalId
+            // A staff principal id that merely shares the tenant-id prefix is NOT on the ledger → 404, never disabled.
+            assert.equal((await Harness.Send(host, 'DELETE', '/api/tenants/t1/org-principal/t1-admin')).status, 404)
+            assert.equal((await Harness.Send(host, 'DELETE', '/api/tenants/t1/org-principal/t1.doe')).status, 404)
+            assert.deepEqual(parentIdp.calls, [], 'nothing is disabled for a non-minted id')
+            // The minted id tears down.
+            const r = await Harness.Send(host, 'DELETE', '/api/tenants/t1/org-principal/' + encodeURIComponent(principalId))
             assert.equal(r.status, 200, r.body)
-            assert.deepEqual(parentIdp.calls, ['disable:acme:t1-checkb:true'])
-            assert.equal((await Harness.Send(host, 'DELETE', '/api/tenants/t1/org-principal/pragmatic-001-owner')).status, 403)
+            assert.deepEqual(parentIdp.calls, ['disable:acme:' + principalId + ':true'])
+            assert.ok(!(directory.GetTenant('t1')?.testPrincipals ?? []).includes(principalId), 'the id is removed from the ledger')
+            // Tearing down the same id again is now a 404 (removed from the ledger).
+            assert.equal((await Harness.Send(host, 'DELETE', '/api/tenants/t1/org-principal/' + encodeURIComponent(principalId))).status, 404)
         })
 
         it('deregisters the tenant broker client at the org parent', async () =>
@@ -282,11 +296,11 @@ describe('federated-login test-setup actions (login client, group-less principal
             for (const id of ['prod', 'half'])
             {
                 assert.equal((await Harness.Send(host, 'POST', `/api/tenants/${id}/realm/login-clients`, Samples.RegisterBody())).status, 403, 'register ' + id)
-                assert.equal((await Harness.Send(host, 'POST', `/api/tenants/${id}/org-principal`, Samples.SeedBody({ principalId: id + '-checkb' }))).status, 403, 'seed ' + id)
-                assert.equal((await Harness.Send(host, 'DELETE', `/api/tenants/${id}/org-principal/${id}-checkb`)).status, 403, 'teardown ' + id)
+                assert.equal((await Harness.Send(host, 'POST', `/api/tenants/${id}/org-principal`, Samples.SeedBody())).status, 403, 'seed ' + id)
+                assert.equal((await Harness.Send(host, 'DELETE', `/api/tenants/${id}/org-principal/${id}-e2e-x`)).status, 403, 'teardown ' + id)
                 assert.equal((await Harness.Send(host, 'DELETE', `/api/tenants/${id}/broker-client`)).status, 403, 'broker ' + id)
             }
-            assert.equal((await Harness.Send(host, 'POST', '/api/tenants/ghost/org-principal', Samples.SeedBody({ principalId: 'ghost-checkb' }))).status, 404)
+            assert.equal((await Harness.Send(host, 'POST', '/api/tenants/ghost/org-principal', Samples.SeedBody())).status, 404)
             assert.deepEqual(parentIdp.calls, [])
             assert.deepEqual(realmClient.calls, [])
         })

@@ -373,6 +373,40 @@ export class PlatformDirectory implements ITenantRecordSource
         return updated
     }
 
+    /** Records a control-plane-minted group-less test principal id on the tenant (federated-login e2e). The ledger is the
+     *  teardown safety invariant: only a recorded id may be disabled. Idempotent. UnknownTenantError for an unknown id. */
+    public async AddTenantTestPrincipal(tenantId: string, principalId: string): Promise<TenantRecord>
+    {
+        const tenant = this.tenants.Get(tenantId)
+        if (tenant === undefined)
+        {
+            throw new UnknownTenantError(tenantId)
+        }
+        if (tenant.testPrincipals?.includes(principalId) === true)
+        {
+            return tenant
+        }
+        const updated: TenantRecord = { ...tenant, testPrincipals: [...(tenant.testPrincipals ?? []), principalId] }
+        await this.tenants.Put(updated)
+        return updated
+    }
+
+    /** Removes a recorded test principal id (federated-login e2e teardown). The field is dropped when the last id goes.
+     *  Idempotent. UnknownTenantError for an unknown id. */
+    public async RemoveTenantTestPrincipal(tenantId: string, principalId: string): Promise<TenantRecord>
+    {
+        const tenant = this.tenants.Get(tenantId)
+        if (tenant === undefined)
+        {
+            throw new UnknownTenantError(tenantId)
+        }
+        const remaining = (tenant.testPrincipals ?? []).filter(id => id !== principalId)
+        const { testPrincipals: _previous, ...rest } = tenant
+        const updated: TenantRecord = remaining.length === 0 ? rest : { ...rest, testPrincipals: remaining }
+        await this.tenants.Put(updated)
+        return updated
+    }
+
     public async DeleteTenant(id: string): Promise<void>
     {
         this.AssertTenantDeletable(id)

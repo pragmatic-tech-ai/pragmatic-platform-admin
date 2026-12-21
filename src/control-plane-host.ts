@@ -489,7 +489,11 @@ export class ControlPlaneHost
     private static readonly HttpsProtocol = 'https:'
     private static readonly HttpProtocol = 'http:'
     private static readonly LoopbackHosts: ReadonlySet<string> = new Set(['localhost', '127.0.0.1', '[::1]', '::1'])
-    private static readonly PrincipalNamespaceSeparators = /^[-._:]$/
+    // A group-less org-parent test principal's id is MINTED by the control plane: `<tenantId>-e2e-<random>`. The random
+    // suffix guarantees it never collides with a pre-existing staff account, and the id is recorded on the tenant's ledger
+    // so teardown can only ever disable an id the control plane itself minted for this disposable tenant.
+    private static readonly TestPrincipalInfix = '-e2e-'
+    private static readonly TestPrincipalIdBytes = 9
     /** A per-call parent target carries a PEM CA, so those routes take more than the default 4 KiB body. */
     private static readonly ParentTargetBodyBytes = 32768
     // Messages.
@@ -559,8 +563,7 @@ export class ControlPlaneHost
     private static readonly IdpTargetInvalidMessage = 'idpTarget (adminUrl and publicIssuerBase, https URLs without credentials, query or fragment) and idpTargetCredential (adminToken, and ca as a PEM certificate) must be given together'
     private static readonly IdpTargetProductionMessage = 'a tenant-realm target cannot name the production parent IdP'
     private static readonly TenantNotDisposableMessage = 'this action is accepted only for a tenant tagged both temporary and teardown (and not production)'
-    private static readonly OrgPrincipalFieldsMessage = 'email (valid), principalId (non-empty, namespaced to the tenant id) and displayName (non-empty) are required; password, when given, must be at least ' + ControlPlaneHost.MinOperatorPasswordLength + ' characters'
-    private static readonly OrgPrincipalNamespaceMessage = 'principalId must be namespaced to the tenant id (the tenant id, then one of -, ., _ or :, then more)'
+    private static readonly OrgPrincipalFieldsMessage = 'email (valid) and displayName (non-empty) are required; password, when given, must be at least ' + ControlPlaneHost.MinOperatorPasswordLength + ' characters. The principal id is minted by the control plane.'
     private static readonly ReleaseRefreshFailedLog = 'release refresh failed: '
     private static readonly ReleaseRefreshFailedMessage = 'The release refresh failed.'
     private static readonly ReleaseLogPrefix = '[control-plane] request failed:'
@@ -2760,17 +2763,10 @@ export class ControlPlaneHost
         {
             return
         }
-        const principalId = typeof body.principalId === 'string' ? body.principalId : undefined
-        if (typeof body.email !== 'string' || !C.PlausibleEmail(body.email) || principalId === undefined || principalId.length === 0
-            || !C.NonEmpty(body.displayName)
+        if (typeof body.email !== 'string' || !C.PlausibleEmail(body.email) || !C.NonEmpty(body.displayName)
             || (body.password !== undefined && (typeof body.password !== 'string' || body.password.length < C.MinOperatorPasswordLength)))
         {
             ctx.WriteJson(C.StatusBadRequest, { error: C.OrgPrincipalFieldsMessage })
-            return
-        }
-        if (!C.IsNamespacedToTenant(principalId, tenantId))
-        {
-            ctx.WriteJson(C.StatusForbidden, { error: C.OrgPrincipalNamespaceMessage })
             return
         }
         const parentIdp = this.options.ParentIdp
@@ -2779,14 +2775,19 @@ export class ControlPlaneHost
             ctx.WriteJson(C.StatusConflict, { error: C.ParentIdpNotConfiguredMessage })
             return
         }
+        // The principal id is MINTED (never caller-supplied): `<tenantId>-e2e-<random>`. The random suffix means it can
+        // never alias a pre-existing staff account, and recording it on the tenant ledger (before seeding, so a failed
+        // seed still leaves a disable-able record) is what makes teardown provably unable to touch a non-minted id.
+        const principalId = tenantId + C.TestPrincipalInfix + randomBytes(C.TestPrincipalIdBytes).toString('base64url')
         const password = typeof body.password === 'string' ? body.password : C.MintOperatorPassword()
         const account: ParentOperatorSeed = { email: body.email, principalId, displayName: body.displayName as string, password }
+        await this.options.Directory.AddTenantTestPrincipal(tenantId, principalId)
         await this.WithParentIdp(ctx, async () =>
         {
             await parentIdp.SeedOperator(tenant.clientId, account)
             // The seeded password is revealed exactly once here; never logged or stored.
             CacheControl.NoStore(ctx.Response)
-            ctx.WriteJson(C.StatusCreated, { tenantId, clientId: tenant.clientId, principalId, password })
+            ctx.WriteJson(C.StatusCreated, { tenantId, clientId: tenant.clientId, principalId, email: body.email, password })
         })
     }
 
@@ -2803,20 +2804,24 @@ export class ControlPlaneHost
         {
             return
         }
-        if (!C.IsNamespacedToTenant(principalId, tenantId))
-        {
-            ctx.WriteJson(C.StatusForbidden, { error: C.OrgPrincipalNamespaceMessage })
-            return
-        }
         const parentIdp = this.options.ParentIdp
         if (parentIdp === undefined)
         {
             ctx.WriteJson(C.StatusConflict, { error: C.ParentIdpNotConfiguredMessage })
             return
         }
+        // Load-bearing: only a principal id the control plane MINTED for this tenant (recorded on its ledger) may be
+        // disabled. A staff principal in the shared org realm is never on the ledger, so teardown can never disable it,
+        // whatever the tenant id. 404 for any id this tenant did not mint.
+        if (tenant.testPrincipals?.includes(principalId) !== true)
+        {
+            ctx.WriteJson(C.StatusNotFound, { error: C.NotFoundMessage })
+            return
+        }
         await this.WithParentIdp(ctx, async () =>
         {
             await parentIdp.SetOperatorDisabled(tenant.clientId, principalId, true)
+            await this.options.Directory.RemoveTenantTestPrincipal(tenantId, principalId)
             ctx.WriteJson(C.StatusOk, { tenantId, clientId: tenant.clientId, principalId, disabled: true })
         })
     }
@@ -2961,16 +2966,6 @@ export class ControlPlaneHost
             return true
         }
         return url.protocol === C.HttpProtocol && C.LoopbackHosts.has(url.hostname.toLowerCase())
-    }
-
-    /** Whether a principal id is namespaced to the tenant: the tenant id, then a separator (`-`, `.`, `_` or `:`), then
-     *  more. A group-less org-parent principal must be so namespaced, so a seed / teardown in the shared org realm can only
-     *  ever touch an id minted for this disposable tenant — never a staff principal (staff ids are not named after a
-     *  temporary tenant). */
-    private static IsNamespacedToTenant(principalId: string, tenantId: string): boolean
-    {
-        return tenantId.length > 0 && principalId.length > tenantId.length + 1 && principalId.startsWith(tenantId)
-            && ControlPlaneHost.PrincipalNamespaceSeparators.test(principalId.charAt(tenantId.length))
     }
 
     /**
