@@ -63,6 +63,13 @@ export type TenantRecord = {
      *  production (the supervised floor). The gate folds these into the effective level for a tag-governed action on the
      *  tenant; readable object metadata, not a secret. Absent (or an empty list) means untagged. */
     tags?: ObjectTag[]
+    /** Principal ids the control plane MINTED, for this tenant, as group-less federated test principals in the shared org
+     *  parent realm (federated-login e2e, platform.org-operators.seed-principal). The ledger is the load-bearing safety
+     *  invariant for teardown: teardown-principal disables ONLY an id in this list, so it can never disable a staff
+     *  principal that merely shares the tenant id as a name prefix in the shared `org-<clientId>` realm. The ids are minted
+     *  (a per-seed random component), so a pre-existing staff account is never recorded here. Set only on a disposable test
+     *  tenant; dropped with the tenant record at teardown. Not a secret. */
+    testPrincipals?: string[]
 }
 
 /** The persisted descriptor of a tenant's parent link (T-B5): its non-secret fields plus the ref of its sealed broker secret. */

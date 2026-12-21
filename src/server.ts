@@ -94,6 +94,7 @@ import { IdpService } from './idp-service.js'
 import { TenantProvisioningService } from './tenant-provisioning-service.js'
 import { ParentIdpSettings } from './parent-idp-settings.js'
 import { ParentIdpTargets } from './parent-idp-target.js'
+import { TenantRealmTargets } from './tenant-realm-target.js'
 import { ParentIdpProvisioner, type IParentIdpProvisioner } from './parent-idp-provisioner.js'
 import { PlatformParentLinks } from './parent-link/parent-links.js'
 import { AuditTrail, AutomationGate, OidcRelyingParty } from '@pragmatic-tech-ai/pragmatic-app-host'
@@ -447,6 +448,7 @@ export class ControlPlaneServer
             ParentIdp: parentIdp,
             // The per-call parent target (a throwaway parent supplied with one governed request, temporary+teardown tenants only).
             ParentTargets: ParentIdpTargets.FromEnvironment(process.env),
+            TenantRealms: TenantRealmTargets.FromEnvironment(process.env),
             Credentials: sealed,
             EnvironmentTags: environmentTags,
             ControlPlane: controlPlane,
