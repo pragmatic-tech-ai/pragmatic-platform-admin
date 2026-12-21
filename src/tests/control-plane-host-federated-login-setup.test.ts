@@ -248,6 +248,20 @@ describe('federated-login test-setup actions (login client, group-less principal
             assert.ok(directory.GetTenant('t1')?.testPrincipals?.includes(parsed.principalId))
         })
 
+        it('with operator:true also adds the minted principal to THIS tenant\'s OWN per-tenant group (server-derived, never caller-supplied)', async () =>
+        {
+            const r = await Harness.Send(host, 'POST', '/api/tenants/t1/org-principal', Samples.SeedBody({ operator: true, group: '/tenant-admins/pragmatic-001' }))
+            assert.equal(r.status, 201, r.body)
+            const parsed = JSON.parse(r.body) as { principalId: string; group: string }
+            // The group is PerTenantGroupOf(t1) — /tenant-admins/t1 — regardless of any caller-supplied 'group' (ignored),
+            // so an autonomous operator seed can never reach another tenant's (e.g. staff's) admin group.
+            assert.equal(parsed.group, '/tenant-admins/t1')
+            assert.ok(parsed.principalId.startsWith('t1-e2e-'))
+            assert.ok(parentIdp.calls.includes('add:acme:' + parsed.principalId + ':/tenant-admins/t1'), parentIdp.calls.join(','))
+            assert.ok(!parentIdp.calls.some(c => c.includes('/tenant-admins/pragmatic-001')), 'a caller group is never honoured')
+            assert.ok(directory.GetTenant('t1')?.testPrincipals?.includes(parsed.principalId))
+        })
+
         it('ignores any caller-supplied principalId (always minted) and accepts a caller-supplied password', async () =>
         {
             const r = await Harness.Send(host, 'POST', '/api/tenants/t1/org-principal', Samples.SeedBody({ principalId: 'pragmatic-001-owner', password: 'a-long-enough-password' }))

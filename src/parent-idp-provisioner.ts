@@ -120,6 +120,9 @@ export interface IParentIdpProvisioner
      */
     ConnectHyperscaler(clientId: string, upstream: HyperscalerUpstream): Promise<HyperscalerConnection>
 
+    /** The per-tenant admin group for a tenant (`<tenantGroupPrefix><tenantId>`) — the group only this tenant's realm maps to `admin`. Server-authoritative; a caller never supplies a group name. */
+    PerTenantGroupOf(tenantId: string): string
+
     /** Ensures a per-tenant operator group exists in the org's parent realm. Refuses any non-per-tenant group — the org-admin group included (ReservedOperatorGroupError). Idempotent. */
     EnsureOperatorGroup(clientId: string, group: string): Promise<void>
 

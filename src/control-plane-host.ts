@@ -461,6 +461,7 @@ export class ControlPlaneHost
     private static readonly BodyFieldTenant = 'tenant'
     private static readonly ExistingKey = 'existing'
     private static readonly BodyFieldPassword = 'password'
+    private static readonly BodyFieldOperator = 'operator'
     private static readonly OrgOperatorSecretBytes = 24
     private static readonly GroupPathPattern = /^\/[A-Za-z0-9][A-Za-z0-9._-]*(?:\/[A-Za-z0-9][A-Za-z0-9._-]*)*$/
     private static readonly MaxGroupPathLength = 256
@@ -2744,11 +2745,14 @@ export class ControlPlaneHost
         })
     }
 
-    /** POST /api/tenants/:id/org-principal — seed a GROUP-LESS federated principal into the org parent realm for a
-     *  temporary+teardown tenant's run. Added to no group, so no tenant realm maps it and deny-by-default leaves it with no
-     *  admin anywhere (the "no implicit admin" assertion). Its principal id must be namespaced to the tenant id, so this can
-     *  only ever touch an id minted for this disposable tenant, never a staff principal. Mints a password when none is given
-     *  and reveals it once. */
+    /** POST /api/tenants/:id/org-principal — seed a federated principal into the org parent realm for a temporary+teardown
+     *  tenant's run. By default group-less, so no tenant realm maps it and deny-by-default leaves it with no admin anywhere
+     *  (the "no implicit admin" assertion). With `operator: true` it is also added to THIS tenant's own per-tenant admin
+     *  group (PerTenantGroupOf — server-derived, never caller-supplied), the group only this tenant's realm maps to `admin`,
+     *  so the operator is admin on this disposable tenant alone (the federated-operator + isolation assertions). The
+     *  principal id is MINTED here (never caller-supplied) and recorded on the tenant ledger, so this can only ever touch an
+     *  id minted for this disposable tenant, never a staff principal. Mints a password when none is given and reveals it
+     *  once. */
     private async HandleSeedOrgPrincipal(ctx: RequestContext): Promise<void>
     {
         const C = ControlPlaneHost
@@ -2781,13 +2785,24 @@ export class ControlPlaneHost
         const principalId = tenantId + C.TestPrincipalInfix + randomBytes(C.TestPrincipalIdBytes).toString('base64url')
         const password = typeof body.password === 'string' ? body.password : C.MintOperatorPassword()
         const account: ParentOperatorSeed = { email: body.email, principalId, displayName: body.displayName as string, password }
+        // Optional operator mode: also add the minted principal to THIS tenant's own per-tenant admin group (for the
+        // federated-operator check). The group is server-derived (PerTenantGroupOf), never caller-supplied, so an operator
+        // seeded here is admin on this disposable tenant alone — never the org-admin group, never another tenant's group.
+        const asOperator = body[C.BodyFieldOperator] === true
         await this.options.Directory.AddTenantTestPrincipal(tenantId, principalId)
         await this.WithParentIdp(ctx, async () =>
         {
             await parentIdp.SeedOperator(tenant.clientId, account)
+            let group: string | undefined
+            if (asOperator)
+            {
+                group = parentIdp.PerTenantGroupOf(tenantId)
+                await parentIdp.EnsureOperatorGroup(tenant.clientId, group)
+                await parentIdp.AddOperatorToGroup(tenant.clientId, principalId, group)
+            }
             // The seeded password is revealed exactly once here; never logged or stored.
             CacheControl.NoStore(ctx.Response)
-            ctx.WriteJson(C.StatusCreated, { tenantId, clientId: tenant.clientId, principalId, email: body.email, password })
+            ctx.WriteJson(C.StatusCreated, { tenantId, clientId: tenant.clientId, principalId, email: body.email, password, ...(group === undefined ? {} : { group }) })
         })
     }
 

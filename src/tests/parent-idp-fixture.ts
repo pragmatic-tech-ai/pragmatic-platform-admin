@@ -38,6 +38,11 @@ export abstract class FakeParentIdpBase implements IParentIdpProvisioner
         return { realmId, callbackUrl: 'https://login.test/realms/' + realmId + '/broker/' + upstream.kind + '/callback' }
     }
 
+    public PerTenantGroupOf(tenantId: string): string
+    {
+        return '/tenant-admins/' + tenantId
+    }
+
     public async EnsureOperatorGroup(_clientId: string, _group: string): Promise<void>
     {
     }
