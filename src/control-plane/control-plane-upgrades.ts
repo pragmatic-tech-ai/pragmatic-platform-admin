@@ -49,9 +49,20 @@ export interface ControlPlaneUpgradesDeps
  */
 export class ControlPlaneUpgrades
 {
-    /** The only component the action manages for now (platform-admin first; edge/ledger follow once this is proven). */
+    /** The frontdoor control-plane components the governed self-upgrade action manages. */
     public static readonly PlatformAdminComponent = 'platform-admin'
-    private static readonly SupportedComponents: ReadonlySet<string> = new Set([ControlPlaneUpgrades.PlatformAdminComponent])
+    public static readonly PlatformEdgeComponent = 'platform-edge'
+    public static readonly LedgerComponent = 'ledger'
+    private static readonly SupportedComponents: ReadonlySet<string> = new Set([
+        ControlPlaneUpgrades.PlatformAdminComponent,
+        ControlPlaneUpgrades.PlatformEdgeComponent,
+        ControlPlaneUpgrades.LedgerComponent,
+    ])
+    /** The components that carry state, so a roll takes a pre-roll dump by default (platform-edge is stateless). */
+    private static readonly StatefulComponents: ReadonlySet<string> = new Set([
+        ControlPlaneUpgrades.PlatformAdminComponent,
+        ControlPlaneUpgrades.LedgerComponent,
+    ])
     private static readonly IdPrefix = 'cpu'
     private static readonly IdCharacters = 12
     private static readonly IdAlphabet = 'abcdefghijklmnopqrstuvwxyz234567'
@@ -75,7 +86,7 @@ export class ControlPlaneUpgrades
     {
     }
 
-    /** The frontdoor components the self-upgrade action manages (platform-admin only, for now). */
+    /** The frontdoor control-plane components the self-upgrade action manages. */
     public Components(): readonly string[]
     {
         return [...ControlPlaneUpgrades.SupportedComponents]
@@ -118,12 +129,9 @@ export class ControlPlaneUpgrades
      */
     public async Upgrade(component: string, body: Record<string, unknown>, publishedBy: string, approvalId: string | null): Promise<ControlPlaneUpgradeIntent>
     {
-        const running = this.RequireSupported(component)
+        this.RequireSupported(component)
         const target = ControlPlaneUpgrades.ParseTarget(body, component)
-        if (VersionOrder.Compare(target.TargetVersion, running) !== 1)
-        {
-            throw new ControlPlaneUpgradeRefusedError(ControlPlaneUpgradeRefusal.NotNewer)
-        }
+        this.RequireNewerTarget(component, target)
         await this.RequireRegistryDigest(component, target)
         return this.Record(component, target, publishedBy, approvalId)
     }
@@ -166,14 +174,47 @@ export class ControlPlaneUpgrades
         return updated
     }
 
-    private RequireSupported(component: string): string
+    private RequireSupported(component: string): void
     {
-        const running = ControlPlaneUpgrades.SupportedComponents.has(component) ? this.deps.RunningVersions.RunningVersionOf(component) : undefined
-        if (running === undefined)
+        if (!ControlPlaneUpgrades.SupportedComponents.has(component))
         {
             throw new ControlPlaneUpgradeRefusedError(ControlPlaneUpgradeRefusal.UnknownComponent)
         }
-        return running
+    }
+
+    /**
+     * Refuses an upgrade that is not a move forward. When the console knows the component's running VERSION (platform-admin
+     * embeds its own version in this image), the guard is the version order: the target must compare strictly newer, so an
+     * upgrade never silently downgrades. For a component whose running version this console cannot know (platform-edge and
+     * ledger do not embed their version in the admin image), there is no version to order against, so the guard falls to
+     * the running DIGEST the executor last reported: the upgrade is refused only when it would re-apply the digest the
+     * component is recorded to be running now. A genuine downgrade of such a component is the explicit rollback lever,
+     * never a bare upgrade. Until a component has ever been rolled there is no recorded running digest, so its first
+     * upgrade is allowed.
+     */
+    private RequireNewerTarget(component: string, target: ControlPlaneTarget): void
+    {
+        const running = this.deps.RunningVersions.RunningVersionOf(component)
+        if (running !== undefined)
+        {
+            if (VersionOrder.Compare(target.TargetVersion, running) !== 1)
+            {
+                throw new ControlPlaneUpgradeRefusedError(ControlPlaneUpgradeRefusal.NotNewer)
+            }
+            return
+        }
+        if (this.RunningDigestOf(component) === target.TargetDigest)
+        {
+            throw new ControlPlaneUpgradeRefusedError(ControlPlaneUpgradeRefusal.NotNewer)
+        }
+    }
+
+    /** The index digest the component is recorded to be running now (the newest settled intent's image), or null when it
+     *  has never been rolled — the same projection the status read serves, so the upgrade guard and the status agree. */
+    private RunningDigestOf(component: string): string | null
+    {
+        const [status] = ControlPlaneComponentStatuses.Project([component], this.deps.Store.List())
+        return status?.runningDigest ?? null
     }
 
     /** Resolves the target's digest on the registry and refuses a mismatch, an unresolved version, or an unreachable registry. */
@@ -244,8 +285,8 @@ export class ControlPlaneUpgrades
         const raw = body[ControlPlaneUpgrades.DumpBeforeRollField]
         if (raw === undefined)
         {
-            // platform-admin is stateful, so its default is a pre-roll dump; stateless components default false once added.
-            return component === ControlPlaneUpgrades.PlatformAdminComponent
+            // A stateful component (platform-admin, ledger) defaults to a pre-roll dump; a stateless one (platform-edge) to none.
+            return ControlPlaneUpgrades.StatefulComponents.has(component)
         }
         if (typeof raw !== 'boolean')
         {

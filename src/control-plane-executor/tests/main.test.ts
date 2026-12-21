@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, it } from 'node:test'
-import { ControlPlaneExecutorConfigError, ControlPlaneExecutorHost } from '../main.js'
+import { ControlPlaneExecutorConfigError, ControlPlaneExecutorHost, ControlPlaneTargetField } from '../main.js'
 
 describe('ControlPlaneExecutorHost.ReadConfig', () =>
 {
@@ -54,6 +54,39 @@ describe('ControlPlaneExecutorHost.ReadConfig', () =>
         assert.equal(config.AdminUrl, 'http://127.0.0.1:9001')
         assert.equal(config.Targets.get('platform-admin')?.Unit, 'padmin')
         assert.equal(config.Targets.get('platform-admin')?.HealthUrl, 'http://127.0.0.1:7010/healthz')
+    })
+
+    it('builds a host target for each owned component from its per-component env vars', () =>
+    {
+        const F = ControlPlaneTargetField
+        const config = H.ReadConfig({
+            ...base,
+            [H.ComponentsEnvVar]: 'platform-admin,platform-edge,ledger',
+            [H.EnvVarFor('platform-edge', F.Quadlet)]: join(dir, 'platform-edge.container'),
+            [H.EnvVarFor('ledger', F.Quadlet)]: join(dir, 'ledger.container'),
+        })
+        assert.deepEqual([...config.Components], ['platform-admin', 'platform-edge', 'ledger'])
+        const edge = config.Targets.get('platform-edge')
+        assert.ok(edge !== undefined)
+        // platform-edge is stateless: its Postgres/database fields stay empty (its roll never dumps) and it has its own port.
+        assert.deepEqual([edge.Unit, edge.PostgresContainer, edge.Database, edge.HealthUrl],
+            ['platform-edge', '', '', 'http://127.0.0.1:7100/healthz'])
+        const ledger = config.Targets.get('ledger')
+        assert.deepEqual([ledger?.Unit, ledger?.PostgresContainer, ledger?.Database, ledger?.HealthUrl],
+            ['ledger', 'ledger-postgres', 'ledger', 'http://127.0.0.1:8080/healthz'])
+    })
+
+    it('requires the quadlet path of each owned component, naming the missing one', () =>
+    {
+        const env = { ...base, [H.ComponentsEnvVar]: 'platform-admin,ledger' }
+        const missing = H.EnvVarFor('ledger', ControlPlaneTargetField.Quadlet)
+        assert.throws(() => H.ReadConfig(env), (error: unknown) => error instanceof ControlPlaneExecutorConfigError && error.message.includes(missing))
+    })
+
+    it('rejects an owned component that is not a known frontdoor control-plane component', () =>
+    {
+        const env = { ...base, [H.ComponentsEnvVar]: 'platform-admin,frontdoor-widget' }
+        assert.throws(() => H.ReadConfig(env), (error: unknown) => error instanceof ControlPlaneExecutorConfigError && error.message.includes('frontdoor-widget'))
     })
 
     it('requires the secret, trust-root and host-id settings, naming each', () =>

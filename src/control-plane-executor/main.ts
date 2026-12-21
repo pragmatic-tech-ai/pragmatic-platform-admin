@@ -19,6 +19,27 @@ export class ControlPlaneExecutorConfigError extends Error
     }
 }
 
+/** The per-component host-target settings the executor reads, each as `PRAGMATIC_EXECUTOR_<COMPONENT>_<FIELD>`. */
+export enum ControlPlaneTargetField
+{
+    Quadlet = 'QUADLET',
+    Unit = 'UNIT',
+    PostgresContainer = 'POSTGRES_CONTAINER',
+    Database = 'DATABASE',
+    DumpDir = 'DUMP_DIR',
+    HealthUrl = 'HEALTH_URL',
+}
+
+/** The fallback host-target of a known frontdoor component, used for every field the environment does not override. */
+interface ControlPlaneTargetDefaults
+{
+    Unit: string
+    PostgresContainer: string
+    Database: string
+    DumpDirectory: string
+    HealthUrl: string
+}
+
 /** The resolved configuration the executor composition root runs on. */
 export interface ControlPlaneExecutorConfig
 {
@@ -50,23 +71,31 @@ export class ControlPlaneExecutorHost
     public static readonly ComponentsEnvVar = 'PRAGMATIC_EXECUTOR_COMPONENTS'
     public static readonly PollIntervalEnvVar = 'PRAGMATIC_EXECUTOR_POLL_INTERVAL_MS'
     public static readonly PlatformAdminComponent = 'platform-admin'
-    // Per-component host target settings. platform-admin is the only component for now (edge/ledger follow once proven).
-    public static readonly QuadletEnvVar = 'PRAGMATIC_EXECUTOR_PLATFORM_ADMIN_QUADLET'
-    public static readonly UnitEnvVar = 'PRAGMATIC_EXECUTOR_PLATFORM_ADMIN_UNIT'
-    public static readonly PostgresContainerEnvVar = 'PRAGMATIC_EXECUTOR_PLATFORM_ADMIN_POSTGRES_CONTAINER'
-    public static readonly DatabaseEnvVar = 'PRAGMATIC_EXECUTOR_PLATFORM_ADMIN_DATABASE'
-    public static readonly DumpDirEnvVar = 'PRAGMATIC_EXECUTOR_PLATFORM_ADMIN_DUMP_DIR'
-    public static readonly HealthUrlEnvVar = 'PRAGMATIC_EXECUTOR_PLATFORM_ADMIN_HEALTH_URL'
+    public static readonly PlatformEdgeComponent = 'platform-edge'
+    public static readonly LedgerComponent = 'ledger'
+    // Per-component host-target settings: PRAGMATIC_EXECUTOR_<COMPONENT>_<FIELD>, with <COMPONENT> the upper-snake of the
+    // component name (platform-admin -> PLATFORM_ADMIN). The platform-admin names below are the generalised scheme at the
+    // platform-admin component, kept as named constants for the enrolment unit and the tests. (EnvVarPrefix/Separator are
+    // declared before them so the derived initialisers read real values.)
+    private static readonly EnvVarPrefix = 'PRAGMATIC_EXECUTOR_'
+    private static readonly EnvVarSeparator = '_'
+    private static readonly ComponentDash = '-'
+    public static readonly QuadletEnvVar = ControlPlaneExecutorHost.EnvVarFor(ControlPlaneExecutorHost.PlatformAdminComponent, ControlPlaneTargetField.Quadlet)
+    public static readonly UnitEnvVar = ControlPlaneExecutorHost.EnvVarFor(ControlPlaneExecutorHost.PlatformAdminComponent, ControlPlaneTargetField.Unit)
+    public static readonly HealthUrlEnvVar = ControlPlaneExecutorHost.EnvVarFor(ControlPlaneExecutorHost.PlatformAdminComponent, ControlPlaneTargetField.HealthUrl)
 
     private static readonly DefaultAdminUrl = 'http://127.0.0.1:7001'
-    private static readonly DefaultHealthUrl = 'http://127.0.0.1:7000/healthz'
-    private static readonly DefaultUnit = 'platform-admin'
-    private static readonly DefaultPostgresContainer = 'platform-admin-postgres'
-    private static readonly DefaultDatabase = 'platform_admin'
-    private static readonly DefaultDumpDir = '/var/lib/padmin'
     private static readonly DefaultPollIntervalMs = 15_000
     private static readonly MinPollIntervalMs = 1_000
     private static readonly ComponentSeparator = ','
+    private static readonly UnknownComponentInfix = ' is not a known frontdoor control-plane component'
+    /** The fallback host target of each managed component; the environment overrides any field. A stateless component
+     *  (platform-edge) has no Postgres/database — those fields stay empty because its roll never takes a pre-roll dump. */
+    private static readonly Defaults: ReadonlyMap<string, ControlPlaneTargetDefaults> = new Map([
+        [ControlPlaneExecutorHost.PlatformAdminComponent, { Unit: 'platform-admin', PostgresContainer: 'platform-admin-postgres', Database: 'platform_admin', DumpDirectory: '/var/lib/padmin', HealthUrl: 'http://127.0.0.1:7000/healthz' }],
+        [ControlPlaneExecutorHost.PlatformEdgeComponent, { Unit: 'platform-edge', PostgresContainer: '', Database: '', DumpDirectory: '/var/lib/pedge', HealthUrl: 'http://127.0.0.1:7100/healthz' }],
+        [ControlPlaneExecutorHost.LedgerComponent, { Unit: 'ledger', PostgresContainer: 'ledger-postgres', Database: 'ledger', DumpDirectory: '/var/lib/pledger', HealthUrl: 'http://127.0.0.1:8080/healthz' }],
+    ])
     private static readonly StartingPrefix = '[control-plane-executor] polling '
     private static readonly StartingInfix = ' for components: '
     private static readonly StartingEvery = ' every '
@@ -157,16 +186,9 @@ export class ControlPlaneExecutorHost
         const trustRootPem = C.ReadFile(trustRootFile, C.TrustRootFileEnvVar)
         const components = C.Components(env)
         const targets = new Map<string, ControlPlaneHostTarget>()
-        if (components.includes(C.PlatformAdminComponent))
+        for (const component of components)
         {
-            targets.set(C.PlatformAdminComponent, {
-                QuadletPath: C.Require(env, C.QuadletEnvVar),
-                Unit: C.ReadOr(env, C.UnitEnvVar, C.DefaultUnit),
-                PostgresContainer: C.ReadOr(env, C.PostgresContainerEnvVar, C.DefaultPostgresContainer),
-                Database: C.ReadOr(env, C.DatabaseEnvVar, C.DefaultDatabase),
-                DumpDirectory: C.ReadOr(env, C.DumpDirEnvVar, C.DefaultDumpDir),
-                HealthUrl: C.ReadOr(env, C.HealthUrlEnvVar, C.DefaultHealthUrl),
-            })
+            targets.set(component, C.TargetFor(env, component))
         }
         return {
             AdminUrl: C.ReadOr(env, C.AdminUrlEnvVar, C.DefaultAdminUrl),
@@ -177,6 +199,40 @@ export class ControlPlaneExecutorHost
             PollIntervalMs: C.PollInterval(env),
             Targets: targets,
         }
+    }
+
+    /** The host target for one owned component: each field from PRAGMATIC_EXECUTOR_<COMPONENT>_<FIELD> or the component's
+     *  default, the Quadlet path required. An unknown component name is a loud config error, never a silent empty target. */
+    private static TargetFor(env: NodeJS.ProcessEnv, component: string): ControlPlaneHostTarget
+    {
+        const C = ControlPlaneExecutorHost
+        const defaults = C.Defaults.get(component)
+        if (defaults === undefined)
+        {
+            throw new ControlPlaneExecutorConfigError(component + C.UnknownComponentInfix)
+        }
+        return {
+            QuadletPath: C.Require(env, C.EnvVarFor(component, ControlPlaneTargetField.Quadlet)),
+            Unit: C.ReadOr(env, C.EnvVarFor(component, ControlPlaneTargetField.Unit), defaults.Unit),
+            PostgresContainer: C.ReadOr(env, C.EnvVarFor(component, ControlPlaneTargetField.PostgresContainer), defaults.PostgresContainer),
+            Database: C.ReadOr(env, C.EnvVarFor(component, ControlPlaneTargetField.Database), defaults.Database),
+            DumpDirectory: C.ReadOr(env, C.EnvVarFor(component, ControlPlaneTargetField.DumpDir), defaults.DumpDirectory),
+            HealthUrl: C.ReadOr(env, C.EnvVarFor(component, ControlPlaneTargetField.HealthUrl), defaults.HealthUrl),
+        }
+    }
+
+    /** The environment variable one component reads one host-target field from: PRAGMATIC_EXECUTOR_<COMPONENT>_<FIELD>,
+     *  with the component upper-snake-cased (platform-edge -> PLATFORM_EDGE). */
+    public static EnvVarFor(component: string, field: ControlPlaneTargetField): string
+    {
+        const C = ControlPlaneExecutorHost
+        return C.EnvVarPrefix + C.Segment(component) + C.EnvVarSeparator + field
+    }
+
+    private static Segment(component: string): string
+    {
+        const C = ControlPlaneExecutorHost
+        return component.toUpperCase().split(C.ComponentDash).join(C.EnvVarSeparator)
     }
 
     private static Components(env: NodeJS.ProcessEnv): readonly string[] {
