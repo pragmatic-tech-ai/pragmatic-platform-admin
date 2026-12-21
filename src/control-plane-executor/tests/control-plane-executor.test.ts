@@ -13,10 +13,11 @@ const From = 'sha256:' + '1'.repeat(64)
 const Target = 'sha256:' + '2'.repeat(64)
 const Version = '0.1.43'
 
-/** A host that always rolls cleanly to a healthy target; records whether the engine ever touched it. */
+/** A host that always rolls cleanly to a healthy target; records whether the engine touched it and how often it swapped. */
 class CleanHost implements IHostOperations
 {
     public Rolled = false
+    public Swaps = 0
 
     public RunningDigest(): Promise<string>
     {
@@ -26,11 +27,13 @@ class CleanHost implements IHostOperations
 
     public Dump(): Promise<void> { return Promise.resolve() }
     public Snapshot(): Promise<void> { return Promise.resolve() }
-    public Swap(): Promise<void> { return Promise.resolve() }
+    public Swap(): Promise<void> { this.Swaps++; return Promise.resolve() }
     public Apply(): Promise<void> { return Promise.resolve() }
     public AwaitHealthy(): Promise<boolean> { return Promise.resolve(true) }
     public Restore(): Promise<void> { return Promise.resolve() }
 }
+
+const terminalStatuses: readonly ControlPlaneIntentStatus[] = [ControlPlaneIntentStatus.Done, ControlPlaneIntentStatus.RolledBack, ControlPlaneIntentStatus.Failed]
 
 /** A channel over a fixed set of pending orders; records every report and can fail the first N report attempts. */
 class FakeChannel implements IUpgradeChannel
@@ -61,12 +64,17 @@ class FakeChannel implements IUpgradeChannel
             return Promise.reject(new Error('admin restarting'))
         }
         this.Reports.push({ Id: id, Status: status, RunningDigest: runningDigest })
+        // The real admin retires an order once a terminal status lands, so a later pull no longer returns it.
+        if (terminalStatuses.includes(status))
+        {
+            this.pending = this.pending.filter(order => order.Id !== id)
+        }
         return Promise.resolve()
     }
 
     public Terminal(): ControlPlaneIntentStatus[]
     {
-        return this.Reports.filter(r => r.Status === ControlPlaneIntentStatus.Done || r.Status === ControlPlaneIntentStatus.RolledBack || r.Status === ControlPlaneIntentStatus.Failed).map(r => r.Status)
+        return this.Reports.filter(r => terminalStatuses.includes(r.Status)).map(r => r.Status)
     }
 }
 
@@ -128,13 +136,15 @@ describe('ControlPlaneExecutor', () =>
         assert.deepEqual(channel.Terminal(), [ControlPlaneIntentStatus.Failed])
     })
 
-    it('handles an order only once across repeated passes', async () =>
+    it('rolls an order once and does not touch it again after the admin retires it', async () =>
     {
         const { Signer, Verifier } = Signers.Make()
         const channel = new FakeChannel([{ Id: 'cpu-4', Component, Envelope: Signers.Order(Signer) }])
-        const executor = new ControlPlaneExecutor({ Channel: channel, Verifier, Host: new CleanHost(), Components: [Component], Sleep: noSleep })
-        await executor.RunOnce()
-        await executor.RunOnce() // the same id is still returned; it must not be rolled or reported again
+        const host = new CleanHost()
+        const executor = new ControlPlaneExecutor({ Channel: channel, Verifier, Host: host, Components: [Component], Sleep: noSleep })
+        await executor.RunOnce() // rolls and reports Done; the admin retires the order
+        await executor.RunOnce() // the order is no longer offered, so nothing happens
+        assert.equal(host.Swaps, 1)
         assert.equal(channel.Terminal().length, 1)
     })
 
@@ -145,5 +155,39 @@ describe('ControlPlaneExecutor', () =>
         const channel = new FakeChannel([{ Id: 'cpu-5', Component, Envelope: Signers.Order(Signer) }], 2)
         await new ControlPlaneExecutor({ Channel: channel, Verifier, Host: new CleanHost(), Components: [Component], ReportAttempts: 5, Sleep: noSleep }).RunOnce()
         assert.deepEqual(channel.Terminal(), [ControlPlaneIntentStatus.Done])
+    })
+
+    it('re-delivers a stranded terminal report on a later pass without re-rolling, and logs the give-up (#40)', async () =>
+    {
+        const { Signer, Verifier } = Signers.Make()
+        // Pass 1: every report attempt fails (the admin is mid-restart, the very case the executor must survive). The
+        // clean roll makes five reports; with one attempt each that exhausts all five, so the terminal Done never
+        // lands and the admin keeps re-offering the order instead of retiring it.
+        const channel = new FakeChannel([{ Id: 'cpu-6', Component, Envelope: Signers.Order(Signer) }], 5)
+        const host = new CleanHost()
+        const logs: string[] = []
+        const executor = new ControlPlaneExecutor({ Channel: channel, Verifier, Host: host, Components: [Component], ReportAttempts: 1, Sleep: noSleep, Log: line => logs.push(line) })
+        await executor.RunOnce()
+        assert.equal(channel.Terminal().length, 0) // nothing landed; the order is still pending
+        await executor.RunOnce() // the admin is back: the remembered terminal Done is re-delivered and lands
+        assert.deepEqual(channel.Terminal(), [ControlPlaneIntentStatus.Done])
+        assert.equal(host.Swaps, 1) // rolled exactly once; the second pass only re-reported, it did not re-roll
+        assert.ok(logs.some(line => line.includes('did not land')))
+        assert.ok(logs.some(line => line.includes('re-delivering')))
+    })
+
+    it('leaves a failed-verification order eligible to re-deliver Failed, never re-verifying it', async () =>
+    {
+        const { Verifier } = Signers.Make()
+        const foreign = Signers.Make().Signer
+        // The terminal Failed report fails on the first pass, so the admin keeps re-offering the order.
+        const channel = new FakeChannel([{ Id: 'cpu-7', Component, Envelope: Signers.Order(foreign) }], 1)
+        const host = new CleanHost()
+        const executor = new ControlPlaneExecutor({ Channel: channel, Verifier, Host: host, Components: [Component], ReportAttempts: 1, Sleep: noSleep, Log: () => {} })
+        await executor.RunOnce()
+        assert.equal(channel.Terminal().length, 0)
+        await executor.RunOnce() // re-delivers Failed from memory; does not re-verify or roll
+        assert.deepEqual(channel.Terminal(), [ControlPlaneIntentStatus.Failed])
+        assert.equal(host.Rolled, false)
     })
 })
