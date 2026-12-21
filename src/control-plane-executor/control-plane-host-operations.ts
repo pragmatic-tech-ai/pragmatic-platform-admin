@@ -181,6 +181,8 @@ export class PodmanHostOperations implements IHostOperations
     private static readonly NotPinnedMessage = 'the Quadlet Image is not pinned by a sha256 digest: '
     private static readonly NoRepositoryMessage = 'the Quadlet Image names no repository to pull the target digest from: '
     private static readonly UnknownComponentMessage = 'no host target configured for control-plane component '
+    private static readonly NoDatabaseMessage = 'the component has no database configured to dump: '
+    private static readonly Empty = ''
     private static readonly HealthPollMs = 2_000
     private static readonly HealthTimeoutMs = 120_000
     private static readonly HealthOkFloor = 200
@@ -201,6 +203,13 @@ export class PodmanHostOperations implements IHostOperations
     {
         const C = PodmanHostOperations
         const target = this.Target(component)
+        if (target.PostgresContainer === C.Empty || target.Database === C.Empty)
+        {
+            // A dump was requested for a component that carries no Postgres container / database: fail closed with a
+            // clear reason, so the roll abandons cleanly (the engine reports it) instead of shelling out a `podman exec
+            // "" pg_dump` that fails opaquely — a stateless component should never roll believing it was dump-protected.
+            throw new Error(C.NoDatabaseMessage + component)
+        }
         const file = target.DumpDirectory + C.PathSeparator + C.DumpPrefix + component + C.DumpMiddle + version + C.ColonReplacement + C.Stamp() + C.DumpSuffix
         // pg_dump runs inside the Postgres container but the dump is a host file: the executor streams stdout to it,
         // because the container is read-only and does not mount the dump directory (so `pg_dump -f <hostpath>` could not
