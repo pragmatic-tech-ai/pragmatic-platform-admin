@@ -27,6 +27,8 @@ export class PlatformAdminGolden
      *  control-plane self-upgrade): no settings changed. Re-pinned at 0.1.45 for the version bump alone (carries the
      *  #40 executor strand fix; the roll-proof target above the live 0.1.44): no settings changed. Re-pinned at 0.1.46
      *  for the version bump alone (carries the #43 digest-format fix: executor reports the bare running digest and pulls
-     *  the pinned repository on self-upgrade; the roll-proof target above the live 0.1.44): no settings changed. */
-    public static readonly Digest = 'sha256:4915945854fc2a9aefc50e6569f09e3651d56438e56ca143494a72d0e6d17adb'
+     *  the pinned repository on self-upgrade; the roll-proof target above the live 0.1.44): no settings changed. Re-pinned
+     *  at 0.1.47 for the version bump alone (extend the governed self-upgrade action to platform-edge and ledger, gated
+     *  off — no descriptor settings changed): no settings changed. */
+    public static readonly Digest = 'sha256:bb5f4dfb53111341a31eb07ed633392430f9a06184a5932b3faa72faa7f5d7e8'
 }
