@@ -119,7 +119,7 @@ describe('ControlPlaneUpgrades', () =>
     it('refuses an unknown component', async () =>
     {
         const { Service, Store } = await Cases.Build()
-        const code = await Cases.RefusalOf(() => Service.Upgrade('platform-edge', Cases.UpgradeBody(), Cases.PublishedBy, null))
+        const code = await Cases.RefusalOf(() => Service.Upgrade('unmanaged-component', Cases.UpgradeBody(), Cases.PublishedBy, null))
         assert.equal(code, ControlPlaneUpgradeRefusal.UnknownComponent)
         assert.equal(Store.List().length, 0)
     })
@@ -270,7 +270,7 @@ describe('ControlPlaneUpgrades rollback', () =>
     it('refuses a rollback for an unknown component', async () =>
     {
         const { Service } = await rollbackCase()
-        const code = await Cases.RefusalOf(() => Service.Rollback('platform-edge', rollbackBody(), Cases.PublishedBy, null))
+        const code = await Cases.RefusalOf(() => Service.Rollback('unmanaged-component', rollbackBody(), Cases.PublishedBy, null))
         assert.equal(code, ControlPlaneUpgradeRefusal.UnknownComponent)
     })
 })
@@ -301,6 +301,65 @@ describe('ControlPlaneUpgrades pending orders', () =>
     {
         const { Service } = await Cases.Build()
         await Service.Upgrade(Cases.Component, Cases.UpgradeBody(), Cases.PublishedBy, null)
-        assert.deepEqual(Service.PendingOrders(['platform-edge']), [])
+        assert.deepEqual(Service.PendingOrders(['unmanaged-component']), [])
+    })
+})
+
+describe('ControlPlaneUpgrades edge and ledger (no embedded running version)', () =>
+{
+    const Edge = ControlPlaneUpgrades.PlatformEdgeComponent
+    const Ledger = ControlPlaneUpgrades.LedgerComponent
+    const EdgeVersion = '0.3.0'
+    const EdgeDigest = 'sha256:' + 'f'.repeat(64)
+    const EdgeNextVersion = '0.3.1'
+    const EdgeNextDigest = 'sha256:' + '8'.repeat(64)
+    const LedgerVersion = '0.5.0'
+    const LedgerDigest = 'sha256:' + '9'.repeat(64)
+    const Reported = 'sha256:' + '1'.repeat(64)
+
+    // Only platform-admin has an embedded running version (Cases.Build's version map); edge and ledger are managed but
+    // version-less, so the registry resolves their targets and the running-digest guard stands in for the version order.
+    const build = async (): Promise<ControlPlaneUpgrades> =>
+    {
+        const digests = new FakeDigests(new Map([[EdgeVersion, EdgeDigest], [EdgeNextVersion, EdgeNextDigest], [LedgerVersion, LedgerDigest]]))
+        return (await Cases.Build({ digests })).Service
+    }
+
+    const body = (version: string, digest: string): Record<string, unknown> =>
+        ({ targetDigest: digest, targetVersion: version, reason: 'roll to the signed index' })
+
+    it('records a first platform-edge upgrade with no pre-roll dump (stateless default)', async () =>
+    {
+        const intent = await (await build()).Upgrade(Edge, body(EdgeVersion, EdgeDigest), Cases.PublishedBy, null)
+        assert.equal(intent.component, Edge)
+        assert.equal(intent.dumpBeforeRoll, false)
+        assert.equal(intent.status, ControlPlaneIntentStatus.Pending)
+    })
+
+    it('records a first ledger upgrade with a pre-roll dump (stateful default)', async () =>
+    {
+        const intent = await (await build()).Upgrade(Ledger, body(LedgerVersion, LedgerDigest), Cases.PublishedBy, null)
+        assert.equal(intent.component, Ledger)
+        assert.equal(intent.dumpBeforeRoll, true)
+    })
+
+    it('refuses an upgrade to the digest the component is already recorded to run (no silent re-apply)', async () =>
+    {
+        const service = await build()
+        const first = await service.Upgrade(Edge, body(EdgeVersion, EdgeDigest), Cases.PublishedBy, null)
+        // The executor reports the roll Done: platform-edge is now running EdgeDigest (its latest intent's target).
+        await service.Report(first.id, ControlPlaneIntentStatus.Done, Reported)
+        const code = await Cases.RefusalOf(() => service.Upgrade(Edge, body(EdgeVersion, EdgeDigest), Cases.PublishedBy, null))
+        assert.equal(code, ControlPlaneUpgradeRefusal.NotNewer)
+    })
+
+    it('allows a forward upgrade to a different digest once the component has been rolled', async () =>
+    {
+        const service = await build()
+        const first = await service.Upgrade(Edge, body(EdgeVersion, EdgeDigest), Cases.PublishedBy, null)
+        await service.Report(first.id, ControlPlaneIntentStatus.Done, Reported)
+        const next = await service.Upgrade(Edge, body(EdgeNextVersion, EdgeNextDigest), Cases.PublishedBy, null)
+        assert.equal(next.targetDigest, EdgeNextDigest)
+        assert.equal(next.status, ControlPlaneIntentStatus.Pending)
     })
 })
