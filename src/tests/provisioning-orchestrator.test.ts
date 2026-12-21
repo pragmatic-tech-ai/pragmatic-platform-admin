@@ -14,7 +14,8 @@ import type { PlatformDeploymentRegistry } from '../platform-deployment-registry
 import { ProvisionFailedError, ProvisioningOrchestrator, type ProvisionInput } from '../provisioning-orchestrator.js'
 import { FakeProvisioning } from './fake-provisioning.js'
 import type { ISealedSecrets } from '../tenant-plane/index.js'
-import type { HyperscalerConnection, HyperscalerUpstream, IParentIdpProvisioner, ParentLinkProvision } from '../parent-idp-provisioner.js'
+import type { HyperscalerConnection, HyperscalerUpstream, ParentLinkProvision } from '../parent-idp-provisioner.js'
+import { FakeParentIdpBase } from './parent-idp-fixture.js'
 
 /** A stand-in sealed secret store: an in-memory map, so a test can see what the orchestrator sealed and deleted. */
 class FakeCredentials implements ISealedSecrets
@@ -39,7 +40,7 @@ class FakeCredentials implements ISealedSecrets
 
 /** A stand-in for the parent-IdP provisioning seam: records the org realms it ensured and the broker clients it registered
  *  and deregistered, and can be made to fail at either step. */
-class FakeBroker implements IParentIdpProvisioner
+class FakeBroker extends FakeParentIdpBase
 {
     public readonly ensured: Array<{ clientId: string; displayName: string }> = []
     public readonly registered: string[] = []
@@ -86,14 +87,8 @@ class FakeBroker implements IParentIdpProvisioner
         return { realmId, callbackUrl: 'https://login.test/realms/' + realmId + '/broker/oidc/callback' }
     }
 
-    // The operator-group management surface is exercised in parent-idp-provisioner.test.ts; the orchestrator never calls it,
-    // so these stubs only satisfy the interface.
-    public async EnsureOperatorGroup(): Promise<void> {}
-    public async SeedOperator(): Promise<void> {}
-    public async AddOperatorToGroup(): Promise<void> {}
-    public async RemoveOperatorFromGroup(): Promise<void> {}
-    public async SetOperatorDisabled(): Promise<void> {}
-    public async RemoveOperatorGroup(): Promise<void> {}
+    // The operator-group management surface (EnsureOperatorGroup, SeedOperator, …) is exercised in
+    // parent-idp-provisioner.test.ts; the orchestrator never calls it, so FakeParentIdpBase's no-op defaults stand in here.
 
     public static readonly Secret = 'broker-secret-should-not-surface'
     public static readonly Issuer = 'https://parent.test/realms/central'

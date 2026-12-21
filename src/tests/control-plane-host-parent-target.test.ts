@@ -18,7 +18,8 @@ import { OperatorRole, type IOperatorIdentity, type OperatorPrincipal, type Oper
 import { HiveOrchestratorFactory, type IEnvironmentService, type IGraphService, type ISealedSecrets } from '../tenant-plane/index.js'
 import { ProvisioningOrchestrator } from '../provisioning-orchestrator.js'
 import { ParentIdpTargets, ParentTargetPolicy, type ParentTarget } from '../parent-idp-target.js'
-import type { HyperscalerConnection, HyperscalerUpstream, IParentIdpProvisioner, ParentLinkProvision, ParentOperatorSeed } from '../parent-idp-provisioner.js'
+import type { HyperscalerConnection, HyperscalerUpstream, ParentLinkProvision, ParentOperatorSeed } from '../parent-idp-provisioner.js'
+import { FakeParentIdpBase } from './parent-idp-fixture.js'
 
 type Reply = { status: number; body: string }
 
@@ -50,11 +51,11 @@ class Credentials implements ISealedSecrets
 }
 
 /** A recording stand-in for a parent IdP seam (the configured one or a supplied one). */
-class RecordingParent implements IParentIdpProvisioner
+class RecordingParent extends FakeParentIdpBase
 {
     public readonly calls: string[] = []
 
-    public constructor(public readonly issuer: string) {}
+    public constructor(public readonly issuer: string) { super() }
 
     public async EnsureOrgRealm(clientId: string): Promise<void> { this.calls.push('ensure-org-realm:' + clientId) }
     public async Register(clientId: string, tenantId: string, hiveId: string): Promise<ParentLinkProvision>

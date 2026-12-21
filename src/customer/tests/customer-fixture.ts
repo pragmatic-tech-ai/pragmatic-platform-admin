@@ -28,7 +28,8 @@ import { IntentOutbox } from '../../intents/intent-outbox.js'
 import { IntentPublisher } from '../../intents/intent-publisher.js'
 import { IntentStore } from '../../intents/intent-record.js'
 import { SqlIntentSequences } from '../../intents/sql-intent-sequences.js'
-import type { HyperscalerConnection, HyperscalerUpstream, IParentIdpProvisioner, ParentLinkProvision, ParentOperatorSeed } from '../../parent-idp-provisioner.js'
+import type { HyperscalerConnection, HyperscalerUpstream, ParentLinkProvision } from '../../parent-idp-provisioner.js'
+import { FakeParentIdpBase } from '../../tests/parent-idp-fixture.js'
 import { IdpAdminError } from '../../tenant-plane/index.js'
 
 /** The release the install command names (or none), and the hives whose registration was revoked. */
@@ -61,49 +62,17 @@ export class FakeActivity implements IOperatorActivity
 }
 
 /** A stand-in for the parent-IdP seam: records connect-your-IdP calls and can be made to reject a configuration. */
-export class FakeParentIdp implements IParentIdpProvisioner
+export class FakeParentIdp extends FakeParentIdpBase
 {
     public readonly connected: Array<{ clientId: string; upstream: HyperscalerUpstream }> = []
     public failConnectWith?: Error
 
-    public async EnsureOrgRealm(_clientId: string, _displayName: string): Promise<void>
-    {
-    }
-
-    public async Register(_clientId: string, tenantId: string, hiveId: string): Promise<ParentLinkProvision>
+    public override async Register(_clientId: string, tenantId: string, hiveId: string): Promise<ParentLinkProvision>
     {
         return { clientId: 'broker-' + tenantId, secret: 'x', redirectUri: 'https://' + hiveId + '-idp.test/realms/' + tenantId + '/broker/parent/callback', issuer: 'https://login.test/realms/central', groups: ['/operators'], groupsClaim: undefined }
     }
 
-    public async Deregister(_clientId: string, _tenantId: string): Promise<void>
-    {
-    }
-
-    public async EnsureOperatorGroup(_clientId: string, _group: string): Promise<void>
-    {
-    }
-
-    public async SeedOperator(_clientId: string, _account: ParentOperatorSeed): Promise<void>
-    {
-    }
-
-    public async AddOperatorToGroup(_clientId: string, _principalId: string, _group: string): Promise<void>
-    {
-    }
-
-    public async RemoveOperatorFromGroup(_clientId: string, _principalId: string, _group: string): Promise<void>
-    {
-    }
-
-    public async SetOperatorDisabled(_clientId: string, _principalId: string, _disabled: boolean): Promise<void>
-    {
-    }
-
-    public async RemoveOperatorGroup(_clientId: string, _group: string): Promise<void>
-    {
-    }
-
-    public async ConnectHyperscaler(clientId: string, upstream: HyperscalerUpstream): Promise<HyperscalerConnection>
+    public override async ConnectHyperscaler(clientId: string, upstream: HyperscalerUpstream): Promise<HyperscalerConnection>
     {
         if (this.failConnectWith !== undefined)
         {
