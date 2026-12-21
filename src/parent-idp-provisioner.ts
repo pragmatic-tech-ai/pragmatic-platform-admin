@@ -102,6 +102,14 @@ export interface IParentIdpProvisioner
     /** Registers the tenant's broker client at its org's parent realm (`org-<clientId>`) and returns its minted parent link. Re-registering rotates the secret. */
     Register(clientId: string, tenantId: string, hiveId: string): Promise<ParentLinkProvision>
 
+    /**
+     * Updates the tenant's broker client's single allowed `redirect_uri` at its org parent realm to the tenant realm's
+     * ACTUAL serving IdP host (`<servingLabel>-idp.<zone>`), keeping the already-minted `secret` (so the secret the hive
+     * was delivered is preserved — no rotation). The redirect `Register` set is PROVISIONAL: the serving host is a random
+     * placement label not known until the hive enrols, so this corrects it once the serving host is known. Idempotent.
+     */
+    SetBrokerRedirect(clientId: string, tenantId: string, servingLabel: string, secret: string): Promise<void>
+
     /** Removes the tenant's broker client at its org's parent realm. Idempotent: a client that is already absent is not an error. */
     Deregister(clientId: string, tenantId: string): Promise<void>
 
@@ -140,8 +148,12 @@ export interface IParentIdpProvisioner
  * A tenant's broker client is registered under that same org parent realm, and the issuer handed to the hive names it — so
  * a tenant realm delegates human login to exactly its own org's parent, and issuer and registration realm can never drift.
  * The broker client's one allowed redirect is the tenant realm's own broker callback on its hive IdP —
- * `https://<hiveId>-idp.<hiveZone>/realms/<tenantId>/broker/parent/callback` (`parent` is the T-A2 source kind), the origin
- * the hive's sign-in service answers at (C5.2, the same `<label>-idp.<hiveZone>` form the operator realm issuer uses).
+ * `https://<label>-idp.<hiveZone>/realms/<tenantId>/broker/parent/callback` (`parent` is the T-A2 source kind), where
+ * `<label>` is the first label of the hive's serving console host. A hosted hive serves at a RANDOM placement label
+ * (`<tenantId>-<suffix>`) assigned at placement, after `Register` runs — so `Register` can only set a PROVISIONAL redirect
+ * (from the supplied hive id); the real serving host is set later with `SetBrokerRedirect`, once the hive that serves the
+ * tenant has enrolled. (Before that fix the registered redirect could never match what the enrolled hive sent and the
+ * parent rejected federated login with `redirect_uri is not registered`.)
  */
 export class ParentIdpProvisioner implements IParentIdpProvisioner
 {
@@ -195,6 +207,8 @@ export class ParentIdpProvisioner implements IParentIdpProvisioner
         const orgRealm = OrgParentRealm.RealmIdOf(clientId)
         const brokerClientId = Reg.ClientIdOf(tenantId)
         const secret = randomBytes(Reg.SecretBytes).toString(Reg.SecretEncoding)
+        // Provisional: the hive's real serving label is a random placement label not known until it enrols. SetBrokerRedirect
+        // corrects this to `<servingLabel>-idp.<zone>` once the serving hive has enrolled (see the class comment).
         const redirectUri = this.RedirectUriFor(tenantId, hiveId)
         await this.client.RegisterClient(orgRealm, { clientId: brokerClientId, redirectUris: [redirectUri], secret })
         // The per-tenant admin group this tenant's realm maps to `admin` (two-tier). Created empty and idempotently beside the
@@ -205,6 +219,15 @@ export class ParentIdpProvisioner implements IParentIdpProvisioner
         // The issuer names the org parent realm the client was just registered in, so the tenant realm delegates to exactly
         // the directory that holds the broker client — issuer and registration realm can never drift.
         return { clientId: brokerClientId, secret, redirectUri, issuer: this.publicIssuerBase + Reg.RealmsSegment + orgRealm, groups: [this.operatorGroup, tenantGroup], groupsClaim: this.groupsClaim, ...(this.privateCa === undefined ? {} : { ca: this.privateCa }) }
+    }
+
+    public async SetBrokerRedirect(clientId: string, tenantId: string, servingLabel: string, secret: string): Promise<void>
+    {
+        const Reg = ParentIdpProvisioner
+        const orgRealm = OrgParentRealm.RealmIdOf(clientId)
+        // Re-register the same broker client with its existing secret and the real serving-host redirect: an upsert by
+        // client id (RegisterClient), so only the allowed redirect changes and the delivered secret is kept intact.
+        await this.client.RegisterClient(orgRealm, { clientId: Reg.ClientIdOf(tenantId), redirectUris: [this.RedirectUriFor(tenantId, servingLabel)], secret })
     }
 
     public async Deregister(clientId: string, tenantId: string): Promise<void>
@@ -289,11 +312,13 @@ export class ParentIdpProvisioner implements IParentIdpProvisioner
         return ParentIdpProvisioner.ClientIdPrefix + tenantId
     }
 
-    private RedirectUriFor(tenantId: string, hiveId: string): string
+    /** The tenant realm's broker callback on the hive IdP served at `<hostLabel>-idp.<zone>`. `hostLabel` is a serving-host
+     *  label — a hive id (provisional, at Register) or a placement's console label (real, at SetBrokerRedirect); both are
+     *  RFC 1123 labels, safe in the host. `tenantId` sits in the path, percent-encoded like IdpAdminClient does for realm
+     *  ids, so no path/query/fragment can be slipped in. */
+    private RedirectUriFor(tenantId: string, hostLabel: string): string
     {
-        // hiveId is an RFC 1123 label (K8sManifestBuilder.AssertValidHiveId), safe in the host; tenantId sits in the path
-        // and is percent-encoded like IdpAdminClient does for realm ids, so no path/query/fragment can be slipped in.
         const Reg = ParentIdpProvisioner
-        return Reg.Scheme + hiveId + Reg.IdpHostSuffix + this.hiveIdpZone + Reg.RealmsSegment + encodeURIComponent(tenantId) + Reg.BrokerCallbackSuffix
+        return Reg.Scheme + hostLabel + Reg.IdpHostSuffix + this.hiveIdpZone + Reg.RealmsSegment + encodeURIComponent(tenantId) + Reg.BrokerCallbackSuffix
     }
 }
