@@ -1,5 +1,6 @@
-import { execFile } from 'node:child_process'
-import { copyFile, readFile, writeFile } from 'node:fs/promises'
+import { execFile, spawn } from 'node:child_process'
+import { createWriteStream } from 'node:fs'
+import { copyFile, readFile, unlink, writeFile } from 'node:fs/promises'
 
 /**
  * The host steps a control-plane roll performs on the frontdoor VPS, as a seam the roll engine drives. The engine owns
@@ -11,13 +12,22 @@ import { copyFile, readFile, writeFile } from 'node:fs/promises'
  */
 export interface IHostOperations
 {
-    /** The index digest (`sha256:…`) the component's Quadlet is pinned to now — the image it is running before the roll. */
+    /**
+     * The bare index digest (`sha256:<64 hex>`) the component's Quadlet is pinned to now — the image it is running before
+     * the roll. Extracted from the Quadlet's `repository@sha256:…` reference so it compares to (and reports as) the bare
+     * `TargetDigest`, never the full registry reference.
+     */
     RunningDigest(component: string): Promise<string>
     /** Takes a pre-roll state dump of the component (so a bad roll can be undone out of band); throws if it fails. */
     Dump(component: string, version: string): Promise<void>
     /** Snapshots the live Quadlet to its `.bak` so the roll (or a later manual rollback) can be undone to it. */
     Snapshot(component: string): Promise<void>
-    /** Pulls `targetDigest` and rewrites only the Quadlet `Image=` line to it; throws before any change if the pull fails. */
+    /**
+     * Pulls the target image — the running image's repository at `targetDigest` — and rewrites only the Quadlet `Image=`
+     * line to that `repository@targetDigest` reference; throws before any change if the pull fails. `targetDigest` is the
+     * bare signed digest; the repository is read from the Quadlet so the pull resolves and the running image stays the
+     * same artifact, moved only to the ordered digest.
+     */
     Swap(component: string, targetDigest: string): Promise<void>
     /** Reloads the user manager and restarts the component so it runs the swapped image. */
     Apply(component: string): Promise<void>
@@ -45,14 +55,75 @@ export interface ControlPlaneHostTarget
 }
 
 /**
+ * Runs the host processes the roll shells out to, as a seam over Node's child-process layer so the file-system work in
+ * `PodmanHostOperations` can be exercised without a real `podman`/`systemctl`/`pg_dump`. `Run` is for commands whose
+ * output is discarded (a `podman pull`, a `systemctl --user` verb); `Capture` streams a command's stdout to a host file
+ * (the `pg_dump -Fc` dump, which the co-located executor writes on the host because the Postgres container is read-only
+ * and does not mount the dump directory). Both reject on a non-zero exit.
+ */
+export interface IHostCommands
+{
+    /** Runs a command to completion, resolving on exit 0 and rejecting with the process error otherwise; output ignored. */
+    Run(command: string, args: readonly string[]): Promise<void>
+    /** Runs a command streaming its stdout to `file`; rejects (and removes any partial `file`) on a non-zero exit or error. */
+    Capture(command: string, args: readonly string[], file: string): Promise<void>
+}
+
+/** The default `IHostCommands`: real `execFile` for `Run`, a real `spawn` streamed to a file for `Capture`. */
+export class PodmanHostCommands implements IHostCommands
+{
+    private static readonly CaptureFailedPrefix = 'command exited with code '
+
+    public Run(command: string, args: readonly string[]): Promise<void>
+    {
+        return new Promise((resolve, reject) =>
+        {
+            execFile(command, [...args], error => error === null ? resolve() : reject(error))
+        })
+    }
+
+    public Capture(command: string, args: readonly string[], file: string): Promise<void>
+    {
+        return new Promise((resolve, reject) =>
+        {
+            const child = spawn(command, [...args])
+            const out = createWriteStream(file)
+            const abort = (error: Error): void =>
+            {
+                out.destroy()
+                child.kill()
+                void unlink(file).catch(() => undefined)
+                reject(error)
+            }
+            child.once('error', abort)
+            out.once('error', abort)
+            // Keep the file handle open past stdout's EOF so a non-zero exit removes the partial dump instead of keeping it.
+            child.stdout.pipe(out, { end: false })
+            child.once('close', code =>
+            {
+                if (code === 0)
+                {
+                    out.end(() => resolve())
+                }
+                else
+                {
+                    abort(new Error(PodmanHostCommands.CaptureFailedPrefix + String(code)))
+                }
+            })
+        })
+    }
+}
+
+/**
  * Performs the host steps of a control-plane roll as the service user, over rootless Podman Quadlets and the user
- * systemd manager, exactly as the manual runbook (`frontdoor.md` §2c) does by hand: `podman exec … pg_dump -Fc` for the
- * pre-roll dump, a `.bak` copy of the Quadlet for rollback, `podman pull` of the pinned digest and an `Image=` rewrite
- * for the swap, `systemctl --user daemon-reload` + `restart` to apply, a health poll of the component's localhost
- * endpoint for the gate, and the `.bak` restore for rollback. It pins to the signed `targetDigest` and never to a tag,
- * so the running image is exactly the order's; it needs no registry read credential because `podman pull` of the pinned
- * digest both fetches and proves the image, and the order's digest is already the platform-signed, action-validated
- * artifact. It touches only the files and units of the components it is configured for.
+ * systemd manager, exactly as the manual runbook (`frontdoor.md` §2c) does by hand: `podman exec … pg_dump -Fc` streamed
+ * to the pre-roll dump file, a `.bak` copy of the Quadlet for rollback, `podman pull` of the pinned digest and an
+ * `Image=` rewrite for the swap, `systemctl --user daemon-reload` + `restart` to apply, a health poll of the component's
+ * localhost endpoint for the gate, and the `.bak` restore for rollback. It pins to the signed `targetDigest` under the
+ * running image's repository and never to a tag, so the running image is exactly the order's; it needs no registry read
+ * credential because `podman pull` of the pinned digest both fetches and proves the image, and the order's digest is
+ * already the platform-signed, action-validated artifact. It touches only the files and units of the components it is
+ * configured for.
  */
 export class PodmanHostOperations implements IHostOperations
 {
@@ -65,7 +136,6 @@ export class PodmanHostOperations implements IHostOperations
     private static readonly Exec = 'exec'
     private static readonly PgDump = 'pg_dump'
     private static readonly PgDumpCustomFormat = '-Fc'
-    private static readonly PgDumpFile = '-f'
     private static readonly PgDumpDatabaseFlag = '-d'
     private static readonly ImagePrefix = 'Image='
     private static readonly BakSuffix = '.bak'
@@ -76,36 +146,29 @@ export class PodmanHostOperations implements IHostOperations
     private static readonly LineBreak = '\n'
     private static readonly PathSeparator = '/'
     private static readonly ColonReplacement = '-'
+    private static readonly DigestSeparator = '@'
+    /** An image reference pinned by digest: `<repository>@sha256:<64 hex>`. Group 1 is the repository, group 2 the digest. */
+    private static readonly RefWithDigest = /^(.+)@(sha256:[0-9a-f]{64})$/
+    /** A bare index digest with no repository: `sha256:<64 hex>`. */
+    private static readonly BareDigest = /^sha256:[0-9a-f]{64}$/
     private static readonly MissingImageMessage = 'the Quadlet has no Image= line: '
+    private static readonly NotPinnedMessage = 'the Quadlet Image is not pinned by a sha256 digest: '
+    private static readonly NoRepositoryMessage = 'the Quadlet Image names no repository to pull the target digest from: '
     private static readonly UnknownComponentMessage = 'no host target configured for control-plane component '
     private static readonly HealthPollMs = 2_000
     private static readonly HealthTimeoutMs = 120_000
     private static readonly HealthOkFloor = 200
     private static readonly HealthOkCeil = 300
 
-    public constructor(private readonly targets: ReadonlyMap<string, ControlPlaneHostTarget>)
+    public constructor(private readonly targets: ReadonlyMap<string, ControlPlaneHostTarget>, private readonly commands: IHostCommands = new PodmanHostCommands())
     {
-    }
-
-    /** Runs a host command, resolving when it exits 0 and rejecting with its error otherwise. */
-    private run(command: string, args: readonly string[]): Promise<void>
-    {
-        return new Promise((resolve, reject) =>
-        {
-            execFile(command, [...args], error => error === null ? resolve() : reject(error))
-        })
     }
 
     public async RunningDigest(component: string): Promise<string>
     {
         const C = PodmanHostOperations
-        const quadlet = await readFile(this.Target(component).QuadletPath, C.Utf8)
-        const line = quadlet.split(C.LineBreak).find(each => each.trimStart().startsWith(C.ImagePrefix))
-        if (line === undefined)
-        {
-            throw new Error(C.MissingImageMessage + component)
-        }
-        return line.trimStart().slice(C.ImagePrefix.length).trim()
+        const { lines, index } = await this.ReadImageLine(component)
+        return C.DigestOf(C.ImageValue(lines[index]!))
     }
 
     public async Dump(component: string, version: string): Promise<void>
@@ -113,7 +176,10 @@ export class PodmanHostOperations implements IHostOperations
         const C = PodmanHostOperations
         const target = this.Target(component)
         const file = target.DumpDirectory + C.PathSeparator + C.DumpPrefix + component + C.DumpMiddle + version + C.ColonReplacement + C.Stamp() + C.DumpSuffix
-        await this.run(C.Podman, [C.Exec, target.PostgresContainer, C.PgDump, C.PgDumpCustomFormat, C.PgDumpDatabaseFlag, target.Database, C.PgDumpFile, file])
+        // pg_dump runs inside the Postgres container but the dump is a host file: the executor streams stdout to it,
+        // because the container is read-only and does not mount the dump directory (so `pg_dump -f <hostpath>` could not
+        // write it).
+        await this.commands.Capture(C.Podman, [C.Exec, target.PostgresContainer, C.PgDump, C.PgDumpCustomFormat, C.PgDumpDatabaseFlag, target.Database], file)
     }
 
     public async Snapshot(component: string): Promise<void>
@@ -125,15 +191,20 @@ export class PodmanHostOperations implements IHostOperations
     public async Swap(component: string, targetDigest: string): Promise<void>
     {
         const C = PodmanHostOperations
-        await this.run(C.Podman, [C.Pull, targetDigest])
-        await this.Rewrite(component, targetDigest)
+        const { path, lines, index } = await this.ReadImageLine(component)
+        const repository = C.RepositoryOf(C.ImageValue(lines[index]!))
+        const pinned = repository + C.DigestSeparator + targetDigest
+        await this.commands.Run(C.Podman, [C.Pull, pinned])
+        const indent = C.Indent(lines[index]!)
+        lines[index] = indent + C.ImagePrefix + pinned
+        await writeFile(path, lines.join(C.LineBreak), C.Utf8)
     }
 
     public async Apply(component: string): Promise<void>
     {
         const C = PodmanHostOperations
-        await this.run(C.Systemctl, [C.SystemctlUser, C.DaemonReload])
-        await this.run(C.Systemctl, [C.SystemctlUser, C.Restart, this.Target(component).Unit])
+        await this.commands.Run(C.Systemctl, [C.SystemctlUser, C.DaemonReload])
+        await this.commands.Run(C.Systemctl, [C.SystemctlUser, C.Restart, this.Target(component).Unit])
     }
 
     public async AwaitHealthy(component: string): Promise<boolean>
@@ -159,20 +230,18 @@ export class PodmanHostOperations implements IHostOperations
         await this.Apply(component)
     }
 
-    private async Rewrite(component: string, targetDigest: string): Promise<void>
+    /** Reads the Quadlet, returning its lines and the index of the `Image=` line; throws if there is no such line. */
+    private async ReadImageLine(component: string): Promise<{ path: string; lines: string[]; index: number }>
     {
         const C = PodmanHostOperations
         const path = this.Target(component).QuadletPath
-        const quadlet = await readFile(path, C.Utf8)
-        const lines = quadlet.split(C.LineBreak)
+        const lines = (await readFile(path, C.Utf8)).split(C.LineBreak)
         const index = lines.findIndex(each => each.trimStart().startsWith(C.ImagePrefix))
         if (index === -1)
         {
             throw new Error(C.MissingImageMessage + component)
         }
-        const indent = lines[index]!.slice(0, lines[index]!.length - lines[index]!.trimStart().length)
-        lines[index] = indent + C.ImagePrefix + targetDigest
-        await writeFile(path, lines.join(C.LineBreak), C.Utf8)
+        return { path, lines, index }
     }
 
     private Target(component: string): ControlPlaneHostTarget
@@ -183,6 +252,46 @@ export class PodmanHostOperations implements IHostOperations
             throw new Error(PodmanHostOperations.UnknownComponentMessage + component)
         }
         return target
+    }
+
+    /** The reference on an `Image=` line: the value after the prefix, with its indentation and surrounding space removed. */
+    private static ImageValue(line: string): string
+    {
+        return line.trimStart().slice(PodmanHostOperations.ImagePrefix.length).trim()
+    }
+
+    /** The leading whitespace of a line, so a rewrite keeps the Quadlet's original `Image=` indentation. */
+    private static Indent(line: string): string
+    {
+        return line.slice(0, line.length - line.trimStart().length)
+    }
+
+    /** The bare `sha256:<64 hex>` digest of an image reference (`repository@sha256:…` or an already-bare digest). */
+    private static DigestOf(reference: string): string
+    {
+        const C = PodmanHostOperations
+        const withRepository = C.RefWithDigest.exec(reference)
+        if (withRepository !== null)
+        {
+            return withRepository[2]!
+        }
+        if (C.BareDigest.test(reference))
+        {
+            return reference
+        }
+        throw new Error(C.NotPinnedMessage + reference)
+    }
+
+    /** The repository of a digest-pinned image reference (`repository@sha256:…`); throws when the reference names none. */
+    private static RepositoryOf(reference: string): string
+    {
+        const C = PodmanHostOperations
+        const withRepository = C.RefWithDigest.exec(reference)
+        if (withRepository === null)
+        {
+            throw new Error(C.NoRepositoryMessage + reference)
+        }
+        return withRepository[1]!
     }
 
     private static async Healthy(url: string): Promise<boolean>
