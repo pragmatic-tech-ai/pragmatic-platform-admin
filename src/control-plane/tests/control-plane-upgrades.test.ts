@@ -187,3 +187,90 @@ describe('ControlPlaneUpgrades', () =>
         assert.equal(intent.approvalId, 'ap-abc123')
     })
 })
+
+describe('ControlPlaneUpgrades reports', () =>
+{
+    it('applies a host executor report: the status and the running digest it reported', async () =>
+    {
+        const { Service, Store } = await Cases.Build()
+        const intent = await Service.Upgrade(Cases.Component, Cases.UpgradeBody(), Cases.PublishedBy, null)
+        const previous = 'sha256:' + 'd'.repeat(64)
+        const reported = await Service.Report(intent.id, ControlPlaneIntentStatus.Done, previous)
+        assert.equal(reported.status, ControlPlaneIntentStatus.Done)
+        assert.equal(reported.runningDigest, previous)
+        assert.equal(Store.Get(intent.id)?.runningDigest, previous)
+    })
+
+    it('keeps the recorded running digest when a report omits it', async () =>
+    {
+        const { Service } = await Cases.Build()
+        const intent = await Service.Upgrade(Cases.Component, Cases.UpgradeBody(), Cases.PublishedBy, null)
+        const previous = 'sha256:' + 'd'.repeat(64)
+        await Service.Report(intent.id, ControlPlaneIntentStatus.Dumping, previous)
+        const second = await Service.Report(intent.id, ControlPlaneIntentStatus.Swapping)
+        assert.equal(second.runningDigest, previous)
+    })
+
+    it('refuses a report for an unknown intent', async () =>
+    {
+        const { Service } = await Cases.Build()
+        const code = await Cases.RefusalOf(() => Service.Report('cpu-nope', ControlPlaneIntentStatus.Done))
+        assert.equal(code, ControlPlaneUpgradeRefusal.UnknownIntent)
+    })
+})
+
+describe('ControlPlaneUpgrades rollback', () =>
+{
+    const PreviousVersion = '0.1.39'
+    const PreviousDigest = 'sha256:' + 'e'.repeat(64)
+
+    const rollbackCase = async (): Promise<{ Service: ControlPlaneUpgrades; Store: ControlPlaneIntentStore }> =>
+    {
+        // The registry knows both the forward target and the earlier image a rollback returns to.
+        const digests = new FakeDigests(new Map([[Cases.TargetVersion, Cases.TargetDigest], [PreviousVersion, PreviousDigest]]))
+        const { Service, Store } = await Cases.Build({ digests })
+        // The component ran PreviousDigest before its last upgrade — recorded by the executor's report.
+        const forward = await Service.Upgrade(Cases.Component, Cases.UpgradeBody(), Cases.PublishedBy, null)
+        await Service.Report(forward.id, ControlPlaneIntentStatus.Done, PreviousDigest)
+        return { Service, Store }
+    }
+
+    const rollbackBody = (overrides: Record<string, unknown> = {}): Record<string, unknown> =>
+    {
+        return { targetDigest: PreviousDigest, targetVersion: PreviousVersion, reason: 'roll admin back to the previous image', ...overrides }
+    }
+
+    it('records a rollback to a recorded previous digest even though it is not newer than the running version', async () =>
+    {
+        const { Service, Store } = await rollbackCase()
+        const intent = await Service.Rollback(Cases.Component, rollbackBody(), Cases.PublishedBy, null)
+        assert.equal(intent.targetDigest, PreviousDigest)
+        assert.equal(intent.targetVersion, PreviousVersion)
+        assert.equal(intent.status, ControlPlaneIntentStatus.Pending)
+        assert.equal(Store.Get(intent.id)?.id, intent.id)
+    })
+
+    it('refuses a rollback to a digest the component is not recorded to have run', async () =>
+    {
+        // The registry resolves the target, but no executor report recorded the component running it: the recorded-previous
+        // guard is checked before the registry, so the refusal is NotPreviouslyRun.
+        const digests = new FakeDigests(new Map([[PreviousVersion, PreviousDigest], [Cases.TargetVersion, Cases.TargetDigest]]))
+        const { Service } = await Cases.Build({ digests })
+        const code = await Cases.RefusalOf(() => Service.Rollback(Cases.Component, rollbackBody(), Cases.PublishedBy, null))
+        assert.equal(code, ControlPlaneUpgradeRefusal.NotPreviouslyRun)
+    })
+
+    it('still refuses a rollback whose digest does not match the version on the registry', async () =>
+    {
+        const { Service } = await rollbackCase()
+        const code = await Cases.RefusalOf(() => Service.Rollback(Cases.Component, rollbackBody({ targetVersion: Cases.TargetVersion }), Cases.PublishedBy, null))
+        assert.equal(code, ControlPlaneUpgradeRefusal.DigestMismatch)
+    })
+
+    it('refuses a rollback for an unknown component', async () =>
+    {
+        const { Service } = await rollbackCase()
+        const code = await Cases.RefusalOf(() => Service.Rollback('platform-edge', rollbackBody(), Cases.PublishedBy, null))
+        assert.equal(code, ControlPlaneUpgradeRefusal.UnknownComponent)
+    })
+})

@@ -15,6 +15,7 @@ import { ControlPlaneIntentStore, type ControlPlaneUpgradeIntent } from '../cont
 class RoutesFixture
 {
     public static readonly UpgradeId = 'platform.control-plane.self-upgrade'
+    public static readonly RollbackId = 'platform.control-plane.rollback'
     public static readonly ComponentsPath = '/api/control-plane/components'
     private static readonly KeyType = 'ed25519'
 
@@ -58,10 +59,11 @@ describe('ControlPlaneHost self-upgrade routes', () =>
 {
     const F = RoutesFixture
 
-    it('catalogues the upgrade action at the Supervised ceiling (so the gate queues an agent call)', async () =>
+    it('catalogues the upgrade and rollback actions at the Supervised ceiling (so the gate queues an agent call)', async () =>
     {
         const entries = RouteCatalogue.Of(F.Host(await F.ControlPlane()).Routes().All())
         assert.equal(entries.find(e => e.ActionId === F.UpgradeId)?.Ceiling, AutomationCeiling.Supervised)
+        assert.equal(entries.find(e => e.ActionId === F.RollbackId)?.Ceiling, AutomationCeiling.Supervised)
     })
 
     it('keeps the whole table a complete catalogue with the self-upgrade routes present', async () =>
@@ -73,6 +75,7 @@ describe('ControlPlaneHost self-upgrade routes', () =>
     {
         const entries = RouteCatalogue.Of(F.Host().Routes().All())
         assert.equal(entries.find(e => e.ActionId === F.UpgradeId), undefined)
+        assert.equal(entries.find(e => e.ActionId === F.RollbackId), undefined)
     })
 
     it('mounts the ungoverned components status read only when the action is configured', async () =>

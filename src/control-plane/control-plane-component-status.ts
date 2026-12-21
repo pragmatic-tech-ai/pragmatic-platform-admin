@@ -1,4 +1,4 @@
-import { type ControlPlaneIntentStatus, type ControlPlaneUpgradeIntent } from './control-plane-upgrade-intent.js'
+import { ControlPlaneIntentStatus, type ControlPlaneUpgradeIntent } from './control-plane-upgrade-intent.js'
 
 /**
  * The health a frontdoor component's running workload last reported to the control plane. `Unknown` is the only value
@@ -73,20 +73,44 @@ export class ControlPlaneComponentStatuses
         return components.map(component => ControlPlaneComponentStatuses.For(component, intents))
     }
 
+    /** The lifecycle statuses that end a roll — the running image and health are read from the newest of these. */
+    private static readonly Terminal: ReadonlySet<ControlPlaneIntentStatus> = new Set([
+        ControlPlaneIntentStatus.Healthy,
+        ControlPlaneIntentStatus.Done,
+        ControlPlaneIntentStatus.RolledBack,
+        ControlPlaneIntentStatus.Failed,
+    ])
+
     private static For(component: string, intents: readonly ControlPlaneUpgradeIntent[]): ControlPlaneComponentStatus
     {
-        const history = intents
+        const ordered = intents
             .filter(intent => intent.component === component)
             .sort(ControlPlaneComponentStatuses.Newest)
-            .map(intent => ControlPlaneComponentStatuses.ViewOf(intent))
+        const history = ordered.map(intent => ControlPlaneComponentStatuses.ViewOf(intent))
+        // The running image and health are what the newest roll that reached a terminal status left behind; until a host
+        // executor reports one, both stay the gated-off placeholders (null / unknown).
+        const settled = ordered.find(intent => ControlPlaneComponentStatuses.Terminal.has(intent.status))
         return {
             component,
-            // No executor is enrolled yet, so the console cannot know the running image or the component's health.
-            runningDigest: null,
-            health: ControlPlaneComponentHealth.Unknown,
+            runningDigest: settled === undefined ? null : ControlPlaneComponentStatuses.RunningDigestOf(settled),
+            health: settled === undefined ? ControlPlaneComponentHealth.Unknown : ControlPlaneComponentStatuses.HealthOf(settled),
             latest: history[0] ?? null,
             history,
         }
+    }
+
+    /** The image a settled roll left running: the target on a success, the recorded previous image after a rollback or failure. */
+    private static RunningDigestOf(intent: ControlPlaneUpgradeIntent): string | null
+    {
+        const C = ControlPlaneComponentStatuses
+        const advanced = intent.status === ControlPlaneIntentStatus.Healthy || intent.status === ControlPlaneIntentStatus.Done
+        return advanced ? intent.targetDigest : intent.runningDigest
+    }
+
+    /** The component's health from a settled roll: healthy when the roll landed or rolled back cleanly, unknown on a failure. */
+    private static HealthOf(intent: ControlPlaneUpgradeIntent): ControlPlaneComponentHealth
+    {
+        return intent.status === ControlPlaneIntentStatus.Failed ? ControlPlaneComponentHealth.Unknown : ControlPlaneComponentHealth.Healthy
     }
 
     /** Newest first: the later issue time wins, with the id as a stable tie-break for intents issued in the same instant. */

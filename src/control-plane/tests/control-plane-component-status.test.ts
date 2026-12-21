@@ -94,6 +94,37 @@ describe('ControlPlaneComponentStatuses.Project', () =>
         const [status] = ControlPlaneComponentStatuses.Project([Intents.Component], [mine, other])
         assert.deepEqual(status?.history.map(v => v.id), [mine.id])
     })
+
+    it('surfaces the target image and healthy once a roll reports done', () =>
+    {
+        const done = Intents.Upgrade({ id: 'cpudone000001', status: ControlPlaneIntentStatus.Done, targetDigest: 'sha256:' + 'a'.repeat(64), runningDigest: 'sha256:' + 'e'.repeat(64) })
+        const [status] = ControlPlaneComponentStatuses.Project([Intents.Component], [done])
+        // A landed roll leaves the component on the target image.
+        assert.equal(status?.runningDigest, 'sha256:' + 'a'.repeat(64))
+        assert.equal(status?.health, ControlPlaneComponentHealth.Healthy)
+    })
+
+    it('surfaces the recorded previous image and healthy after a rollback', () =>
+    {
+        const previous = 'sha256:' + 'e'.repeat(64)
+        const rolledBack = Intents.Upgrade({ id: 'cpuroll000001', status: ControlPlaneIntentStatus.RolledBack, targetDigest: 'sha256:' + 'a'.repeat(64), runningDigest: previous })
+        const [status] = ControlPlaneComponentStatuses.Project([Intents.Component], [rolledBack])
+        // A rolled-back roll leaves the component back on the image it was running (the previous digest), and healthy.
+        assert.equal(status?.runningDigest, previous)
+        assert.equal(status?.health, ControlPlaneComponentHealth.Healthy)
+    })
+
+    it('reads the running image from the newest terminal roll, not an older one, ignoring a newer in-flight intent', () =>
+    {
+        const oldDone = Intents.Upgrade({ id: 'cpuold0000001', issuedAt: '2026-12-20T08:00:00.000Z', status: ControlPlaneIntentStatus.Done, targetDigest: 'sha256:' + '1'.repeat(64) })
+        const newDone = Intents.Upgrade({ id: 'cpunew0000002', issuedAt: '2026-12-20T09:00:00.000Z', status: ControlPlaneIntentStatus.Done, targetDigest: 'sha256:' + '2'.repeat(64) })
+        const pending = Intents.Upgrade({ id: 'cpupend000003', issuedAt: '2026-12-20T10:00:00.000Z', status: ControlPlaneIntentStatus.Pending, targetDigest: 'sha256:' + '3'.repeat(64) })
+        const [status] = ControlPlaneComponentStatuses.Project([Intents.Component], [oldDone, newDone, pending])
+        // The newest intent is pending (an in-flight roll); the running image is the newest terminal one.
+        assert.equal(status?.latest?.id, pending.id)
+        assert.equal(status?.runningDigest, 'sha256:' + '2'.repeat(64))
+        assert.equal(status?.health, ControlPlaneComponentHealth.Healthy)
+    })
 })
 
 /** A registry stub that resolves a fixed digest per version. */
