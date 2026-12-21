@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "component": "pragmatic-platform-admin",
-  "version": "0.1.41",
+  "version": "0.1.42",
   "options": [
     {
       "name": "core",

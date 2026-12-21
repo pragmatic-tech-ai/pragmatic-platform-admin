@@ -17,6 +17,7 @@ export class PlatformAdminGolden
      *  settings changed. Re-pinned at 0.1.40 for the version bump alone (operator remove decommissions the placement so
      *  the host frees the slot, #28): no settings changed. Re-pinned at 0.1.41 for the version bump alone (the scheduler
      *  completes a never-published removal and an unplaceable tenant id is refused, so a removal can never leak a host
-     *  slot): no settings changed. */
-    public static readonly Digest = 'sha256:7a149279d7bc36031464d368dbca72d24bc5a60dd53a7db6490c5d06be6bbcc7'
+     *  slot): no settings changed. Re-pinned at 0.1.42 for the version bump alone (set the parent broker redirect to the
+     *  real serving host after enrolment, #32): no settings changed. */
+    public static readonly Digest = 'sha256:b4fd0e3ecb57802003708258e1a6726de571c51384279052e9dc5e77e850b693'
 }
