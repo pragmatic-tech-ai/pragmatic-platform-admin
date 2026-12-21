@@ -10,6 +10,17 @@ export interface IHostedHives
     AttachHostedCluster(hiveId: string, placementId: string, configRef: string): Promise<PlatformHiveRecord>
 }
 
+/**
+ * Told a placed-and-enrolled hosted hive's serving-host label (`<tenant>-<suffix>`), so a federated tenant's parent broker
+ * redirect can be corrected to the host that actually serves (`<label>-idp.<zone>`) — the label is only known once the hive
+ * is placed/enrolled, after provisioning registered a provisional broker redirect. Implementations MUST NOT throw (a parent
+ * reachability failure must never break placement/cluster attach) and MUST be idempotent (it is re-offered on every tick).
+ */
+export interface IServingHostListener
+{
+    OnServingHost(tenantId: string, servingLabel: string): Promise<void>
+}
+
 /** What the hive enrolment handler tells about a hive enrolled with a placement's code. */
 export interface IPlacementEnrolments
 {
@@ -32,7 +43,7 @@ export class PlacementHiveLink implements IPlacementEnrolments
 {
     private static readonly Linkable: ReadonlySet<PlacementState> = new Set([PlacementState.Scheduled, PlacementState.Placed, PlacementState.Failed, PlacementState.Removing])
 
-    public constructor(private readonly placements: PlacementRegistry, private readonly hives: IHostedHives)
+    public constructor(private readonly placements: PlacementRegistry, private readonly hives: IHostedHives, private readonly serving?: IServingHostListener)
     {
     }
 
@@ -57,5 +68,11 @@ export class PlacementHiveLink implements IPlacementEnrolments
             return
         }
         await this.hives.AttachHostedCluster(placement.hiveId, placement.id, ClusterCredentialHandover.ReferenceFor(placement.id))
+        // The serving host is now known (its label), so correct a federated tenant's parent broker redirect to it. Re-offered
+        // on every tick; the listener dedupes and swallows its own failures, so a transient parent error heals on a later tick.
+        if (placement.label !== undefined)
+        {
+            await this.serving?.OnServingHost(placement.tenantId, placement.label)
+        }
     }
 }

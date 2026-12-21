@@ -158,6 +158,28 @@ test('deregister removes broker-<tenant> at the org parent realm', async () =>
     assert.deepEqual(client.deregistered, [{ realm: 'org-c1', clientId: 'broker-t1' }])
 })
 
+test('set-broker-redirect re-registers broker-<tenant> at the real serving host, keeping the given secret (no rotation)', async () =>
+{
+    const client = new RecordingIdpAdminClient()
+    const provisioner = new ParentIdpProvisioner(client, HiveIdpZone, PublicIssuerBase, OperatorGroup, TenantGroupPrefix, undefined)
+    // The serving label is the placement's console label `<tenant>-<suffix>`; the redirect host is `<label>-idp.<zone>`.
+    await provisioner.SetBrokerRedirect('c1', 't1', 't1-7g2k', 'delivered-secret')
+    assert.equal(client.registered.length, 1)
+    assert.equal(client.registered[0].realm, 'org-c1')
+    assert.equal(client.registered[0].client.clientId, 'broker-t1')
+    assert.deepEqual([...client.registered[0].client.redirectUris], ['https://t1-7g2k-idp.hives.example/realms/t1/broker/parent/callback'])
+    // The already-delivered secret is kept, so the hive's copy still matches — the upsert only changes the redirect.
+    assert.equal(client.registered[0].client.secret, 'delivered-secret')
+})
+
+test('set-broker-redirect propagates a parent failure to the caller', async () =>
+{
+    const client = new RecordingIdpAdminClient()
+    client.failRegisterWith = new IdpAdminError(502, 'bad_gateway')
+    const provisioner = new ParentIdpProvisioner(client, HiveIdpZone, PublicIssuerBase, OperatorGroup, TenantGroupPrefix, undefined)
+    await assert.rejects(() => provisioner.SetBrokerRedirect('c1', 't1', 't1-7g2k', 's'), (e: unknown) => e instanceof IdpAdminError && e.Status === 502)
+})
+
 test('a failure registering the broker client propagates to the caller', async () =>
 {
     const client = new RecordingIdpAdminClient()

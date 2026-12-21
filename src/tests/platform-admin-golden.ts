@@ -17,7 +17,8 @@ export class PlatformAdminGolden
      *  settings changed. Re-pinned at 0.1.40 for the version bump alone (operator remove decommissions the placement so
      *  the host frees the slot, #28): no settings changed. Re-pinned at 0.1.41 for the version bump alone (the scheduler
      *  completes a never-published removal and an unplaceable tenant id is refused, so a removal can never leak a host
-     *  slot): no settings changed. Re-pinned for the controlPlane option group (frontdoor control-plane self-upgrade,
-     *  Task 3b): the new hostId setting (PRAGMATIC_ADMIN_CONTROL_PLANE_HOST_ID). */
-    public static readonly Digest = 'sha256:b8a963058056d3d2255f7ac9fcbfec84fcde9613fbd16e42f2b0b64813cfeacd'
+     *  slot): no settings changed. Re-pinned at 0.1.42 for the version bump alone (set the parent broker redirect to the
+     *  real serving host after enrolment, #32): no settings changed. Re-pinned for the controlPlane option group
+     *  (frontdoor control-plane self-upgrade, Task 3b): the new hostId setting (PRAGMATIC_ADMIN_CONTROL_PLANE_HOST_ID). */
+    public static readonly Digest = 'sha256:fc11a91e7205c76e2835387b1d3a77c167614963fae90b34fe9cdfb87dd82d95'
 }
