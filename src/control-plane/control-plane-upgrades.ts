@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto'
 import { VersionOrder } from '../version-order.js'
 import { ControlPlaneIntentStatus, ControlPlaneUpgradeRefusal, ControlPlaneUpgradeRefusedError, type ControlPlaneIntentStore, type ControlPlaneUpgradeIntent } from './control-plane-upgrade-intent.js'
 import { ControlPlaneComponentStatuses, type ControlPlaneComponentStatus } from './control-plane-component-status.js'
+import type { ControlPlaneOrderWire } from './control-plane-executor-link.js'
 import type { ControlPlaneIntentSigner } from './control-plane-intent-signer.js'
 
 /** Where the running version of a frontdoor component is read (so an upgrade can refuse a non-newer target). */
@@ -55,6 +56,14 @@ export class ControlPlaneUpgrades
     private static readonly IdCharacters = 12
     private static readonly IdAlphabet = 'abcdefghijklmnopqrstuvwxyz234567'
     private static readonly IdCharacterMask = 31
+    /** The lifecycle statuses that retire an order: once an executor reports one, the order is done and is never pulled
+     *  again. `Healthy` is intermediate (the roll always follows it with `Done`), so a crash between the two leaves the
+     *  order pullable and the idempotent re-roll settles it. */
+    private static readonly Retired: ReadonlySet<ControlPlaneIntentStatus> = new Set([
+        ControlPlaneIntentStatus.Done,
+        ControlPlaneIntentStatus.RolledBack,
+        ControlPlaneIntentStatus.Failed,
+    ])
     private static readonly DigestPattern = /^sha256:[0-9a-f]{64}$/
     private static readonly VersionPattern = /^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.]+)?$/
     private static readonly TargetDigestField = 'targetDigest'
@@ -81,6 +90,25 @@ export class ControlPlaneUpgrades
     public ComponentStatuses(): readonly ControlPlaneComponentStatus[]
     {
         return ControlPlaneComponentStatuses.Project(this.Components(), this.deps.Store.List())
+    }
+
+    /**
+     * The pending (non-terminal) orders for `components`, oldest first — what a co-located host executor pulls to act on.
+     * An order is pending until an executor reports it to a retiring status (`Done`, `RolledBack`, `Failed`), so a
+     * terminal report takes it out of the pull and a later pull does not return it again; because the roll is idempotent,
+     * a half-reported order pulled again settles without re-rolling. Each is the record id the executor reports against,
+     * the component the record names (cross-checked against the signed body), and the platform-signed envelope the
+     * executor verifies — the unsigned record metadata (reason, publisher, status) is never on this surface. Components
+     * the action does not manage contribute nothing.
+     */
+    public PendingOrders(components: readonly string[]): readonly ControlPlaneOrderWire[]
+    {
+        const C = ControlPlaneUpgrades
+        const wanted = new Set(components.filter(component => C.SupportedComponents.has(component)))
+        return this.deps.Store.List()
+            .filter(intent => wanted.has(intent.component) && !C.Retired.has(intent.status))
+            .sort(C.Oldest)
+            .map(intent => ({ id: intent.id, component: intent.component, envelope: intent.envelope }))
     }
 
     /**
@@ -243,6 +271,16 @@ export class ControlPlaneUpgrades
             throw new ControlPlaneUpgradeRefusedError(ControlPlaneUpgradeRefusal.Malformed)
         }
         return raw
+    }
+
+    /** Oldest first: the earlier issue time wins, with the id as a stable tie-break for intents issued in the same instant. */
+    private static Oldest(a: ControlPlaneUpgradeIntent, b: ControlPlaneUpgradeIntent): number
+    {
+        if (a.issuedAt !== b.issuedAt)
+        {
+            return a.issuedAt < b.issuedAt ? -1 : 1
+        }
+        return a.id < b.id ? -1 : (a.id > b.id ? 1 : 0)
     }
 
     private NewId(): string
