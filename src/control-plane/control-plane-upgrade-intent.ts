@@ -46,6 +46,9 @@ export type ControlPlaneUpgradeIntent =
     approvalId: string | null
     /** The index digest the component was running when the executor rolled it; null until a host executor reports it. */
     runningDigest: string | null
+    /** Why the roll did not land, set only on a terminal failure (`Failed`/`RolledBack`) — the step and host error the
+     *  executor reported; null on a pending, in-flight or cleanly completed intent. */
+    failureReason: string | null
     issuedAt: string
     expiresAt: string
     /** `sha256:<hex>` content digest of the signed envelope (safe to show; the envelope bytes stay with the executor). */

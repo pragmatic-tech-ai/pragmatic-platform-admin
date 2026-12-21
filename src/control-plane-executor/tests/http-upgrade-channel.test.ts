@@ -14,7 +14,7 @@ import { HttpUpgradeChannel, UpgradeChannelUnavailableError } from '../http-upgr
 class FakeOrders implements IControlPlaneOrderService
 {
     public Pending: ControlPlaneOrderWire[] = []
-    public readonly Reports: { id: string; status: ControlPlaneIntentStatus; runningDigest?: string }[] = []
+    public readonly Reports: { id: string; status: ControlPlaneIntentStatus; runningDigest?: string; reason?: string }[] = []
     public readonly Unknown = new Set<string>()
 
     public PendingOrders(components: readonly string[]): readonly ControlPlaneOrderWire[]
@@ -22,13 +22,13 @@ class FakeOrders implements IControlPlaneOrderService
         return this.Pending.filter(order => components.includes(order.component))
     }
 
-    public async Report(id: string, status: ControlPlaneIntentStatus, runningDigest?: string): Promise<unknown>
+    public async Report(id: string, status: ControlPlaneIntentStatus, runningDigest?: string, reason?: string): Promise<unknown>
     {
         if (this.Unknown.has(id))
         {
             throw new ControlPlaneUpgradeRefusedError(ControlPlaneUpgradeRefusal.UnknownIntent)
         }
-        this.Reports.push({ id, status, ...(runningDigest === undefined ? {} : { runningDigest }) })
+        this.Reports.push({ id, status, ...(runningDigest === undefined ? {} : { runningDigest }), ...(reason === undefined ? {} : { reason }) })
         return undefined
     }
 }
@@ -85,6 +85,25 @@ describe('ControlPlaneExecutorRoutes + HttpUpgradeChannel', () =>
     {
         await channel.Report('cpu-1', ControlPlaneIntentStatus.Failed)
         assert.deepEqual(service.Reports, [{ id: 'cpu-1', status: ControlPlaneIntentStatus.Failed }])
+    })
+
+    it('carries a terminal failure reason across the wire to the service', async () =>
+    {
+        const why = 'image swap or restart failed: swap:platform-admin exited 125'
+        await channel.Report('cpu-1', ControlPlaneIntentStatus.RolledBack, 'sha256:' + 'a'.repeat(64), why)
+        assert.deepEqual(service.Reports, [{ id: 'cpu-1', status: ControlPlaneIntentStatus.RolledBack, runningDigest: 'sha256:' + 'a'.repeat(64), reason: why }])
+    })
+
+    it('refuses a report whose reason exceeds the limit with 400, before the service is touched', async () =>
+    {
+        const addr = app.Address()
+        const response = await fetch('http://' + addr.address + ':' + String(addr.port) + ControlPlaneExecutorLink.ReportPath, {
+            method: 'POST',
+            headers: { authorization: InternalApiCredential.FromFile(secretFile, ControlPlaneExecutorLink.CredentialLabel).AuthorizationValue(), 'content-type': 'application/json' },
+            body: JSON.stringify({ id: 'cpu-1', status: ControlPlaneIntentStatus.Failed, reason: 'x'.repeat(1025) }),
+        })
+        assert.equal(response.status, 400)
+        assert.deepEqual(service.Reports, [])
     })
 
     it('throws when the admin refuses an unknown-intent report (404), so the executor retries then drops it', async () =>

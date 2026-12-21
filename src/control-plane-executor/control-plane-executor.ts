@@ -26,8 +26,9 @@ export interface IUpgradeChannel
 {
     /** The pending (non-terminal) orders the admin holds for `components`, oldest first. */
     PullPending(components: readonly string[]): Promise<readonly PendingControlPlaneOrder[]>
-    /** Reports a transition for one order; `runningDigest` is the pre-roll image, omitted when the order never verified. */
-    Report(id: string, status: ControlPlaneIntentStatus, runningDigest?: string): Promise<void>
+    /** Reports a transition for one order; `runningDigest` is the pre-roll image, omitted when the order never verified;
+     *  `reason` is set only on a terminal failure, naming the step and host error that abandoned the roll. */
+    Report(id: string, status: ControlPlaneIntentStatus, runningDigest?: string, reason?: string): Promise<void>
 }
 
 /** A pause between report retries, a seam so the loop is testable without real time. */
@@ -80,7 +81,7 @@ export class ControlPlaneExecutor
     private static readonly RedeliverStatusOpen = ' ('
     private static readonly RedeliverStatusClose = '); re-delivering its terminal report'
     /** Each order already driven to a terminal status this lifetime, with the pre-roll digest its terminal carried. */
-    private readonly terminal = new Map<string, { Status: ControlPlaneIntentStatus; RunningDigest: string | undefined }>()
+    private readonly terminal = new Map<string, { Status: ControlPlaneIntentStatus; RunningDigest: string | undefined; Reason: string | undefined }>()
     private readonly reportAttempts: number
     private readonly sleep: ISleep
     private readonly log: IExecutorLog
@@ -112,7 +113,7 @@ export class ControlPlaneExecutor
                 // terminal report never landed; re-deliver that status rather than re-rolling (which, for a failed or
                 // rolled-back order, would mean re-restarting the live plane). It retires once the report lands.
                 this.log(C.RedeliverPrefix + order.Id + C.RedeliverStatusOpen + recorded.Status + C.RedeliverStatusClose)
-                await this.Deliver(order.Id, recorded.Status, recorded.RunningDigest)
+                await this.Deliver(order.Id, recorded.Status, recorded.RunningDigest, recorded.Reason)
             }
         }
     }
@@ -136,13 +137,14 @@ export class ControlPlaneExecutor
         if (verified === undefined)
         {
             // Verify has already reported Failed; remember it so a re-offer re-delivers Failed, never re-verifies.
-            this.terminal.set(order.Id, { Status: ControlPlaneIntentStatus.Failed, RunningDigest: undefined })
+            this.terminal.set(order.Id, { Status: ControlPlaneIntentStatus.Failed, RunningDigest: undefined, Reason: undefined })
             return
         }
         let runningDigest: string | undefined
-        const reporter: IRollReporter = { Report: (status, digest) => { runningDigest = digest; return this.Deliver(order.Id, status, digest) } }
+        let reason: string | undefined
+        const reporter: IRollReporter = { Report: (status, digest, why) => { runningDigest = digest; reason = why ?? reason; return this.Deliver(order.Id, status, digest, why) } }
         const status = await new ControlPlaneRoll(this.options.Host, reporter).Run(verified)
-        this.terminal.set(order.Id, { Status: status, RunningDigest: runningDigest })
+        this.terminal.set(order.Id, { Status: status, RunningDigest: runningDigest, Reason: reason })
     }
 
     private async Verify(order: PendingControlPlaneOrder): Promise<{ Component: string; TargetDigest: string; TargetVersion: string; DumpBeforeRoll: boolean } | undefined>
@@ -166,7 +168,7 @@ export class ControlPlaneExecutor
         }
     }
 
-    private async Deliver(id: string, status: ControlPlaneIntentStatus, runningDigest?: string): Promise<void>
+    private async Deliver(id: string, status: ControlPlaneIntentStatus, runningDigest?: string, reason?: string): Promise<void>
     {
         const C = ControlPlaneExecutor
         let backoff = C.FirstBackoffMs
@@ -174,7 +176,7 @@ export class ControlPlaneExecutor
         {
             try
             {
-                await this.options.Channel.Report(id, status, runningDigest)
+                await this.options.Channel.Report(id, status, runningDigest, reason)
                 return
             }
             catch

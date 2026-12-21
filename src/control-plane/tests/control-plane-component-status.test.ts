@@ -29,6 +29,7 @@ class Intents
             publishedBy: overrides.publishedBy ?? 'operator:admin@control-plane.test',
             approvalId: overrides.approvalId ?? null,
             runningDigest: overrides.runningDigest ?? null,
+            failureReason: overrides.failureReason ?? null,
             issuedAt,
             expiresAt: overrides.expiresAt ?? '2026-12-27T10:00:00.000Z',
             digest: overrides.digest ?? 'sha256:' + 'd'.repeat(64),
@@ -73,6 +74,16 @@ describe('ControlPlaneComponentStatuses.Project', () =>
         assert.deepEqual(status?.history.map(v => v.status), [ControlPlaneIntentStatus.Failed, ControlPlaneIntentStatus.Done])
         assert.equal(status?.latest?.id, failed.id)
         assert.equal(status?.latest?.status, ControlPlaneIntentStatus.Failed)
+    })
+
+    it('surfaces a failed intent\'s failure reason in the view and leaves a pending one\'s null', () =>
+    {
+        const why = 'image swap or restart failed: swap:platform-admin exited 125'
+        const failed = Intents.Upgrade({ id: 'cpufail000003', issuedAt: '2026-12-20T11:00:00.000Z', status: ControlPlaneIntentStatus.Failed, failureReason: why })
+        const pending = Intents.Upgrade({ id: 'cpupend000004', issuedAt: '2026-12-20T09:00:00.000Z' })
+        const [status] = ControlPlaneComponentStatuses.Project([Intents.Component], [failed, pending])
+        assert.equal(status?.latest?.failureReason, why)
+        assert.equal(status?.history.find(v => v.id === pending.id)?.failureReason, null)
     })
 
     it('never exposes the signed envelope, signature or signing key in the view', () =>

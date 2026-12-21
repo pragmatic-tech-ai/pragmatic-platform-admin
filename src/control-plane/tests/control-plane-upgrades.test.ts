@@ -211,6 +211,27 @@ describe('ControlPlaneUpgrades reports', () =>
         assert.equal(second.runningDigest, previous)
     })
 
+    it('records the failure reason a terminal failure reports and surfaces it in the component status', async () =>
+    {
+        const { Service, Store } = await Cases.Build()
+        const intent = await Service.Upgrade(Cases.Component, Cases.UpgradeBody(), Cases.PublishedBy, null)
+        const previous = 'sha256:' + 'd'.repeat(64)
+        const why = 'image swap or restart failed: swap:platform-admin exited 125'
+        const reported = await Service.Report(intent.id, ControlPlaneIntentStatus.Failed, previous, why)
+        assert.equal(reported.failureReason, why)
+        assert.equal(Store.Get(intent.id)?.failureReason, why)
+        const status = Service.ComponentStatuses().find(s => s.component === Cases.Component)
+        assert.equal(status?.latest?.failureReason, why)
+    })
+
+    it('leaves the failure reason null on a report that carries none', async () =>
+    {
+        const { Service } = await Cases.Build()
+        const intent = await Service.Upgrade(Cases.Component, Cases.UpgradeBody(), Cases.PublishedBy, null)
+        const reported = await Service.Report(intent.id, ControlPlaneIntentStatus.Done, 'sha256:' + 'd'.repeat(64))
+        assert.equal(reported.failureReason, null)
+    })
+
     it('refuses a report for an unknown intent', async () =>
     {
         const { Service } = await Cases.Build()

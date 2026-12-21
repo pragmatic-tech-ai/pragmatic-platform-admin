@@ -22,6 +22,8 @@ export interface ControlPlaneReportWire
     id: string
     status: ControlPlaneIntentStatus
     runningDigest?: string
+    /** Set only on a terminal failure: the step and host error that abandoned the roll, for the status read to surface. */
+    reason?: string
 }
 
 /**

@@ -21,7 +21,9 @@ export interface IRollOrder
  */
 export interface IRollReporter
 {
-    Report(status: ControlPlaneIntentStatus, runningDigest: string): Promise<void>
+    /** `reason` is set only on a terminal failure report (`Failed`, or the `RolledBack` that names why the roll was
+     *  abandoned); it names the step that failed and the host error, so the status read can show why a roll did not land. */
+    Report(status: ControlPlaneIntentStatus, runningDigest: string, reason?: string): Promise<void>
 }
 
 /**
@@ -38,6 +40,19 @@ export class ControlPlaneRoll
 {
     /** The free space a roll requires before its pull, so it refuses early instead of failing mid-unpack (~1.5 GiB). */
     private static readonly DefaultMinFreeBytes = 1_610_612_736
+    /** The reason a roll records when it refuses before the pull for want of disk — the one failure with no exception. */
+    private static readonly InsufficientDiskReason = 'insufficient free disk to pull the target image'
+    /** The reason a roll records when the target image came up but never passed its health gate (no exception thrown). */
+    private static readonly HealthGateReason = 'the target image did not pass its health gate'
+    /** The reason a roll records when the restored snapshot itself never came healthy after a rollback. */
+    private static readonly RollbackUnhealthyReason = 'the restored image did not pass its health gate after rollback'
+    private static readonly DumpStep = 'pre-roll dump'
+    private static readonly SnapshotStep = 'quadlet snapshot'
+    private static readonly SwapStep = 'image swap or restart'
+    private static readonly RestoreStep = 'rollback restore'
+    private static readonly StepSeparator = ' failed: '
+    /** Reasons are stored and cross the report wire; a runaway host error is clamped so one report never blows the body limit. */
+    private static readonly MaxReasonLength = 500
 
     public constructor(private readonly host: IHostOperations, private readonly reporter: IRollReporter, private readonly minFreeBytes: number = ControlPlaneRoll.DefaultMinFreeBytes)
     {
@@ -61,7 +76,7 @@ export class ControlPlaneRoll
         {
             // Refuse before any dump or pull: too little disk to unpack the image, which would otherwise fail mid-unpack
             // (`no space left on device`) after the snapshot and force a rollback. Fail clean, leaving the component untouched.
-            return this.Failed(from)
+            return this.Failed(from, ControlPlaneRoll.InsufficientDiskReason)
         }
         if (order.DumpBeforeRoll && !await this.Dump(order, from))
         {
@@ -71,10 +86,10 @@ export class ControlPlaneRoll
         {
             await this.host.Snapshot(order.Component)
         }
-        catch
+        catch (error)
         {
             // No snapshot was taken and the image is unchanged: abandon without a rollback.
-            return this.Failed(from)
+            return this.Failed(from, ControlPlaneRoll.ReasonOf(ControlPlaneRoll.SnapshotStep, error))
         }
         return this.SwapAndGate(order, from)
     }
@@ -87,10 +102,10 @@ export class ControlPlaneRoll
             await this.host.Dump(order.Component, order.TargetVersion)
             return true
         }
-        catch
+        catch (error)
         {
             // The dump failed before any image change: abandon the roll, leaving the component untouched.
-            await this.reporter.Report(ControlPlaneIntentStatus.Failed, from)
+            await this.reporter.Report(ControlPlaneIntentStatus.Failed, from, ControlPlaneRoll.ReasonOf(ControlPlaneRoll.DumpStep, error))
             return false
         }
     }
@@ -114,6 +129,8 @@ export class ControlPlaneRoll
 
     private async SwapAndGate(order: IRollOrder, from: string): Promise<ControlPlaneIntentStatus>
     {
+        // The cause the rollback records when it reports `RolledBack`: the health gate by default, the host error if a step threw.
+        let cause = ControlPlaneRoll.HealthGateReason
         try
         {
             await this.reporter.Report(ControlPlaneIntentStatus.Swapping, from)
@@ -128,31 +145,45 @@ export class ControlPlaneRoll
                 return ControlPlaneIntentStatus.Done
             }
         }
-        catch
+        catch (error)
         {
             // Fall through to the rollback: the snapshot was taken, so the image may be swapped — restore it.
+            cause = ControlPlaneRoll.ReasonOf(ControlPlaneRoll.SwapStep, error)
         }
-        return this.Rollback(order, from)
+        return this.Rollback(order, from, cause)
     }
 
-    private async Rollback(order: IRollOrder, from: string): Promise<ControlPlaneIntentStatus>
+    private async Rollback(order: IRollOrder, from: string, cause: string): Promise<ControlPlaneIntentStatus>
     {
         try
         {
             await this.host.Restore(order.Component)
         }
-        catch
+        catch (error)
         {
-            return this.Failed(from)
+            return this.Failed(from, ControlPlaneRoll.ReasonOf(ControlPlaneRoll.RestoreStep, error))
         }
-        const status = await this.host.AwaitHealthy(order.Component) ? ControlPlaneIntentStatus.RolledBack : ControlPlaneIntentStatus.Failed
-        await this.reporter.Report(status, from)
-        return status
+        if (await this.host.AwaitHealthy(order.Component))
+        {
+            // The plane is healthy again on the previous image; the recorded reason is why the roll was abandoned.
+            await this.reporter.Report(ControlPlaneIntentStatus.RolledBack, from, cause)
+            return ControlPlaneIntentStatus.RolledBack
+        }
+        return this.Failed(from, ControlPlaneRoll.RollbackUnhealthyReason)
     }
 
-    private async Failed(from: string): Promise<ControlPlaneIntentStatus>
+    private async Failed(from: string, reason: string): Promise<ControlPlaneIntentStatus>
     {
-        await this.reporter.Report(ControlPlaneIntentStatus.Failed, from)
+        await this.reporter.Report(ControlPlaneIntentStatus.Failed, from, reason)
         return ControlPlaneIntentStatus.Failed
+    }
+
+    /** Composes a failure reason from the step that failed and the host error's message, clamped to a storable length. */
+    private static ReasonOf(step: string, error: unknown): string
+    {
+        const C = ControlPlaneRoll
+        const message = error instanceof Error ? error.message : String(error)
+        const full = step + C.StepSeparator + message
+        return full.length > C.MaxReasonLength ? full.slice(0, C.MaxReasonLength) : full
     }
 }

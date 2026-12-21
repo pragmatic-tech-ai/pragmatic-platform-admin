@@ -34,6 +34,8 @@ export type ControlPlaneIntentView =
     reason: string
     publishedBy: string
     status: ControlPlaneIntentStatus
+    /** Why the roll did not land, set only on a terminal failure (`Failed`/`RolledBack`); null otherwise. */
+    failureReason: string | null
     /** `sha256:<hex>` of the signed core (safe to show; the signed bytes themselves are not exposed). */
     digest: string
     issuedAt: string
@@ -134,6 +136,7 @@ export class ControlPlaneComponentStatuses
             reason: intent.reason,
             publishedBy: intent.publishedBy,
             status: intent.status,
+            failureReason: intent.failureReason ?? null,
             digest: intent.digest,
             issuedAt: intent.issuedAt,
             expiresAt: intent.expiresAt,
