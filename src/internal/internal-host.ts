@@ -14,6 +14,7 @@ import { TunnelAdmitRoute } from '../hive-names/tunnel-admit-route.js'
 import type { TunnelAdmission } from '../hive-names/tunnel-admission.js'
 import { RegistryAuthorizeRoute } from '../registry/registry-authorize-route.js'
 import type { RegistryAuthorizer } from '../registry/registry-authorizer.js'
+import { ControlPlaneExecutorRoutes, type IControlPlaneOrderService } from '../control-plane/control-plane-executor-routes.js'
 import { InternalSettings } from './internal-settings.js'
 
 /** What the internal listener answers with. The entitlements and customer parts are needed only for their links: a
@@ -32,6 +33,9 @@ export interface InternalHostParts
     Tunnels?: TunnelAdmission
     /** The image proxy's authorisation (C3.5); absent, `/internal/v1/registry/authorize` is absent (404). */
     Registry?: RegistryAuthorizer
+    /** The frontdoor control-plane self-upgrade service (Option A): its orders the co-located host executor pulls and
+     *  reports on. Absent, the executor routes are absent — the executor link is off. */
+    ControlPlaneExecutor?: IControlPlaneOrderService
 }
 
 /** A link's setting is on but the composition gave the host no part to answer it with. */
@@ -57,6 +61,7 @@ export enum InternalLink
     ServiceAccountIssuers = 'service-account-issuers',
     TunnelAdmit = 'tunnel-admit',
     RegistryAuthorize = 'registry-authorize',
+    ControlPlaneExecutor = 'control-plane-executor',
 }
 
 /**
@@ -129,6 +134,16 @@ export class InternalHost
             }
             new CustomerApiRoutes(parts.Customer, new CustomerCallAuthenticator(customer, parts.Verifier)).MountOn(routes)
             links.push(InternalLink.CustomerApi)
+        }
+        const executor = settings.ControlPlaneExecutorCredential()
+        if (executor !== undefined)
+        {
+            if (parts.ControlPlaneExecutor === undefined)
+            {
+                throw new InternalLinkPartMissingError(InternalSettings.ControlPlaneExecutorSecretEnvVar)
+            }
+            new ControlPlaneExecutorRoutes(parts.ControlPlaneExecutor).MountOn(routes, new InternalApiGuard(executor))
+            links.push(InternalLink.ControlPlaneExecutor)
         }
         this.Links = links
         const problems = new ProblemMapper(err => console.error(InternalHost.LogPrefix, err instanceof Error ? err.name : InternalHost.FallbackErrorName))

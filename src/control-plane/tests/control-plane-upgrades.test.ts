@@ -274,3 +274,33 @@ describe('ControlPlaneUpgrades rollback', () =>
         assert.equal(code, ControlPlaneUpgradeRefusal.UnknownComponent)
     })
 })
+
+describe('ControlPlaneUpgrades pending orders', () =>
+{
+    it('hands out a fresh upgrade as a pending order with its id, component and signed envelope', async () =>
+    {
+        const { Service } = await Cases.Build()
+        const intent = await Service.Upgrade(Cases.Component, Cases.UpgradeBody(), Cases.PublishedBy, null)
+        const pending = Service.PendingOrders([Cases.Component])
+        assert.equal(pending.length, 1)
+        assert.deepEqual({ id: pending[0]!.id, component: pending[0]!.component }, { id: intent.id, component: Cases.Component })
+        assert.deepEqual(pending[0]!.envelope, intent.envelope)
+    })
+
+    it('drops an order once it is reported to a retiring status, but keeps an in-flight one', async () =>
+    {
+        const { Service } = await Cases.Build()
+        const intent = await Service.Upgrade(Cases.Component, Cases.UpgradeBody(), Cases.PublishedBy, null)
+        await Service.Report(intent.id, ControlPlaneIntentStatus.Dumping, 'sha256:' + 'c'.repeat(64))
+        assert.equal(Service.PendingOrders([Cases.Component]).length, 1)
+        await Service.Report(intent.id, ControlPlaneIntentStatus.Done, 'sha256:' + 'c'.repeat(64))
+        assert.equal(Service.PendingOrders([Cases.Component]).length, 0)
+    })
+
+    it('returns nothing for a component the action does not manage', async () =>
+    {
+        const { Service } = await Cases.Build()
+        await Service.Upgrade(Cases.Component, Cases.UpgradeBody(), Cases.PublishedBy, null)
+        assert.deepEqual(Service.PendingOrders(['platform-edge']), [])
+    })
+})

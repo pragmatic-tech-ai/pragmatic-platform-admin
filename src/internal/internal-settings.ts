@@ -4,6 +4,7 @@ import { EntitlementsLink } from '@pragmatic-tech-ai/pragmatic-entitlements-cont
 import { CustomerApiLink } from '@pragmatic-tech-ai/pragmatic-customer-api-contract'
 import { InternalApiLink } from '@pragmatic-tech-ai/pragmatic-platform-link'
 import { CentralLoginSettings } from '../customer/central-login-settings.js'
+import { ControlPlaneExecutorLink } from '../control-plane/control-plane-executor-link.js'
 
 /** A link's secret file could not be used: names the setting, never the file's content. */
 export class InternalLinkSecretError extends Error
@@ -36,6 +37,7 @@ export class InternalSettings
     public static readonly BindEnvVar = 'PRAGMATIC_ADMIN_INTERNAL_BIND'
     public static readonly EntitlementsSecretEnvVar = 'PRAGMATIC_ADMIN_ENTITLEMENTS_SECRET_FILE'
     public static readonly CustomerApiSecretEnvVar = 'PRAGMATIC_ADMIN_CUSTOMER_API_SECRET_FILE'
+    public static readonly ControlPlaneExecutorSecretEnvVar = 'PRAGMATIC_ADMIN_CONTROL_PLANE_EXECUTOR_SECRET_FILE'
     public static readonly AllowedHostsEnvVar = 'PRAGMATIC_ADMIN_INTERNAL_ALLOWED_HOSTS'
     private static readonly HostSeparator = ','
     private static readonly WildcardBinds: ReadonlySet<string> = new Set(['0.0.0.0', '::'])
@@ -55,7 +57,8 @@ export class InternalSettings
         public readonly EntitlementsSecretFile: string | undefined = undefined,
         public readonly CustomerApiSecretFile: string | undefined = undefined,
         public readonly Central: CentralLoginSettings | undefined = undefined,
-        public readonly AllowedHosts: readonly string[] = [])
+        public readonly AllowedHosts: readonly string[] = [],
+        public readonly ControlPlaneExecutorSecretFile: string | undefined = undefined)
     {
     }
 
@@ -74,10 +77,11 @@ export class InternalSettings
         const S = InternalSettings
         const entitlements = S.Read(env, S.EntitlementsSecretEnvVar)
         const customer = S.Read(env, S.CustomerApiSecretEnvVar)
+        const executor = S.Read(env, S.ControlPlaneExecutorSecretEnvVar)
         const rawPort = S.Read(env, S.PortEnvVar) ?? ''
         if (rawPort === '' || rawPort === S.DisabledPortText)
         {
-            const orphan = entitlements !== undefined ? S.EntitlementsSecretEnvVar : customer !== undefined ? S.CustomerApiSecretEnvVar : undefined
+            const orphan = entitlements !== undefined ? S.EntitlementsSecretEnvVar : customer !== undefined ? S.CustomerApiSecretEnvVar : executor !== undefined ? S.ControlPlaneExecutorSecretEnvVar : undefined
             if (orphan !== undefined)
             {
                 throw new Error(orphan + S.PortRequiredSuffix)
@@ -101,7 +105,7 @@ export class InternalSettings
             throw new Error(S.SecretRequired)
         }
         const hosts = (S.Read(env, S.AllowedHostsEnvVar) ?? '').split(S.HostSeparator).map(host => host.trim()).filter(host => host.length > 0)
-        return new InternalSettings(port, bind, secretFile, entitlements, customer, customer === undefined ? undefined : CentralLoginSettings.Of(env), hosts)
+        return new InternalSettings(port, bind, secretFile, entitlements, customer, customer === undefined ? undefined : CentralLoginSettings.Of(env), hosts, executor)
     }
 
     /** The edge's internal API credential (the default link label); InternalApiLink's refusal names its setting. */
@@ -122,6 +126,14 @@ export class InternalSettings
     {
         const file = this.CustomerApiSecretFile
         return file === undefined ? undefined : InternalSettings.Load(InternalSettings.CustomerApiSecretEnvVar, () => CustomerApiLink.CredentialFromFile(file))
+    }
+
+    /** The frontdoor host executor's link credential (its own HMAC label), when that link is on — the bearer the
+     *  co-located executor presents to pull orders and report. Off unless its secret file is set. */
+    public ControlPlaneExecutorCredential(): InternalApiCredential | undefined
+    {
+        const file = this.ControlPlaneExecutorSecretFile
+        return file === undefined ? undefined : InternalSettings.Load(InternalSettings.ControlPlaneExecutorSecretEnvVar, () => InternalApiCredential.FromFile(file, ControlPlaneExecutorLink.CredentialLabel))
     }
 
     private static Load(setting: string, read: () => InternalApiCredential): InternalApiCredential

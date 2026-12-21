@@ -418,18 +418,19 @@ export class ControlPlaneServer
             Hosts: hostChannel, Issuers: issuers, Names: hiveNames, ...(hiveDns === undefined ? {} : { Dns: hiveDns }), ...(dnsChallenges === undefined ? {} : { Challenges: dnsChallenges }), RegistryGrants: true, ParentLinks: new PlatformParentLinks(directory, sealed),
             Adverts: new ConsoleAdvertReceiver(directory, adverts, undefined, undefined, emailDomains),
         })
+        // The frontdoor control-plane self-upgrade action (Option A, in-process half): composed over the GHCR read
+        // credential + the platform signing key. Undefined when no release credential is configured (its routes are
+        // then absent, exactly as the release-refresh route is). Gated off: nothing pulls or acts on the signed intent
+        // until a host executor is enrolled. Composed before the internal listener so it can hand the executor its link.
+        const controlPlane = await ControlPlaneServer.ControlPlaneUpgradesOf(process.env, database, keys, signing.PlatformSigner.KeyRef)
         const internalStart = internalSettings === undefined ? undefined
             : new InternalHost(internalSettings, {
                 Discovery: discoveryBackend, Sink: entitlements, Customer: customerApi, Exchange: exchange, Issuers: issuers, ...(exchange === undefined ? {} : { Tunnels: new TunnelAdmission(exchange, hiveNames) }), Registry: new RegistryAuthorizer(directory, deployments, observations),
                 Verifier: internalSettings.Central === undefined ? undefined : CentralLoginVerifiers.Create(internalSettings.Central),
+                ...(controlPlane === undefined ? {} : { ControlPlaneExecutor: controlPlane }),
             })
         // Daily DNS re-check of verified domains (after approvals.Load; its interval timer is unref'd, so no shutdown hook).
         new DomainVerificationRechecker(approvals, domainVerifier).Start()
-        // The frontdoor control-plane self-upgrade action (Option A, in-process half): composed over the GHCR read
-        // credential + the platform signing key. Undefined when no release credential is configured (its routes are
-        // then absent, exactly as the release-refresh route is). Gated off: nothing pulls or acts on the signed intent
-        // until a host executor is enrolled.
-        const controlPlane = await ControlPlaneServer.ControlPlaneUpgradesOf(process.env, database, keys, signing.PlatformSigner.KeyRef)
         const host = new ControlPlaneHost({
             Service: service, Graphs: graphService, PortalRoot: portalRoot, Operator: operator, Sessions: sessions,
             Directory: directory, Deployments: deployments, Provisioning: provisioning, Observations: observations,
