@@ -31,6 +31,7 @@ export class PlatformAdminGolden
      *  at 0.1.47 for the version bump alone (extend the governed self-upgrade action to platform-edge and ledger, gated
      *  off — no descriptor settings changed): no settings changed. Re-pinned at 0.1.48 for the version bump alone (adds
      *  the governed control-plane order-status read and roll failure-reason capture #47 + the executor free-disk gate and
-     *  image reaper #48 — no descriptor settings changed): no settings changed. */
-    public static readonly Digest = 'sha256:ac6482b91a3a1589e78103688bf8db4a35dce25c6347fded1053dc40bf7479fb'
+     *  image reaper #48 — no descriptor settings changed): no settings changed. Re-pinned at 0.1.49 for the version bump
+     *  alone (the executor's fail-closed dump guard #52 — no descriptor settings changed): no settings changed. */
+    public static readonly Digest = 'sha256:933eb2a8afa150d587053c4cf8863fc9b7560e0d3c15055ba5e3b1a05890e8e5'
 }
