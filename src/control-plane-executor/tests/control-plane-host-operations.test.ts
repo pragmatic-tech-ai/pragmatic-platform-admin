@@ -261,6 +261,24 @@ describe('PodmanHostOperations.Dump', () =>
             await bench.Dispose()
         }
     })
+
+    it('fails with a clear reason, and runs no pg_dump, when the component has no database configured', async () =>
+    {
+        const bench = await Bench.Open(Wire.FromRef)
+        try
+        {
+            // A dump was requested for a component whose target carries no Postgres container / database (a stateless
+            // component forced to dump): fail closed with a clear reason instead of shelling out `podman exec "" pg_dump`.
+            const dumpless: ControlPlaneHostTarget = { ...bench.target, PostgresContainer: '', Database: '' }
+            const operations = new PodmanHostOperations(new Map([[Wire.Component, dumpless]]), bench.commands)
+            await assert.rejects(operations.Dump(Wire.Component, Wire.Version), /no database configured to dump/)
+            assert.equal(bench.commands.Captures.length, 0)
+        }
+        finally
+        {
+            await bench.Dispose()
+        }
+    })
 })
 
 describe('PodmanHostOperations.Snapshot and Restore', () =>
