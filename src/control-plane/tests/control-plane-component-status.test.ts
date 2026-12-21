@@ -172,13 +172,17 @@ class ServiceCases
 
 describe('ControlPlaneUpgrades.ComponentStatuses', () =>
 {
-    it('lists the one managed component with an empty history before any intent is recorded', async () =>
+    it('lists every managed component with an empty history before any intent is recorded', async () =>
     {
         const service = await ServiceCases.Service()
         const statuses = service.ComponentStatuses()
-        assert.deepEqual(statuses.map(s => s.component), [ServiceCases.Component])
-        assert.equal(statuses[0]?.latest, null)
-        assert.deepEqual(statuses[0]?.history, [])
+        assert.deepEqual(statuses.map(s => s.component),
+            [ControlPlaneUpgrades.PlatformAdminComponent, ControlPlaneUpgrades.PlatformEdgeComponent, ControlPlaneUpgrades.LedgerComponent])
+        for (const status of statuses)
+        {
+            assert.equal(status.latest, null)
+            assert.deepEqual(status.history, [])
+        }
     })
 
     it('reads a recorded upgrade back as the component\'s pending latest intent', async () =>
