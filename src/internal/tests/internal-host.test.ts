@@ -358,6 +358,36 @@ describe('InternalHost', () =>
         writeFileSync(join(parent, 'short-internal'), F.ShortSecret)
         assert.throws(() => new InternalHost(new InternalSettings(0, F.Loopback, join(parent, 'short-internal')), parts), (err: Error) => /PRAGMATIC_INTERNAL_API_SECRET_FILE/.test(err.message) && !err.message.includes(F.ShortSecret))
     })
+
+    it('mounts the control-plane executor link under its own bearer when the secret and the part are present', async () =>
+    {
+        const executorFile = join(parent, 'executor-secret')
+        writeFileSync(executorFile, 's'.repeat(40))
+        await host.Close()
+        const orders = new FakeOrders()
+        const settings = new InternalSettings(0, F.Loopback, files.Internal, undefined, undefined, undefined, [], executorFile)
+        host = new InternalHost(settings, { Discovery: discovery, ControlPlaneExecutor: orders })
+        await host.Listen()
+        assert.ok(host.Links.includes(InternalLink.ControlPlaneExecutor))
+        const executorBearer = InternalApiCredential.FromFile(executorFile, ControlPlaneExecutorLink.CredentialLabel).Bearer()
+        const pulled = await F.Send(host, 'GET', ControlPlaneExecutorLink.PendingPath + '?' + ControlPlaneExecutorLink.ComponentsParam + '=platform-admin', executorBearer)
+        assert.equal(pulled.status, 200)
+        assert.deepEqual((pulled.body as { orders: { id: string }[] }).orders.map(o => o.id), [FakeOrders.OrderId])
+        // The edge's internal bearer is a different HMAC label, so it cannot reach the executor routes.
+        assert.equal((await F.Send(host, 'GET', ControlPlaneExecutorLink.PendingPath, credential.Bearer())).status, 401)
+        const reported = await F.Send(host, 'POST', ControlPlaneExecutorLink.ReportPath, executorBearer, { id: FakeOrders.OrderId, status: ControlPlaneIntentStatus.Done })
+        assert.equal(reported.status, 200)
+        assert.deepEqual(orders.Reports, [{ id: FakeOrders.OrderId, status: ControlPlaneIntentStatus.Done }])
+    })
+
+    it('refuses the start when the executor secret is set but no part answers it, naming the setting', () =>
+    {
+        const executorFile = join(parent, 'executor-secret')
+        writeFileSync(executorFile, 's'.repeat(40))
+        const settings = new InternalSettings(0, F.Loopback, files.Internal, undefined, undefined, undefined, [], executorFile)
+        assert.throws(() => new InternalHost(settings, { Discovery: discovery }),
+            (error: unknown) => error instanceof InternalLinkPartMissingError && error.message.includes(InternalSettings.ControlPlaneExecutorSecretEnvVar))
+    })
 })
 
 describe('InternalSettings', () =>
@@ -398,35 +428,5 @@ describe('InternalSettings', () =>
         assert.throws(() => InternalSettings.Of({ PRAGMATIC_ADMIN_INTERNAL_PORT: '7001', PRAGMATIC_ADMIN_INTERNAL_BIND: 'nope', PRAGMATIC_INTERNAL_API_SECRET_FILE: '/s' }), /PRAGMATIC_ADMIN_INTERNAL_BIND/)
         assert.throws(() => InternalSettings.Of({ PRAGMATIC_ADMIN_ENTITLEMENTS_SECRET_FILE: '/e' }), /PRAGMATIC_ADMIN_ENTITLEMENTS_SECRET_FILE.*PRAGMATIC_ADMIN_INTERNAL_PORT/)
         assert.throws(() => InternalSettings.Of({ PRAGMATIC_ADMIN_CUSTOMER_API_SECRET_FILE: '/c' }), /PRAGMATIC_ADMIN_CUSTOMER_API_SECRET_FILE.*PRAGMATIC_ADMIN_INTERNAL_PORT/)
-    })
-
-    it('mounts the control-plane executor link under its own bearer when the secret and the part are present', async () =>
-    {
-        const executorFile = join(parent, 'executor-secret')
-        writeFileSync(executorFile, 's'.repeat(40))
-        await host.Close()
-        const orders = new FakeOrders()
-        const settings = new InternalSettings(0, F.Loopback, files.Internal, undefined, undefined, undefined, [], executorFile)
-        host = new InternalHost(settings, { Discovery: discovery, ControlPlaneExecutor: orders })
-        await host.Listen()
-        assert.ok(host.Links.includes(InternalLink.ControlPlaneExecutor))
-        const executorBearer = InternalApiCredential.FromFile(executorFile, ControlPlaneExecutorLink.CredentialLabel).Bearer()
-        const pulled = await F.Send(host, 'GET', ControlPlaneExecutorLink.PendingPath + '?' + ControlPlaneExecutorLink.ComponentsParam + '=platform-admin', executorBearer)
-        assert.equal(pulled.status, 200)
-        assert.deepEqual((pulled.body as { orders: { id: string }[] }).orders.map(o => o.id), [FakeOrders.OrderId])
-        // The edge's internal bearer is a different HMAC label, so it cannot reach the executor routes.
-        assert.equal((await F.Send(host, 'GET', ControlPlaneExecutorLink.PendingPath, credential.Bearer())).status, 401)
-        const reported = await F.Send(host, 'POST', ControlPlaneExecutorLink.ReportPath, executorBearer, { id: FakeOrders.OrderId, status: ControlPlaneIntentStatus.Done })
-        assert.equal(reported.status, 200)
-        assert.deepEqual(orders.Reports, [{ id: FakeOrders.OrderId, status: ControlPlaneIntentStatus.Done }])
-    })
-
-    it('refuses the start when the executor secret is set but no part answers it, naming the setting', () =>
-    {
-        const executorFile = join(parent, 'executor-secret')
-        writeFileSync(executorFile, 's'.repeat(40))
-        const settings = new InternalSettings(0, F.Loopback, files.Internal, undefined, undefined, undefined, [], executorFile)
-        assert.throws(() => new InternalHost(settings, { Discovery: discovery }),
-            (error: unknown) => error instanceof InternalLinkPartMissingError && error.message.includes(InternalSettings.ControlPlaneExecutorSecretEnvVar))
     })
 })
