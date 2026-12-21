@@ -21,6 +21,8 @@ export class PlatformAdminGolden
      *  real serving host after enrolment, #32): no settings changed. Re-pinned for the controlPlane option group
      *  (frontdoor control-plane self-upgrade, Task 3b): the new hostId setting (PRAGMATIC_ADMIN_CONTROL_PLANE_HOST_ID).
      *  Re-pinned at Task 4 for the executorSecret setting (PRAGMATIC_ADMIN_CONTROL_PLANE_EXECUTOR_SECRET_FILE) added to
-     *  the controlPlane group (the host executor's pull/report link) and that group's description. */
-    public static readonly Digest = 'sha256:6e2f093553ab4cd556c346ded80716584c904c125f3fdd27d2656ab36de2741f'
+     *  the controlPlane group (the host executor's pull/report link) and that group's description. Re-pinned at 0.1.43
+     *  for the version bump alone (first release carrying the gated-off control-plane self-upgrade, Tasks 1–4): no
+     *  settings changed. */
+    public static readonly Digest = 'sha256:be52941bc65066148262fe0ca548ffb536adad469a4e70e36a3b598e4591e791'
 }
