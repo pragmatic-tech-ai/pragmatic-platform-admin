@@ -24,6 +24,7 @@ export class PlatformAdminGolden
      *  the controlPlane group (the host executor's pull/report link) and that group's description. Re-pinned at 0.1.43
      *  for the version bump alone (first release carrying the gated-off control-plane self-upgrade, Tasks 1–4): no
      *  settings changed. Re-pinned at 0.1.44 for the version bump alone (the roll target for the first live governed
-     *  control-plane self-upgrade): no settings changed. */
-    public static readonly Digest = 'sha256:3988d5a414e94bde0100ced67fb17f003b9b5f791e867e58af7081e814c77272'
+     *  control-plane self-upgrade): no settings changed. Re-pinned at 0.1.45 for the version bump alone (carries the
+     *  #40 executor strand fix; the roll-proof target above the live 0.1.44): no settings changed. */
+    public static readonly Digest = 'sha256:8a504c52af142de68c926500504e9da0bc643284e2dffe33a946f15e87cc652a'
 }
