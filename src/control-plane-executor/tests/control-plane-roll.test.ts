@@ -21,9 +21,11 @@ enum FailAt
 class FakeHost implements IHostOperations
 {
     public readonly Steps: string[] = []
+    public readonly Reaped: string[][] = []
+    public FailReap = false
     private healthReplies: boolean[]
 
-    public constructor(private readonly running: string, private readonly fail: FailAt = FailAt.None, health: readonly boolean[] = [true])
+    public constructor(private readonly running: string, private readonly fail: FailAt = FailAt.None, health: readonly boolean[] = [true], private readonly freeBytes = 10 * 1024 * 1024 * 1024)
     {
         this.healthReplies = [...health]
     }
@@ -62,6 +64,17 @@ class FakeHost implements IHostOperations
     public Restore(component: string): Promise<void>
     {
         return this.Step('restore:' + component, false)
+    }
+
+    public FreeBytes(): Promise<number>
+    {
+        return Promise.resolve(this.freeBytes)
+    }
+
+    public Reap(component: string, keep: readonly string[]): Promise<void>
+    {
+        this.Reaped.push([...keep])
+        return this.FailReap ? Promise.reject(new Error('reap:' + component)) : Promise.resolve()
     }
 
     private Step(step: string, fail: boolean): Promise<void>
@@ -199,5 +212,53 @@ describe('ControlPlaneRoll', () =>
         const outcome = await new ControlPlaneRoll(host, reporter).Run(Fixture.Order({ DumpBeforeRoll: false }))
         assert.equal(outcome, ControlPlaneIntentStatus.Failed)
         assert.deepEqual(reporter.Statuses().at(-1), ControlPlaneIntentStatus.Failed)
+    })
+
+    it('refuses before any dump or swap when free disk is below the pull floor', async () =>
+    {
+        // 100 MiB is far below the ~1.5 GiB a pull needs to unpack: fail clean, leaving the component wholly untouched.
+        const host = new FakeHost(Fixture.From, FailAt.None, [true], 100 * 1024 * 1024)
+        const reporter = new Recorder()
+        const outcome = await new ControlPlaneRoll(host, reporter).Run(Fixture.Order())
+        assert.equal(outcome, ControlPlaneIntentStatus.Failed)
+        assert.deepEqual(host.Steps, [])
+        assert.deepEqual(reporter.Statuses(), [ControlPlaneIntentStatus.Failed])
+        assert.deepEqual(host.Reaped, [])
+    })
+
+    it('proceeds when free disk meets an explicit floor', async () =>
+    {
+        const host = new FakeHost(Fixture.From, FailAt.None, [true], 500)
+        const outcome = await new ControlPlaneRoll(host, new Recorder(), 400).Run(Fixture.Order({ DumpBeforeRoll: false }))
+        assert.equal(outcome, ControlPlaneIntentStatus.Done)
+    })
+
+    it('reaps the superseded images after a successful roll, keeping the target and the previous digest', async () =>
+    {
+        const host = new FakeHost(Fixture.From)
+        await new ControlPlaneRoll(host, new Recorder()).Run(Fixture.Order())
+        assert.deepEqual(host.Reaped, [[Fixture.Target, Fixture.From]])
+    })
+
+    it('does not reap the no-op Done (the component already runs the target)', async () =>
+    {
+        const host = new FakeHost(Fixture.Target)
+        await new ControlPlaneRoll(host, new Recorder()).Run(Fixture.Order())
+        assert.deepEqual(host.Reaped, [])
+    })
+
+    it('does not reap when the roll fails its health gate and rolls back', async () =>
+    {
+        const host = new FakeHost(Fixture.From, FailAt.None, [false, true])
+        await new ControlPlaneRoll(host, new Recorder()).Run(Fixture.Order())
+        assert.deepEqual(host.Reaped, [])
+    })
+
+    it('keeps the roll Done even when the post-roll reap throws (best-effort housekeeping)', async () =>
+    {
+        const host = new FakeHost(Fixture.From)
+        host.FailReap = true
+        const outcome = await new ControlPlaneRoll(host, new Recorder()).Run(Fixture.Order())
+        assert.equal(outcome, ControlPlaneIntentStatus.Done)
     })
 })

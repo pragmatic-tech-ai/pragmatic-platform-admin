@@ -31,6 +31,8 @@ class CleanHost implements IHostOperations
     public Apply(): Promise<void> { return Promise.resolve() }
     public AwaitHealthy(): Promise<boolean> { return Promise.resolve(true) }
     public Restore(): Promise<void> { return Promise.resolve() }
+    public FreeBytes(): Promise<number> { return Promise.resolve(10 * 1024 * 1024 * 1024) }
+    public Reap(): Promise<void> { return Promise.resolve() }
 }
 
 const terminalStatuses: readonly ControlPlaneIntentStatus[] = [ControlPlaneIntentStatus.Done, ControlPlaneIntentStatus.RolledBack, ControlPlaneIntentStatus.Failed]

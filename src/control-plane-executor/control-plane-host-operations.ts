@@ -1,6 +1,6 @@
 import { execFile, spawn } from 'node:child_process'
 import { createWriteStream } from 'node:fs'
-import { copyFile, readFile, unlink, writeFile } from 'node:fs/promises'
+import { copyFile, readFile, statfs, unlink, writeFile } from 'node:fs/promises'
 
 /**
  * The host steps a control-plane roll performs on the frontdoor VPS, as a seam the roll engine drives. The engine owns
@@ -35,6 +35,18 @@ export interface IHostOperations
     AwaitHealthy(component: string): Promise<boolean>
     /** Restores the `.bak` Quadlet `Image=` and restarts the component — the rollback the engine runs on a failed gate. */
     Restore(component: string): Promise<void>
+    /**
+     * The bytes free on the filesystem that holds the component's image store, so the roll can refuse before a pull it
+     * has no room to unpack (which otherwise fails mid-unpack with `no space left on device` and rolls back).
+     */
+    FreeBytes(component: string): Promise<number>
+    /**
+     * Removes the component's superseded images — every image of its repository whose digest is not in `keep` — so the
+     * store does not grow by one image per roll. `keep` is the digests to retain: the just-rolled target and the image
+     * it replaced (kept for `platform.control-plane.rollback`). Best-effort: an image still in use (or already gone) is
+     * left as it is. Runs only after a roll is `Done`, so it never touches the running image.
+     */
+    Reap(component: string, keep: readonly string[]): Promise<void>
 }
 
 /** How one frontdoor control-plane component is addressed on the host: its Quadlet, its pod, its database and health. */
@@ -67,6 +79,8 @@ export interface IHostCommands
     Run(command: string, args: readonly string[]): Promise<void>
     /** Runs a command streaming its stdout to `file`; rejects (and removes any partial `file`) on a non-zero exit or error. */
     Capture(command: string, args: readonly string[], file: string): Promise<void>
+    /** Runs a command to completion and resolves with its captured stdout (for a listing); rejects on a non-zero exit. */
+    Output(command: string, args: readonly string[]): Promise<string>
 }
 
 /** The default `IHostCommands`: real `execFile` for `Run`, a real `spawn` streamed to a file for `Capture`. */
@@ -79,6 +93,14 @@ export class PodmanHostCommands implements IHostCommands
         return new Promise((resolve, reject) =>
         {
             execFile(command, [...args], error => error === null ? resolve() : reject(error))
+        })
+    }
+
+    public Output(command: string, args: readonly string[]): Promise<string>
+    {
+        return new Promise((resolve, reject) =>
+        {
+            execFile(command, [...args], (error, stdout) => error === null ? resolve(stdout) : reject(error))
         })
     }
 
@@ -133,6 +155,10 @@ export class PodmanHostOperations implements IHostOperations
     private static readonly DaemonReload = 'daemon-reload'
     private static readonly Restart = 'restart'
     private static readonly Pull = 'pull'
+    private static readonly Images = 'images'
+    private static readonly Rmi = 'rmi'
+    private static readonly FormatFlag = '--format'
+    private static readonly DigestTemplate = '{{.Digest}}'
     private static readonly Exec = 'exec'
     private static readonly PgDump = 'pg_dump'
     private static readonly PgDumpCustomFormat = '-Fc'
@@ -228,6 +254,41 @@ export class PodmanHostOperations implements IHostOperations
         const path = this.Target(component).QuadletPath
         await copyFile(path + PodmanHostOperations.BakSuffix, path)
         await this.Apply(component)
+    }
+
+    public async FreeBytes(component: string): Promise<number>
+    {
+        // The Quadlet lives on the same filesystem as the service user's image store, so its free space is the pull's.
+        const stats = await statfs(this.Target(component).QuadletPath)
+        return stats.bavail * stats.bsize
+    }
+
+    public async Reap(component: string, keep: readonly string[]): Promise<void>
+    {
+        const C = PodmanHostOperations
+        const { lines, index } = await this.ReadImageLine(component)
+        const repository = C.RepositoryOf(C.ImageValue(lines[index]!))
+        const listing = await this.commands.Output(C.Podman, [C.Images, C.FormatFlag, C.DigestTemplate, repository])
+        const kept = new Set(keep)
+        const superseded = listing.split(C.LineBreak).map(each => each.trim()).filter(each => C.BareDigest.test(each) && !kept.has(each))
+        for (const digest of superseded)
+        {
+            await this.RemoveImage(repository + C.DigestSeparator + digest)
+        }
+    }
+
+    /** Removes one image by its pinned reference, tolerating an image that is still in use or already gone (best-effort reap). */
+    private async RemoveImage(reference: string): Promise<void>
+    {
+        const C = PodmanHostOperations
+        try
+        {
+            await this.commands.Run(C.Podman, [C.Rmi, reference])
+        }
+        catch
+        {
+            // Best-effort: a still-referenced or already-removed image is left as it is; the roll already succeeded.
+        }
     }
 
     /** Reads the Quadlet, returning its lines and the index of the `Image=` line; throws if there is no such line. */

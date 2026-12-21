@@ -36,7 +36,10 @@ export interface IRollReporter
  */
 export class ControlPlaneRoll
 {
-    public constructor(private readonly host: IHostOperations, private readonly reporter: IRollReporter)
+    /** The free space a roll requires before its pull, so it refuses early instead of failing mid-unpack (~1.5 GiB). */
+    private static readonly DefaultMinFreeBytes = 1_610_612_736
+
+    public constructor(private readonly host: IHostOperations, private readonly reporter: IRollReporter, private readonly minFreeBytes: number = ControlPlaneRoll.DefaultMinFreeBytes)
     {
     }
 
@@ -53,6 +56,12 @@ export class ControlPlaneRoll
         {
             await this.reporter.Report(ControlPlaneIntentStatus.Done, from)
             return ControlPlaneIntentStatus.Done
+        }
+        if (await this.host.FreeBytes(order.Component) < this.minFreeBytes)
+        {
+            // Refuse before any dump or pull: too little disk to unpack the image, which would otherwise fail mid-unpack
+            // (`no space left on device`) after the snapshot and force a rollback. Fail clean, leaving the component untouched.
+            return this.Failed(from)
         }
         if (order.DumpBeforeRoll && !await this.Dump(order, from))
         {
@@ -86,6 +95,23 @@ export class ControlPlaneRoll
         }
     }
 
+    /**
+     * Removes the superseded images after a successful roll, keeping the new target and the image it replaced (so a later
+     * `platform.control-plane.rollback` still has its local image). Best-effort: the roll is already `Done`, so a failed
+     * reap never changes its outcome.
+     */
+    private async Reap(order: IRollOrder, from: string): Promise<void>
+    {
+        try
+        {
+            await this.host.Reap(order.Component, [order.TargetDigest, from])
+        }
+        catch
+        {
+            // Housekeeping only: a store that could not be pruned is left as it is; the component is healthy on the target.
+        }
+    }
+
     private async SwapAndGate(order: IRollOrder, from: string): Promise<ControlPlaneIntentStatus>
     {
         try
@@ -98,6 +124,7 @@ export class ControlPlaneRoll
             {
                 await this.reporter.Report(ControlPlaneIntentStatus.Healthy, from)
                 await this.reporter.Report(ControlPlaneIntentStatus.Done, from)
+                await this.Reap(order, from)
                 return ControlPlaneIntentStatus.Done
             }
         }
