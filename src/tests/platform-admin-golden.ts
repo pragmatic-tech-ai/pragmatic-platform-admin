@@ -23,6 +23,7 @@ export class PlatformAdminGolden
      *  Re-pinned at Task 4 for the executorSecret setting (PRAGMATIC_ADMIN_CONTROL_PLANE_EXECUTOR_SECRET_FILE) added to
      *  the controlPlane group (the host executor's pull/report link) and that group's description. Re-pinned at 0.1.43
      *  for the version bump alone (first release carrying the gated-off control-plane self-upgrade, Tasks 1–4): no
-     *  settings changed. */
-    public static readonly Digest = 'sha256:be52941bc65066148262fe0ca548ffb536adad469a4e70e36a3b598e4591e791'
+     *  settings changed. Re-pinned at 0.1.44 for the version bump alone (the roll target for the first live governed
+     *  control-plane self-upgrade): no settings changed. */
+    public static readonly Digest = 'sha256:3988d5a414e94bde0100ced67fb17f003b9b5f791e867e58af7081e814c77272'
 }
