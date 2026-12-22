@@ -106,7 +106,7 @@ describe('ControlPlaneHost platform.environment.create (disposable-tenant env-cr
     {
         beforeEach(async () => Start(true))
 
-        it('creates a runtime environment on a disposable tenant by publishing a create-environment intent, and dedupes a repeat', async () =>
+        it('creates a DEV environment by default on a disposable tenant by publishing a create-environment intent, and dedupes a repeat', async () =>
         {
             const r = await Harness.Send(host, 'POST', `/api/tenants/${HiveChannelWorld.TenantA}/environment`, { environment: EnvName })
             assert.equal(r.status, 201, r.body)
@@ -115,16 +115,30 @@ describe('ControlPlaneHost platform.environment.create (disposable-tenant env-cr
             assert.equal(parsed.hiveId, hiveId)
             assert.equal(parsed.environment, EnvName)
             assert.ok(parsed.intentId.length > 0, 'an intent id is returned')
-            // The hive now holds exactly one signed create-environment intent for a RUNTIME environment of that name.
+            // The hive now holds exactly one signed create-environment intent for a DEVELOPMENT environment (the
+            // default, the authoring env the graph-viewer journey needs) of that name.
             const open = world.Intents.ForHive(hiveId)
             assert.equal(open.length, 1)
             assert.equal(open[0]?.action.Kind, 'create-environment')
             assert.equal(open[0]?.action.Environment, EnvName)
-            assert.equal(open[0]?.action.Purpose, 'runtime')
+            assert.equal(open[0]?.action.Purpose, 'development')
             // A repeat answers the same open intent (idempotent), publishing nothing new.
             const again = await Harness.Send(host, 'POST', `/api/tenants/${HiveChannelWorld.TenantA}/environment`, { environment: EnvName })
             assert.equal(again.status, 201, again.body)
             assert.equal((JSON.parse(again.body) as { intentId: string }).intentId, parsed.intentId)
+            assert.equal(world.Intents.ForHive(hiveId).length, 1)
+        })
+
+        it('honours an explicit runtime purpose, and refuses an unknown one (400)', async () =>
+        {
+            const rt = await Harness.Send(host, 'POST', `/api/tenants/${HiveChannelWorld.TenantA}/environment`, { environment: 'rt-env', purpose: 'runtime' })
+            assert.equal(rt.status, 201, rt.body)
+            const open = world.Intents.ForHive(hiveId)
+            assert.equal(open.length, 1)
+            assert.equal(open[0]?.action.Purpose, 'runtime')
+            // An unrecognised purpose is Malformed → 400, and publishes nothing further.
+            const bad = await Harness.Send(host, 'POST', `/api/tenants/${HiveChannelWorld.TenantA}/environment`, { environment: 'bogus-env', purpose: 'staging' })
+            assert.equal(bad.status, 400, bad.body)
             assert.equal(world.Intents.ForHive(hiveId).length, 1)
         })
 

@@ -630,6 +630,7 @@ export class ControlPlaneHost
     private static readonly EnvironmentRequiredMessage = 'environment (string) is required'
     private static readonly NoHiveForTenantMessage = 'tenant has no enrolled hive to create an environment on'
     private static readonly BodyFieldEnvironment = 'environment'
+    private static readonly BodyFieldPurpose = 'purpose'
     private static readonly PublishedByPrefix = 'operator:'
     private static readonly BodyObjectMessage = 'Request body must be a JSON object'
     private static readonly BadJsonMessage = 'Request body must be valid JSON'
@@ -2913,7 +2914,7 @@ export class ControlPlaneHost
     {
         const C = ControlPlaneHost
         const tenantId = ctx.Param(C.IdParam)
-        // Creating a runtime environment is churn setup for a disposable test tenant.
+        // Creating an environment (a dev env by default) is churn setup for a disposable test tenant.
         const tenant = this.DisposableTenant(ctx, tenantId, ObjectTag.Temporary)
         if (tenant === undefined)
         {
@@ -2936,10 +2937,11 @@ export class ControlPlaneHost
             return
         }
         const environment = body[C.BodyFieldEnvironment] as string
+        const purpose = typeof body[C.BodyFieldPurpose] === 'string' ? body[C.BodyFieldPurpose] as string : undefined
         const publishedBy = C.PublishedByPrefix + OperatorRoleClaims.PrincipalOf(ctx.RequireSession()).email
         try
         {
-            const record = await intents.RequestEnvironment(hive.id, environment, publishedBy)
+            const record = await intents.RequestEnvironment(hive.id, environment, purpose, publishedBy)
             ctx.NoteAudit(environment)
             ctx.WriteJson(C.StatusCreated, { tenantId, hiveId: hive.id, environment, intentId: record.id })
         }

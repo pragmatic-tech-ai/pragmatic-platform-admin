@@ -80,16 +80,32 @@ export class OperatorIntentRoutes
     }
 
     /**
-     * Publishes (or dedupes to) a create-environment intent for a RUNTIME environment on the hive, for the operator /
-     * automation environment-create action. Mirrors the customer API's RequestEnvironment issuance: a hive with an open
-     * create of the same environment answers that same intent (one open for another purpose is refused
-     * ConflictingRequest). Throws IntentRefusedError on refusal; the caller maps it to a response.
+     * Publishes (or dedupes to) a create-environment intent on the hive, for the operator / automation
+     * environment-create action. `purpose` defaults to `development` (the authoring environment the graph-viewer
+     * journey needs); `runtime` is also accepted, any other value is refused Malformed. Mirrors the customer API's
+     * RequestEnvironment issuance: a hive with an open create of the same environment answers that same intent (one
+     * open for another purpose is refused ConflictingRequest). Throws IntentRefusedError on refusal; the caller maps it.
      */
-    public RequestEnvironment(hiveId: string, environment: string, publishedBy: string): Promise<IntentRecord>
+    public RequestEnvironment(hiveId: string, environment: string, purpose: string | undefined, publishedBy: string): Promise<IntentRecord>
     {
+        const resolved = OperatorIntentRoutes.ResolvePurpose(purpose)
         return this.publisher.ForHive(hiveId, async () =>
-            this.publisher.OpenCreateOf(hiveId, environment, EnvironmentPurpose.Runtime)
-            ?? await this.publisher.PublishInTurn(hiveId, new CreateEnvironment(environment, EnvironmentPurpose.Runtime, null), publishedBy))
+            this.publisher.OpenCreateOf(hiveId, environment, resolved)
+            ?? await this.publisher.PublishInTurn(hiveId, new CreateEnvironment(environment, resolved, null), publishedBy))
+    }
+
+    /** The requested environment purpose: `development` when omitted, else a known EnvironmentPurpose, else Malformed. */
+    private static ResolvePurpose(purpose: string | undefined): EnvironmentPurpose
+    {
+        if (purpose === undefined)
+        {
+            return EnvironmentPurpose.Development
+        }
+        if (!(Object.values(EnvironmentPurpose) as string[]).includes(purpose))
+        {
+            throw new IntentRefusedError(IntentRefusal.Malformed)
+        }
+        return purpose as EnvironmentPurpose
     }
 
     private async List(ctx: RequestContext): Promise<void>
