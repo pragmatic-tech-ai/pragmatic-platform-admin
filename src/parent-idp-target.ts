@@ -1,3 +1,4 @@
+import { X509Certificate } from 'node:crypto'
 import { ObjectTag } from '@pragmatic-tech-ai/pragmatic-app-host'
 import { IdpAdminClient } from './tenant-plane/index.js'
 import { ParentIdpProvisioner, type IParentIdpProvisioner } from './parent-idp-provisioner.js'
@@ -17,9 +18,12 @@ export class ParentTarget
     private static readonly TrailingSlashes = /\/+$/
     private static readonly TrailingRootDot = /\.$/
     private static readonly PemMarker = '-----BEGIN CERTIFICATE-----'
+    private static readonly CertPattern = /-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----/g
     private static readonly MaxUrlLength = 2048
     private static readonly MaxTokenLength = 4096
     private static readonly MaxCaLength = 32768
+    public static readonly CaUnreadableMessage = 'The pinned CA could not be parsed as a certificate; supply the PEM of the parent IdP\'s self-signed public root.'
+    public static readonly CaNotRootMessage = 'The pinned CA must be the parent IdP\'s self-signed public root certificate (e.g. ISRG Root X1), not the served leaf/intermediate chain, which Node\'s TLS cannot anchor.'
     public static readonly AdminUrlField = 'adminUrl'
     public static readonly PublicIssuerBaseField = 'publicIssuerBase'
     public static readonly AdminTokenField = 'adminToken'
@@ -65,6 +69,41 @@ export class ParentTarget
     public Hosts(): readonly string[]
     {
         return [ParentTarget.HostOf(this.AdminUrl), ParentTarget.HostOf(this.PublicIssuerBase)].filter((h): h is string => h !== undefined)
+    }
+
+    /**
+     * Why the pinned CA cannot serve as the parent's TLS trust anchor, or undefined when it holds at least one self-signed
+     * root. Node's `https.Agent({ ca })` trusts only a self-signed root; the IdP's SERVED chain (leaf → intermediate → a
+     * cross-signed root whose issuer is a different root — e.g. ISRG Root X2 cross-signed by X1) carries no self-signed
+     * anchor and fails the handshake with UNABLE_TO_GET_ISSUER_CERT, though curl, which walks to a system root, accepts it.
+     * So the pinned CA must be the self-signed public root (ISRG Root X1), not the served chain. Preflighted here to give a
+     * clear 400 instead of an opaque 502 at request time.
+     */
+    public CaRootIssue(): string | undefined
+    {
+        const certs = this.Ca.match(ParentTarget.CertPattern)
+        if (certs === null)
+        {
+            return ParentTarget.CaUnreadableMessage
+        }
+        for (const pem of certs)
+        {
+            let cert: X509Certificate
+            try
+            {
+                cert = new X509Certificate(pem)
+            }
+            catch
+            {
+                return ParentTarget.CaUnreadableMessage
+            }
+            // A self-signed root is its own issuer and verifies under its own public key — the one shape Node can anchor.
+            if (cert.checkIssued(cert) && cert.verify(cert.publicKey))
+            {
+                return undefined
+            }
+        }
+        return ParentTarget.CaNotRootMessage
     }
 
     /** The lower-cased hostname of a URL (a trailing root dot dropped); undefined when it does not parse. */

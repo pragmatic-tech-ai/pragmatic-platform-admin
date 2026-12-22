@@ -15,8 +15,8 @@ import { TenantRegistry } from '../tenant-registry.js'
 import { HiveRegistry } from '../hive-registry.js'
 import { PlatformDirectory } from '../platform-directory.js'
 import { OperatorRole, type IOperatorIdentity, type OperatorPrincipal, type OperatorSummary } from '../operator-identity.js'
-import { HiveOrchestratorFactory, type IEnvironmentService, type IGraphService, type ISealedSecrets, type IdpAdminClientRegistration } from '../tenant-plane/index.js'
-import { ParentTargetPolicy, type ParentTarget } from '../parent-idp-target.js'
+import { HiveOrchestratorFactory, IdpAdminError, IdpAdminTransportError, type IEnvironmentService, type IGraphService, type ISealedSecrets, type IdpAdminClientRegistration } from '../tenant-plane/index.js'
+import { ParentTargetPolicy, ParentTarget } from '../parent-idp-target.js'
 import { TenantRealmTargets, type ITenantRealmClient } from '../tenant-realm-target.js'
 import type { ParentOperatorSeed } from '../parent-idp-provisioner.js'
 import { FakeParentIdpBase } from './parent-idp-fixture.js'
@@ -63,8 +63,13 @@ class RecordingParent extends FakeParentIdpBase
 class RecordingRealmClient implements ITenantRealmClient
 {
     public readonly calls: string[] = []
+    public failWith?: Error
     public async RegisterClient(realmId: string, client: IdpAdminClientRegistration): Promise<void>
     {
+        if (this.failWith !== undefined)
+        {
+            throw this.failWith
+        }
         this.calls.push('register:' + realmId + ':' + client.clientId + ':' + client.redirectUris.join(',') + ':secret[' + client.secret.length + ']')
     }
     public async DeregisterClient(realmId: string, clientId: string): Promise<void> { this.calls.push('deregister:' + realmId + ':' + clientId) }
@@ -72,7 +77,46 @@ class RecordingRealmClient implements ITenantRealmClient
 
 class Samples
 {
-    public static readonly Pem = '-----BEGIN CERTIFICATE-----\nMIIBdummy\n-----END CERTIFICATE-----\n'
+    // A real self-signed root (CN=Test Root CA): the shape the pinned CA must be — Node's TLS can anchor it.
+    public static readonly Pem = `-----BEGIN CERTIFICATE-----
+MIIDDzCCAfegAwIBAgIUbAkB+LGm87vDpcFl+iVyKLdGAT0wDQYJKoZIhvcNAQEL
+BQAwFzEVMBMGA1UEAwwMVGVzdCBSb290IENBMB4XDTI2MTIyMjEwMDYwNFoXDTM2
+MTIxOTEwMDYwNFowFzEVMBMGA1UEAwwMVGVzdCBSb290IENBMIIBIjANBgkqhkiG
+9w0BAQEFAAOCAQ8AMIIBCgKCAQEAx/c+PmFKfz61fnD4oNZJOXJF3A2f8NxtK4Ap
+GUaVI8gF2r71SPiVVxpJJutkCzc9SlF6EGYGjgdP7/w7WIuaEp2pt4yXsh7WwBl+
+szYcZLG7d+Af+l8/Y8VYj/Vr0eES4rmoafbRtN+CsySi651kQLucgS+vofsFJZi9
+3WMmJaCsFXwO7oHPUOpeICDa3rvvtzqs6InMWS6PJuguJ1SETqSb5RGgNiEQ3i6b
+M4IFbl8XhF6Q4KpYu8YxkFEYgw+hkR+y74nFxEcqi4XjR6kXqhR6EcL/IrwZ4IQV
+4XfcoxsVNAh6IZAahhwG2yWDdHFQGFGwMc7Tn4yXelt+IgAz4QIDAQABo1MwUTAd
+BgNVHQ4EFgQUe3/xar+sJ+td1BJDDx0vT9cH8FcwHwYDVR0jBBgwFoAUe3/xar+s
+J+td1BJDDx0vT9cH8FcwDwYDVR0TAQH/BAUwAwEB/zANBgkqhkiG9w0BAQsFAAOC
+AQEAXGkUor1OcX7lRc1T/1mKmT/RtxwKwTAqSjvTDw/4IDVqt8pjn2bMSNGctfmP
+gCj4ZP2H6pSo4wEP3+34F27G7t7NE12ToECcRbV3fygDvIR3MLYcJfwXOr1oFT7a
+CNQZDs7PoqErFGw5hDZ3VeqYp0P5ArJEsLAyUCRA+ooM+7YVfuiDIao77STtI7Ag
+7ox1yqN1CqtJgXQa7AlgS9Du0rSVE9PTALiB4eArqrh3n34BLc7pXjUx0Y/ABr25
+/zoi+leG97MKf5r1ERSqzagTTPZsUeYk4trGMeKU27e+DTJvsSkYcIz6BFukSiB9
+XXCwPmQzwKhuiqqlYk94KnQLfg==
+-----END CERTIFICATE-----
+`
+    // A leaf signed by that root (issuer ≠ subject), standing in for a served chain with no self-signed anchor.
+    public static readonly LeafPem = `-----BEGIN CERTIFICATE-----
+MIICtTCCAZ0CFBymizWtCiRt2uN0tNUveUSC+APIMA0GCSqGSIb3DQEBCwUAMBcx
+FTATBgNVBAMMDFRlc3QgUm9vdCBDQTAeFw0yNjEyMjIxMDA2MDRaFw0zNjEyMTkx
+MDA2MDRaMBcxFTATBgNVBAMMDGxlYWYuZXhhbXBsZTCCASIwDQYJKoZIhvcNAQEB
+BQADggEPADCCAQoCggEBAJoZEvhDgrT/ew3gEuY6wz3ElVRD/sHGZSTGopIgOfrr
+wqJKzXmBPAw805vwfpIrO3Ct1qG+PehM5rF5kwu/mR6tgmBcp8dpPBJJv3BNrbj6
+yFwunDt/lCmkAA0nkd2CJB7JxBAusjqNnmOyuz09r+dm+KcxBEpPY+FLLRA/sDpK
+fXBOp6NJkOdVGMk0jyjj5994CY14dj65/yBF0BPSdtiLKT4toWCaMVf0pCeftW8p
+0W/0bNnJBT5+lGt530SH5xExqQgEKYZ/p+x5SnWRp0Kr6HjhLNBj4VZVDsqPjM3A
+IWRlC9idzVjEZhxpRFts2S4IQjwVgUBlnBW5yVRUZS0CAwEAATANBgkqhkiG9w0B
+AQsFAAOCAQEALi52gdb5K8zX08Kl1a+wEknoZHot7Iza26upI03hBW3KrxMd4TeJ
+1ubkHpLhAlXJDlgXRz5tj93oRXJkMuLj27pzF8/rhVCv2/Vclb18XF3llVD5/b+x
+Yijvs+329QE8+4pLjcPY4f0Uy6WWBhcUyM+TynXdkCpdrCLdkURNE3Ccn9pGM5+i
+VECt01JZj+S2EryXjBtj0ycf3mb7hw1/mfjlrG7OutHIxg1GO9BGI+vsg+k7Unwx
+ABZjuHQ++NSc/ZvrNh1/zTdgwYSdIGjMsbS3l73Xe+fgfZj780jJfIw16AJmEqRV
+yS1NJpOnhjdrbaH4OR+2gpDekSE82Cyj7w==
+-----END CERTIFICATE-----
+`
     public static readonly Token = 'tenant-realm-admin-token-xyz'
     public static readonly TenantIdpIssuer = 'https://t1-abc-idp.hives.test'
     public static readonly ProductionAdmin = 'https://100.64.0.2:9443'
@@ -201,6 +245,33 @@ describe('federated-login test-setup actions (login client, group-less principal
             const r = await Harness.Send(host, 'DELETE', '/api/tenants/t1/realm/login-clients/e2e-login-t1', { idpTarget: Samples.Target(), idpTargetCredential: Samples.Credential() })
             assert.equal(r.status, 200, r.body)
             assert.deepEqual(realmClient.calls, ['deregister:t1:e2e-login-t1'])
+        })
+
+        it('rejects a login-client register whose pinned CA is a served chain with no self-signed root (clear 400, never reaches the IdP)', async () =>
+        {
+            const r = await Harness.Send(host, 'POST', '/api/tenants/t1/realm/login-clients',
+                Samples.RegisterBody({ idpTargetCredential: { adminToken: Samples.Token, ca: Samples.LeafPem } }))
+            assert.equal(r.status, 400, r.body)
+            assert.ok(r.body.includes('self-signed public root'), r.body)
+            assert.deepEqual(realmClient.calls, [])
+        })
+
+        it('surfaces the real upstream status and code when the tenant IdP rejects the register (not a bare 502)', async () =>
+        {
+            realmClient.failWith = new IdpAdminError(401, 'invalid_token')
+            const r = await Harness.Send(host, 'POST', '/api/tenants/t1/realm/login-clients', Samples.RegisterBody())
+            assert.equal(r.status, 502, r.body)
+            const parsed = JSON.parse(r.body) as { upstreamStatus: number; upstreamCode: string }
+            assert.equal(parsed.upstreamStatus, 401)
+            assert.equal(parsed.upstreamCode, 'invalid_token')
+        })
+
+        it('surfaces the transport code when the handshake to the tenant IdP fails (e.g. a mis-supplied CA)', async () =>
+        {
+            realmClient.failWith = new IdpAdminTransportError('UNABLE_TO_GET_ISSUER_CERT')
+            const r = await Harness.Send(host, 'POST', '/api/tenants/t1/realm/login-clients', Samples.RegisterBody())
+            assert.equal(r.status, 502, r.body)
+            assert.equal((JSON.parse(r.body) as { transportCode: string }).transportCode, 'UNABLE_TO_GET_ISSUER_CERT')
         })
 
         it('refuses a bad client id (broker-*, _*, bad charset) or bad redirect URIs (400)', async () =>
