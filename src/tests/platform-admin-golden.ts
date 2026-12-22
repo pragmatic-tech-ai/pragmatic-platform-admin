@@ -32,6 +32,8 @@ export class PlatformAdminGolden
      *  off — no descriptor settings changed): no settings changed. Re-pinned at 0.1.48 for the version bump alone (adds
      *  the governed control-plane order-status read and roll failure-reason capture #47 + the executor free-disk gate and
      *  image reaper #48 — no descriptor settings changed): no settings changed. Re-pinned at 0.1.49 for the version bump
-     *  alone (the executor's fail-closed dump guard #52 — no descriptor settings changed): no settings changed. */
-    public static readonly Digest = 'sha256:933eb2a8afa150d587053c4cf8863fc9b7560e0d3c15055ba5e3b1a05890e8e5'
+     *  alone (the executor's fail-closed dump guard #52 — no descriptor settings changed): no settings changed. Re-pinned
+     *  at 0.1.50 for the version bump alone (carries the governed federated-login test-setup actions #56 — new action
+     *  routes only, no descriptor settings changed): no settings changed. */
+    public static readonly Digest = 'sha256:407ec8f542a1c49823675b20657c0202061214b449a501a0b1491c6bd366c827'
 }
