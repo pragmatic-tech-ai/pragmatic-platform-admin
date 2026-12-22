@@ -346,6 +346,7 @@ export class ControlPlaneHost
     // realm (for the "no implicit admin" assertion); deregister a tenant's broker client at the org parent (teardown hygiene).
     private static readonly TenantLoginClientsPath = '/api/tenants/:id/realm/login-clients'
     private static readonly TenantLoginClientPath = '/api/tenants/:id/realm/login-clients/:clientId'
+    private static readonly TenantRealmOwnerPasswordPath = '/api/tenants/:id/realm/owner-password'
     private static readonly TenantOrgPrincipalPath = '/api/tenants/:id/org-principal'
     private static readonly TenantOrgPrincipalItemPath = '/api/tenants/:id/org-principal/:principalId'
     private static readonly TenantBrokerClientPath = '/api/tenants/:id/broker-client'
@@ -399,6 +400,7 @@ export class ControlPlaneHost
     // temporary and teardown, so an autonomous call can only ever touch a provably-disposable test tenant — never staff.
     private static readonly ActionRealmRegisterLoginClient = 'platform.tenant-realm.register-login-client'
     private static readonly ActionRealmDeregisterLoginClient = 'platform.tenant-realm.deregister-login-client'
+    private static readonly ActionRealmResetOwnerPassword = 'platform.tenant-realm.reset-owner-password'
     private static readonly ActionOrgPrincipalSeed = 'platform.org-operators.seed-principal'
     private static readonly ActionOrgPrincipalTeardown = 'platform.org-operators.teardown-principal'
     private static readonly ActionTenantDeregisterBroker = 'platform.tenant.deregister-broker'
@@ -496,6 +498,7 @@ export class ControlPlaneHost
     private static readonly IdpTargetCredentialKey = 'idpTargetCredential'
     private static readonly RedirectUrisKey = 'redirectUris'
     private static readonly LoginClientSecretBytes = 32
+    private static readonly OwnerPasswordBytes = 24
     private static readonly MaxLoginClientIdLength = 128
     private static readonly LoginClientIdPattern = /^[A-Za-z0-9][A-Za-z0-9._-]*$/
     private static readonly BrokerClientPrefix = 'broker-'
@@ -580,6 +583,7 @@ export class ControlPlaneHost
     private static readonly TenantNotDisposableMessage = 'this action is accepted only for a tenant tagged both temporary and teardown (and not production)'
     private static readonly OrphanBrokerNotDisposableMessage = 'this action removes only an orphaned disposable test-tenant broker: the tenant id must start with the reserved test prefix (' + ControlPlaneHost.ReservedTestTenantPrefix + ')'
     private static readonly OrphanBrokerTenantLiveMessage = 'this tenant still exists; deregister its broker with platform.tenant.deregister-broker (which tag-checks the live tenant), not the orphan-cleanup action'
+    private static readonly TenantRealmOwnerNotRecordedMessage = 'this tenant records no Owner principal, so its Owner password cannot be reset'
     private static readonly OrgPrincipalFieldsMessage = 'email (valid) and displayName (non-empty) are required; password, when given, must be at least ' + ControlPlaneHost.MinOperatorPasswordLength + ' characters. The principal id is minted by the control plane.'
     private static readonly ReleaseRefreshFailedLog = 'release refresh failed: '
     private static readonly ReleaseRefreshFailedMessage = 'The release refresh failed.'
@@ -848,6 +852,12 @@ export class ControlPlaneHost
         // temporary and teardown, so an autonomous call can only ever act for a disposable test tenant, never staff.
         write(HttpMethod.Post, C.TenantLoginClientsPath, C.ActionRealmRegisterLoginClient, AutomationCeiling.Autonomous, ctx => this.HandleRegisterLoginClient(ctx), C.ParentTargetBodyBytes, [C.IdpTargetCredentialKey], tenantMutate)
         write(HttpMethod.Delete, C.TenantLoginClientPath, C.ActionRealmDeregisterLoginClient, AutomationCeiling.Autonomous, ctx => this.HandleDeregisterLoginClient(ctx), C.ParentTargetBodyBytes, [C.IdpTargetCredentialKey], tenantDelete)
+        // Reset the tenant realm's Owner (break-glass) password against the tenant's own hive IdP (the per-call target the
+        // on-hive harness supplies, masked in the preview), revealing the fresh password once (NoStore), never stored. The
+        // frontdoor holds no tenant realm admin token, so this carries the target exactly like register-login-client — and
+        // so it is the hosted-realm counterpart of platform.tenant.reset-owner-password (which resets a control-plane-managed
+        // IdP). TagGovernance(Mutate) + the DisposableTenant handler check confine it to a temporary+teardown test tenant.
+        write(HttpMethod.Post, C.TenantRealmOwnerPasswordPath, C.ActionRealmResetOwnerPassword, AutomationCeiling.Autonomous, ctx => this.HandleResetTenantRealmOwnerPassword(ctx), C.ParentTargetBodyBytes, [C.IdpTargetCredentialKey], tenantMutate)
         write(HttpMethod.Post, C.TenantOrgPrincipalPath, C.ActionOrgPrincipalSeed, AutomationCeiling.Autonomous, ctx => this.HandleSeedOrgPrincipal(ctx), undefined, [C.BodyFieldPassword], tenantMutate)
         write(HttpMethod.Delete, C.TenantOrgPrincipalItemPath, C.ActionOrgPrincipalTeardown, AutomationCeiling.Autonomous, ctx => this.HandleTeardownOrgPrincipal(ctx), undefined, undefined, tenantDelete)
         write(HttpMethod.Delete, C.TenantBrokerClientPath, C.ActionTenantDeregisterBroker, AutomationCeiling.Autonomous, ctx => this.HandleDeregisterBroker(ctx), undefined, undefined, tenantDelete)
@@ -2774,6 +2784,47 @@ export class ControlPlaneHost
         {
             await client.DeregisterClient(tenantId, clientId)
             ctx.WriteJson(C.StatusOk, { tenantId, clientId, deregistered: true })
+        })
+    }
+
+    /** POST /api/tenants/:id/realm/owner-password — set a fresh Owner (break-glass) password in the tenant's own hive realm
+     *  and reveal it once (NoStore), never stored or logged. Only for a temporary+teardown tenant (DisposableTenant), and the
+     *  per-call tenant IdP target it carries is never echoed. The Owner principal reset is the tenant record's own
+     *  ownerPrincipalId (never caller-supplied), so this can only ever reset the recorded Owner of the named tenant. The
+     *  counterpart of platform.tenant.reset-owner-password for a hosted (in-hive) realm the frontdoor holds no admin token for. */
+    private async HandleResetTenantRealmOwnerPassword(ctx: RequestContext): Promise<void>
+    {
+        const C = ControlPlaneHost
+        const body = await this.ReadJsonObject(ctx)
+        if (body === undefined)
+        {
+            return
+        }
+        const tenantId = ctx.Param(C.IdParam)
+        const tenant = this.DisposableTenant(ctx, tenantId)
+        if (tenant === undefined)
+        {
+            return
+        }
+        if (tenant.ownerPrincipalId === undefined || tenant.ownerEmail === undefined)
+        {
+            ctx.WriteJson(C.StatusConflict, { error: C.TenantRealmOwnerNotRecordedMessage })
+            return
+        }
+        const client = this.ResolveTenantRealmClient(ctx, tenantId, body)
+        if (client === undefined)
+        {
+            return
+        }
+        const ownerPrincipalId = tenant.ownerPrincipalId
+        const ownerEmail = tenant.ownerEmail
+        const ownerPassword = randomBytes(C.OwnerPasswordBytes).toString('base64url')
+        await this.WithParentIdp(ctx, async () =>
+        {
+            await client.ResetPassword(tenantId, ownerPrincipalId, ownerPassword)
+            // The fresh Owner password is revealed exactly once here; never logged or stored.
+            CacheControl.NoStore(ctx.Response)
+            ctx.WriteJson(C.StatusOk, { tenantId, ownerEmail, ownerPassword })
         })
     }
 
