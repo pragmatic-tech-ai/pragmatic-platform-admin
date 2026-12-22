@@ -45,6 +45,7 @@ import { Channel } from '@pragmatic-tech-ai/pragmatic-release-toolkit'
 import { OperatorSocketRegistry } from './operator-socket-registry.js'
 import type { HostRoutes } from './hosts/host-routes.js'
 import type { OperatorIntentRoutes } from './intents/operator-intent-routes.js'
+import { IntentRefusedError } from './intents/intent-publisher.js'
 import type { RegistryOperatorRoutes } from './registry/registry-operator-routes.js'
 import type { PlatformDirectory } from './platform-directory.js'
 import { PlacementRegistry } from './placement/placement-registry.js'
@@ -352,6 +353,7 @@ export class ControlPlaneHost
     private static readonly TenantOrgPrincipalItemPath = '/api/tenants/:id/org-principal/:principalId'
     private static readonly TenantBrokerClientPath = '/api/tenants/:id/broker-client'
     private static readonly TenantFederatePath = '/api/tenants/:id/federate'
+    private static readonly TenantEnvironmentPath = '/api/tenants/:id/environment'
     private static readonly TenantPlacementPath = '/api/tenants/:id/placement'
     private static readonly TenantLedgerRegisterPath = '/api/tenants/:id/ledger-register'
     private static readonly TenantEmailDomainsPath = '/api/tenants/:id/email-domains'
@@ -432,6 +434,7 @@ export class ControlPlaneHost
     private static readonly ActionTenantSetTags = 'platform.tenant.set-tags'
     private static readonly ActionHiveSetTags = 'platform.hive.set-tags'
     private static readonly ActionEnvironmentSetTags = 'platform.environment.set-tags'
+    private static readonly ActionEnvironmentCreate = 'platform.environment.create'
     // The ephemeral (disposable-only) create variants: Autonomous, and the handler hard-wires the new object's tags to the
     // requested disposable set (temporary/teardown, never production), so an autonomous create can only ever make a
     // throwaway object, never a production one.
@@ -624,6 +627,11 @@ export class ControlPlaneHost
     private static readonly TargetEnvRequiredMessage = 'targetEnv (non-empty string) is required'
     private static readonly DescriptionRequiredMessage = 'description (string) is required'
     private static readonly NameRequiredMessage = 'name (string) is required'
+    private static readonly EnvironmentRequiredMessage = 'environment (string) is required'
+    private static readonly NoHiveForTenantMessage = 'tenant has no enrolled hive to create an environment on'
+    private static readonly BodyFieldEnvironment = 'environment'
+    private static readonly BodyFieldPurpose = 'purpose'
+    private static readonly PublishedByPrefix = 'operator:'
     private static readonly BodyObjectMessage = 'Request body must be a JSON object'
     private static readonly BadJsonMessage = 'Request body must be valid JSON'
     private static readonly Utf8: BufferEncoding = 'utf8'
@@ -968,6 +976,17 @@ export class ControlPlaneHost
         this.options.Registry?.Register(table)
         // Environments and graphs.
         read(C.EnvironmentsPath, async ctx => ctx.WriteJson(C.StatusOk, (await this.options.Service.ListReconciled()).map(r => EnvironmentDtoMapper.ToDto(r))))
+        // Create a RUNTIME environment on a disposable test tenant's hive, by issuing a signed create-environment intent
+        // the hive applies (environment-intent-applier → runtime-postgres): the platform plane's governed counterpart of
+        // the customer API's RequestEnvironment, for autonomous disposable-tenant e2e. Code ceiling Autonomous, folded by
+        // tenantMutate — Autonomous on a temporary tenant, Supervised on production — and the DisposableTenant handler
+        // check confines it to a temporary test tenant, so an autonomous caller can only ever create one on throwaway
+        // infrastructure, never staff's. Mounted only when the intent routes are configured (a pulls-managed fleet).
+        const envIntents = this.options.Intents
+        if (envIntents !== undefined)
+        {
+            write(HttpMethod.Post, C.TenantEnvironmentPath, C.ActionEnvironmentCreate, AutomationCeiling.Autonomous, ctx => this.HandleCreateEnvironment(envIntents, ctx), undefined, undefined, tenantMutate)
+        }
         read(C.LoadedGraphPath, async ctx => ctx.WriteJson(C.StatusOk, await this.options.Graphs.GetLoaded(ctx.Param(C.EnvParam))))
         read(C.GraphsPath, async ctx => ctx.WriteJson(C.StatusOk, await this.options.Graphs.List(ctx.Param(C.EnvParam))))
         // Graph churn on an environment is TagGovernance on the environment: create/promote are Mutate, delete is Delete —
@@ -2883,6 +2902,58 @@ export class ControlPlaneHost
             }
             ctx.WriteJson(C.StatusOk, { tenantId, clientId: tenant.clientId, ...result })
         })
+    }
+
+    /**
+     * Create a RUNTIME environment on a disposable (temporary) test tenant's hive: resolve the tenant's enrolled hive
+     * and issue a signed create-environment intent the hive applies. The platform plane's governed counterpart of the
+     * customer API's RequestEnvironment. DisposableTenant(Temporary) confines it to a temporary test tenant; a repeated
+     * create of the same environment answers the same open intent, and an intent refusal maps to its wire status.
+     */
+    private async HandleCreateEnvironment(intents: OperatorIntentRoutes, ctx: RequestContext): Promise<void>
+    {
+        const C = ControlPlaneHost
+        const tenantId = ctx.Param(C.IdParam)
+        // Creating an environment (a dev env by default) is churn setup for a disposable test tenant.
+        const tenant = this.DisposableTenant(ctx, tenantId, ObjectTag.Temporary)
+        if (tenant === undefined)
+        {
+            return
+        }
+        const body = await this.ReadJsonObject(ctx)
+        if (body === undefined)
+        {
+            return
+        }
+        if (!C.NonEmpty(body[C.BodyFieldEnvironment]))
+        {
+            ctx.WriteJson(C.StatusBadRequest, { error: C.EnvironmentRequiredMessage })
+            return
+        }
+        const hive = this.options.Directory.ListHives(tenantId)[0]
+        if (hive === undefined)
+        {
+            ctx.WriteJson(C.StatusConflict, { error: C.NoHiveForTenantMessage })
+            return
+        }
+        const environment = body[C.BodyFieldEnvironment] as string
+        const purpose = typeof body[C.BodyFieldPurpose] === 'string' ? body[C.BodyFieldPurpose] as string : undefined
+        const publishedBy = C.PublishedByPrefix + OperatorRoleClaims.PrincipalOf(ctx.RequireSession()).email
+        try
+        {
+            const record = await intents.RequestEnvironment(hive.id, environment, purpose, publishedBy)
+            ctx.NoteAudit(environment)
+            ctx.WriteJson(C.StatusCreated, { tenantId, hiveId: hive.id, environment, intentId: record.id })
+        }
+        catch (error)
+        {
+            if (error instanceof IntentRefusedError)
+            {
+                ctx.WriteJson(error.Status, { error: error.message, code: error.Code })
+                return
+            }
+            throw error
+        }
     }
 
     /** POST /api/tenants/:id/org-principal — seed a federated principal into the org parent realm for a disposable tenant's
