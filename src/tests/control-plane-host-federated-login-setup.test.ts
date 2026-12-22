@@ -367,8 +367,11 @@ describe('federated-login test-setup actions (login client, group-less principal
             assert.deepEqual(parentIdp.calls, ['deregister-broker:acme:t1'])
         })
 
-        it('resets the tenant realm Owner password, revealing a fresh password once, never echoing the target credential', async () =>
+        it('resets the tenant realm Owner password, returning the real sign-in address, revealing a fresh password once, never echoing the target credential', async () =>
         {
+            // The record's ownerEmail (`owner@t2.test`) is the pre-placement placeholder; the hosted realm actually seeds the
+            // Owner at `owner@<console host>` of its sign-in host (publicIssuerBase `…/t1-abc-idp.hives.test`). The reset must
+            // return THAT address — `owner@t1-abc.hives.test` — so an autonomous driver can sign the break-glass Owner in.
             await directory.CreateTenant({ id: 't2', clientId: 'acme', displayName: 'T2', ownerEmail: 'owner@t2.test', ownerPrincipalId: 'owner', tags: Samples.TestTags })
             const r = await Harness.Send(host, 'POST', '/api/tenants/t2/realm/owner-password', { idpTarget: Samples.Target(), idpTargetCredential: Samples.Credential() })
             assert.equal(r.status, 200, r.body)
@@ -376,7 +379,7 @@ describe('federated-login test-setup actions (login client, group-less principal
             assert.ok(realmClient.calls[0]?.startsWith('reset:t2:owner:pw['), realmClient.calls[0])
             const parsed = JSON.parse(r.body) as { tenantId: string; ownerEmail: string; ownerPassword: string }
             assert.equal(parsed.tenantId, 't2')
-            assert.equal(parsed.ownerEmail, 'owner@t2.test')
+            assert.equal(parsed.ownerEmail, 'owner@t1-abc.hives.test')
             assert.ok(parsed.ownerPassword.length >= 24, 'a fresh owner password is minted and revealed once')
             assert.ok(!r.body.includes(Samples.Token), 'the admin token is never echoed')
             assert.ok(!r.body.includes(Samples.Pem.slice(0, 20)), 'the CA is never echoed')

@@ -56,6 +56,7 @@ import { HiveConsoleSpecs } from './hive-console-spec.js'
 import { ProvisioningOrchestrator, ProvisionFailedError } from './provisioning-orchestrator.js'
 import { ReservedOperatorGroupError, type IParentIdpProvisioner, type ParentOperatorSeed } from './parent-idp-provisioner.js'
 import { ParentTarget, ParentTargetPolicy, type ParentIdpTargets } from './parent-idp-target.js'
+import { HiveNames } from './hive-names/hive-names.js'
 import type { TenantRealmTargets, ITenantRealmClient } from './tenant-realm-target.js'
 import type { PlatformDeploymentRegistry } from './platform-deployment-registry.js'
 import { ReleaseRefresher } from './release/release-refresher.js'
@@ -499,6 +500,9 @@ export class ControlPlaneHost
     private static readonly RedirectUrisKey = 'redirectUris'
     private static readonly LoginClientSecretBytes = 32
     private static readonly OwnerPasswordBytes = 24
+    // A hosted engine seeds its Owner at `owner@<console host>`; the realm reset returns that address (recovered from the
+    // resolved sign-in host), never the tenant record's pre-placement placeholder, so an autonomous driver can sign in.
+    private static readonly OwnerEmailLocalPart = 'owner@'
     private static readonly MaxLoginClientIdLength = 128
     private static readonly LoginClientIdPattern = /^[A-Za-z0-9][A-Za-z0-9._-]*$/
     private static readonly BrokerClientPrefix = 'broker-'
@@ -2824,7 +2828,13 @@ export class ControlPlaneHost
             return
         }
         const ownerPrincipalId = tenant.ownerPrincipalId
-        const ownerEmail = tenant.ownerEmail
+        // The owner account the realm seeded signs in as `owner@<console host>` (the hosted engine's chart default); the
+        // tenant record's `ownerEmail` is the pre-placement placeholder and does NOT authenticate, so recover the real
+        // address from the resolved sign-in host. The target re-parse cannot fail — ResolveTenantRealmClient validated it
+        // above — and the record value is the fallback if its host is somehow unreadable.
+        const target = ParentTarget.Parse(body[C.IdpTargetKey], body[C.IdpTargetCredentialKey])
+        const idpHost = target === undefined ? undefined : ParentTarget.HostOf(target.PublicIssuerBase)
+        const ownerEmail = idpHost === undefined ? tenant.ownerEmail : C.OwnerEmailLocalPart + HiveNames.ConsoleHostOfIdpHost(idpHost)
         const ownerPassword = randomBytes(C.OwnerPasswordBytes).toString('base64url')
         await this.WithParentIdp(ctx, async () =>
         {
