@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
-import { IdpAdminError, IdpAdminTransportError, type IdpAdminClient, type IIdpService, type TenantRecord, type TenantAccountIndex, TenantOwner, type IOwnerSessionRevoker } from './tenant-plane/index.js';
+import { IdpAdminError, IdpAdminTransportError, IdpRoleMemberKind, type IdpAdminClient, type IIdpService, type TenantRecord, type TenantAccountIndex, TenantOwner, type IOwnerSessionRevoker } from './tenant-plane/index.js';
+import { TenantRoles } from './tenant-plane/tenant-auth/tenant-roles.js';
 import type { IdpConnection } from './idp-service.js';
 import { UnknownTenantError, type PlatformDirectory } from './platform-directory.js';
 import type { ObjectTag } from '@pragmatic-tech-ai/pragmatic-app-host';
@@ -163,6 +164,13 @@ export class TenantProvisioningService
             principalId: TenantProvisioningService.OwnerPrincipalId,
             displayName: input.displayName,
             password: ownerPassword
+        });
+        // Map the Owner's local account to the tenant `admin` role in the realm, so the realm issues `admin` in the Owner's
+        // token (a token-level consumer reads roles from the token, not the console's per-request owner→admin derivation).
+        // Idempotent: a mapping the realm already holds is accepted and left as it is.
+        await client.AddRoleMapping(input.id, {
+            role: TenantRoles.Admin,
+            member: { kind: IdpRoleMemberKind.Account, value: TenantProvisioningService.OwnerPrincipalId }
         });
         // Single atomic record write as the last step, so the one-time password is never lost mid-write.
         const record = await this.directory.CreateProvisionedTenant({

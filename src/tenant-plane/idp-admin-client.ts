@@ -56,6 +56,21 @@ export interface IdpAdminClientRegistration
     secret: string;
 }
 
+/** The kinds of realm role-mapping member the IdP admin API accepts. */
+export enum IdpRoleMemberKind
+{
+    Account = 'account',
+    SourceUser = 'source-user',
+    SourceGroup = 'source-group',
+}
+
+/** A realm role mapping: the realm role a member is granted. `source` is the source id for the federated kinds (omitted for `account`). */
+export interface IdpRoleMapping
+{
+    role: string;
+    member: { kind: IdpRoleMemberKind; source?: string; value: string };
+}
+
 export interface IdpAdminClientOptions
 {
     baseUrl: string;
@@ -78,6 +93,12 @@ export class IdpAdminClient
     private static readonly PasswordSuffix = '/password';
     private static readonly SourcesSuffix = '/sources/';
     private static readonly SecretsSuffix = '/secrets/';
+    private static readonly MappingsSuffix = '/role-mappings';
+    private static readonly RoleField = 'role';
+    private static readonly MemberField = 'member';
+    private static readonly KindField = 'kind';
+    private static readonly SourceField = 'source';
+    private static readonly ValueField = 'value';
     private static readonly SecretValueField = 'value';
     private static readonly PutMethod = 'PUT';
     private static readonly PostMethod = 'POST';
@@ -186,6 +207,22 @@ export class IdpAdminClient
     {
         await this.Request(IdpAdminClient.PutMethod,
             this.RealmPath(realmId) + IdpAdminClient.SecretsSuffix + encodeURIComponent(name), { [IdpAdminClient.SecretValueField]: value });
+    }
+
+    /**
+     * Grants a realm role to a member (the client side of the IdP's `POST …/role-mappings`). Idempotent: a mapping the
+     * realm already holds is accepted and left as it is. Used to map the tenant Owner's local account to the `admin` role.
+     */
+    public async AddRoleMapping(tenantId: string, mapping: IdpRoleMapping): Promise<void>
+    {
+        await this.Request(IdpAdminClient.PostMethod, this.RealmPath(tenantId) + IdpAdminClient.MappingsSuffix, {
+            [IdpAdminClient.RoleField]: mapping.role,
+            [IdpAdminClient.MemberField]: {
+                [IdpAdminClient.KindField]: mapping.member.kind,
+                [IdpAdminClient.SourceField]: mapping.member.source,
+                [IdpAdminClient.ValueField]: mapping.member.value,
+            },
+        });
     }
 
     private RealmPath(tenantId: string): string

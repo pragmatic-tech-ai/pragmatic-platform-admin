@@ -73,6 +73,7 @@ class RecordingRealmClient implements ITenantRealmClient
         this.calls.push('register:' + realmId + ':' + client.clientId + ':' + client.redirectUris.join(',') + ':secret[' + client.secret.length + ']')
     }
     public async DeregisterClient(realmId: string, clientId: string): Promise<void> { this.calls.push('deregister:' + realmId + ':' + clientId) }
+    public async ResetPassword(realmId: string, principalId: string, password: string): Promise<void> { this.calls.push('reset:' + realmId + ':' + principalId + ':pw[' + password.length + ']') }
 }
 
 class Samples
@@ -365,27 +366,69 @@ describe('federated-login test-setup actions (login client, group-less principal
             assert.equal(r.status, 200, r.body)
             assert.deepEqual(parentIdp.calls, ['deregister-broker:acme:t1'])
         })
+
+        it('resets the tenant realm Owner password, revealing a fresh password once, never echoing the target credential', async () =>
+        {
+            await directory.CreateTenant({ id: 't2', clientId: 'acme', displayName: 'T2', ownerEmail: 'owner@t2.test', ownerPrincipalId: 'owner', tags: Samples.TestTags })
+            const r = await Harness.Send(host, 'POST', '/api/tenants/t2/realm/owner-password', { idpTarget: Samples.Target(), idpTargetCredential: Samples.Credential() })
+            assert.equal(r.status, 200, r.body)
+            assert.equal(realmClient.calls.length, 1)
+            assert.ok(realmClient.calls[0]?.startsWith('reset:t2:owner:pw['), realmClient.calls[0])
+            const parsed = JSON.parse(r.body) as { tenantId: string; ownerEmail: string; ownerPassword: string }
+            assert.equal(parsed.tenantId, 't2')
+            assert.equal(parsed.ownerEmail, 'owner@t2.test')
+            assert.ok(parsed.ownerPassword.length >= 24, 'a fresh owner password is minted and revealed once')
+            assert.ok(!r.body.includes(Samples.Token), 'the admin token is never echoed')
+            assert.ok(!r.body.includes(Samples.Pem.slice(0, 20)), 'the CA is never echoed')
+        })
+
+        it('owner-password reset 409s a disposable tenant that records no Owner principal', async () =>
+        {
+            // The beforeEach tenant t1 was created with an ownerEmail but no ownerPrincipalId, so it records no Owner.
+            const r = await Harness.Send(host, 'POST', '/api/tenants/t1/realm/owner-password', { idpTarget: Samples.Target(), idpTargetCredential: Samples.Credential() })
+            assert.equal(r.status, 409, r.body)
+            assert.deepEqual(realmClient.calls, [])
+        })
+
+        it('owner-password reset refuses a malformed target or a production-parent target (400 / 403), resetting nothing', async () =>
+        {
+            await directory.CreateTenant({ id: 't2', clientId: 'acme', displayName: 'T2', ownerEmail: 'owner@t2.test', ownerPrincipalId: 'owner', tags: Samples.TestTags })
+            const noCred = { idpTarget: Samples.Target() }
+            assert.equal((await Harness.Send(host, 'POST', '/api/tenants/t2/realm/owner-password', noCred)).status, 400)
+            assert.equal((await Harness.Send(host, 'POST', '/api/tenants/t2/realm/owner-password', { idpTarget: Samples.Target({ adminUrl: Samples.ProductionAdmin }), idpTargetCredential: Samples.Credential() })).status, 403)
+            assert.deepEqual(realmClient.calls, [])
+        })
     })
 
-    describe('refuses a tenant that is not disposable, or unknown', () =>
+    describe('refuses a tenant not disposable for the action, per capability, or unknown', () =>
     {
+        // Disposable is per capability: a churn action (register / seed / reset owner password) needs `temporary`; a delete
+        // action (teardown principal / deregister broker) needs `teardown`. Production (untagged here) is never disposable.
         beforeEach(async () =>
         {
             await Start({ withRealms: true, withParent: true })
             await directory.CreateTenant({ id: 'prod', clientId: 'acme', displayName: 'P', ownerEmail: 'o@x.test' })
-            await directory.CreateTenant({ id: 'half', clientId: 'acme', displayName: 'H', ownerEmail: 'o@x.test', tags: [ObjectTag.Temporary] })
+            await directory.CreateTenant({ id: 'temp-only', clientId: 'acme', displayName: 'T', ownerEmail: 'o@x.test', tags: [ObjectTag.Temporary] })
+            await directory.CreateTenant({ id: 'tear-only', clientId: 'acme', displayName: 'D', ownerEmail: 'o@x.test', tags: [ObjectTag.Teardown] })
         })
 
-        it('register / seed / teardown / broker all 403 a non-temporary+teardown tenant and 404 an unknown one', async () =>
+        it('churn actions 403 a tenant without temporary; delete actions 403 a tenant without teardown; 404 an unknown one', async () =>
         {
-            for (const id of ['prod', 'half'])
+            // Churn needs temporary: refused for production and a teardown-only tenant.
+            for (const id of ['prod', 'tear-only'])
             {
                 assert.equal((await Harness.Send(host, 'POST', `/api/tenants/${id}/realm/login-clients`, Samples.RegisterBody())).status, 403, 'register ' + id)
                 assert.equal((await Harness.Send(host, 'POST', `/api/tenants/${id}/org-principal`, Samples.SeedBody())).status, 403, 'seed ' + id)
+                assert.equal((await Harness.Send(host, 'POST', `/api/tenants/${id}/realm/owner-password`, { idpTarget: Samples.Target(), idpTargetCredential: Samples.Credential() })).status, 403, 'reset ' + id)
+            }
+            // Delete needs teardown: refused for production and a temporary-only tenant.
+            for (const id of ['prod', 'temp-only'])
+            {
                 assert.equal((await Harness.Send(host, 'DELETE', `/api/tenants/${id}/org-principal/${id}-e2e-x`)).status, 403, 'teardown ' + id)
                 assert.equal((await Harness.Send(host, 'DELETE', `/api/tenants/${id}/broker-client`)).status, 403, 'broker ' + id)
             }
             assert.equal((await Harness.Send(host, 'POST', '/api/tenants/ghost/org-principal', Samples.SeedBody())).status, 404)
+            assert.equal((await Harness.Send(host, 'POST', '/api/tenants/ghost/realm/owner-password', { idpTarget: Samples.Target(), idpTargetCredential: Samples.Credential() })).status, 404)
             assert.deepEqual(parentIdp.calls, [])
             assert.deepEqual(realmClient.calls, [])
         })
@@ -401,7 +444,10 @@ describe('federated-login test-setup actions (login client, group-less principal
 
         it('login-client register answers 409 (no tenant-realm seam) and the org-parent actions answer 409 (no parent seam)', async () =>
         {
+            // A tenant with an Owner recorded, so owner-password reset reaches (and is refused by) the missing tenant-realm seam.
+            await directory.CreateTenant({ id: 't2', clientId: 'acme', displayName: 'T2', ownerEmail: 'owner@t2.test', ownerPrincipalId: 'owner', tags: Samples.TestTags })
             assert.equal((await Harness.Send(host, 'POST', '/api/tenants/t1/realm/login-clients', Samples.RegisterBody())).status, 409)
+            assert.equal((await Harness.Send(host, 'POST', '/api/tenants/t2/realm/owner-password', { idpTarget: Samples.Target(), idpTargetCredential: Samples.Credential() })).status, 409)
             assert.equal((await Harness.Send(host, 'POST', '/api/tenants/t1/org-principal', Samples.SeedBody())).status, 409)
             assert.equal((await Harness.Send(host, 'DELETE', '/api/tenants/t1/org-principal/t1-checkb')).status, 409)
             assert.equal((await Harness.Send(host, 'DELETE', '/api/tenants/t1/broker-client')).status, 409)
