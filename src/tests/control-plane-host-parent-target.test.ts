@@ -75,7 +75,27 @@ class RecordingParent extends FakeParentIdpBase
 
 class Samples
 {
-    public static readonly Pem = '-----BEGIN CERTIFICATE-----\nMIIBdummy\n-----END CERTIFICATE-----\n'
+    // A real self-signed root (CN=Test Root CA): the pinned CA's CaRootIssue preflight requires a self-signed anchor.
+    public static readonly Pem = `-----BEGIN CERTIFICATE-----
+MIIDDzCCAfegAwIBAgIUbAkB+LGm87vDpcFl+iVyKLdGAT0wDQYJKoZIhvcNAQEL
+BQAwFzEVMBMGA1UEAwwMVGVzdCBSb290IENBMB4XDTI2MTIyMjEwMDYwNFoXDTM2
+MTIxOTEwMDYwNFowFzEVMBMGA1UEAwwMVGVzdCBSb290IENBMIIBIjANBgkqhkiG
+9w0BAQEFAAOCAQ8AMIIBCgKCAQEAx/c+PmFKfz61fnD4oNZJOXJF3A2f8NxtK4Ap
+GUaVI8gF2r71SPiVVxpJJutkCzc9SlF6EGYGjgdP7/w7WIuaEp2pt4yXsh7WwBl+
+szYcZLG7d+Af+l8/Y8VYj/Vr0eES4rmoafbRtN+CsySi651kQLucgS+vofsFJZi9
+3WMmJaCsFXwO7oHPUOpeICDa3rvvtzqs6InMWS6PJuguJ1SETqSb5RGgNiEQ3i6b
+M4IFbl8XhF6Q4KpYu8YxkFEYgw+hkR+y74nFxEcqi4XjR6kXqhR6EcL/IrwZ4IQV
+4XfcoxsVNAh6IZAahhwG2yWDdHFQGFGwMc7Tn4yXelt+IgAz4QIDAQABo1MwUTAd
+BgNVHQ4EFgQUe3/xar+sJ+td1BJDDx0vT9cH8FcwHwYDVR0jBBgwFoAUe3/xar+s
+J+td1BJDDx0vT9cH8FcwDwYDVR0TAQH/BAUwAwEB/zANBgkqhkiG9w0BAQsFAAOC
+AQEAXGkUor1OcX7lRc1T/1mKmT/RtxwKwTAqSjvTDw/4IDVqt8pjn2bMSNGctfmP
+gCj4ZP2H6pSo4wEP3+34F27G7t7NE12ToECcRbV3fygDvIR3MLYcJfwXOr1oFT7a
+CNQZDs7PoqErFGw5hDZ3VeqYp0P5ArJEsLAyUCRA+ooM+7YVfuiDIao77STtI7Ag
+7ox1yqN1CqtJgXQa7AlgS9Du0rSVE9PTALiB4eArqrh3n34BLc7pXjUx0Y/ABr25
+/zoi+leG97MKf5r1ERSqzagTTPZsUeYk4trGMeKU27e+DTJvsSkYcIz6BFukSiB9
+XXCwPmQzwKhuiqqlYk94KnQLfg==
+-----END CERTIFICATE-----
+`
     public static readonly Token = 'throwaway-admin-token-xyz'
     public static readonly ThrowawayIssuer = 'https://parent.e2e.test'
     public static readonly ConfiguredIssuer = 'https://configured.test'
