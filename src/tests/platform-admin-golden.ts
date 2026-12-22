@@ -39,6 +39,8 @@ export class PlatformAdminGolden
      *  provision, and the per-capability disposable gate #61, plus #59/#60 — new action routes and handler-side gating
      *  only): no settings changed. Re-pinned at 0.1.52 for the version bump alone (carries the real break-glass Owner
      *  sign-in address from the hosted owner-password reset and the governed platform.tenant.federate action #62 — new
-     *  action route and handler-side logic only): no settings changed. */
-    public static readonly Digest = 'sha256:db6e6b8e0b10b816c02d704c6465dc5bba8eb194f68fc6b1e687949c01df423e'
+     *  action route and handler-side logic only): no settings changed. Re-pinned at 0.1.53 for the version bump alone
+     *  (carries the governed platform.environment.create action #64 — a new action route and handler only, no descriptor
+     *  settings changed): no settings changed. */
+    public static readonly Digest = 'sha256:1a28800b038ff4c6688b5dab6e2369e761b6b4de22096dc3d3059939e20a8e02'
 }
