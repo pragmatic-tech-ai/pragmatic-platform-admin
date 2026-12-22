@@ -2921,6 +2921,12 @@ export class ControlPlaneHost
             ctx.WriteJson(C.StatusForbidden, { error: C.IdpTargetProductionMessage })
             return undefined
         }
+        const caIssue = target.CaRootIssue()
+        if (caIssue !== undefined)
+        {
+            ctx.WriteJson(C.StatusBadRequest, { error: caIssue })
+            return undefined
+        }
         return realms.Client(target)
     }
 
@@ -3053,6 +3059,12 @@ export class ControlPlaneHost
             ctx.WriteJson(C.StatusForbidden, { error: C.ParentTargetProductionMessage })
             return undefined
         }
+        const caIssue = target.CaRootIssue()
+        if (caIssue !== undefined)
+        {
+            ctx.WriteJson(C.StatusBadRequest, { error: caIssue })
+            return undefined
+        }
         return targets.Provisioner(target)
     }
 
@@ -3072,9 +3084,18 @@ export class ControlPlaneHost
                 ctx.WriteJson(C.StatusForbidden, { error: C.ReservedOperatorGroupMessage })
                 return
             }
-            if (e instanceof IdpAdminError || e instanceof IdpAdminTransportError)
+            if (e instanceof IdpAdminError)
             {
-                ctx.WriteJson(C.StatusBadGateway, { error: C.ParentIdpFailedMessage })
+                // The upstream status and (already-sanitized) error code carry no request data or secret, so surfacing
+                // them is safe — and it distinguishes a 401 / 404 / conflict that the fixed message alone hid.
+                ctx.WriteJson(C.StatusBadGateway, { error: C.ParentIdpFailedMessage, upstreamStatus: e.Status, ...(e.Code === undefined ? {} : { upstreamCode: e.Code }) })
+                return
+            }
+            if (e instanceof IdpAdminTransportError)
+            {
+                // The Node transport code (e.g. UNABLE_TO_GET_ISSUER_CERT for a mis-supplied CA, ETIMEDOUT) names the real
+                // cause of an otherwise opaque 502.
+                ctx.WriteJson(C.StatusBadGateway, { error: C.ParentIdpFailedMessage, transportCode: e.Code })
                 return
             }
             throw e

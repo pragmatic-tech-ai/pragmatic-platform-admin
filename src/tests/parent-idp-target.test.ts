@@ -7,6 +7,45 @@ import { ParentIdpSettings } from '../parent-idp-settings.js'
 class Samples
 {
     public static readonly Pem = '-----BEGIN CERTIFICATE-----\nMIIBdummy\n-----END CERTIFICATE-----\n'
+    // A real self-signed root (CN=Test Root CA) and a leaf it signed (issuer ≠ subject), for the CA-anchor preflight.
+    public static readonly RootPem = `-----BEGIN CERTIFICATE-----
+MIIDDzCCAfegAwIBAgIUbAkB+LGm87vDpcFl+iVyKLdGAT0wDQYJKoZIhvcNAQEL
+BQAwFzEVMBMGA1UEAwwMVGVzdCBSb290IENBMB4XDTI2MTIyMjEwMDYwNFoXDTM2
+MTIxOTEwMDYwNFowFzEVMBMGA1UEAwwMVGVzdCBSb290IENBMIIBIjANBgkqhkiG
+9w0BAQEFAAOCAQ8AMIIBCgKCAQEAx/c+PmFKfz61fnD4oNZJOXJF3A2f8NxtK4Ap
+GUaVI8gF2r71SPiVVxpJJutkCzc9SlF6EGYGjgdP7/w7WIuaEp2pt4yXsh7WwBl+
+szYcZLG7d+Af+l8/Y8VYj/Vr0eES4rmoafbRtN+CsySi651kQLucgS+vofsFJZi9
+3WMmJaCsFXwO7oHPUOpeICDa3rvvtzqs6InMWS6PJuguJ1SETqSb5RGgNiEQ3i6b
+M4IFbl8XhF6Q4KpYu8YxkFEYgw+hkR+y74nFxEcqi4XjR6kXqhR6EcL/IrwZ4IQV
+4XfcoxsVNAh6IZAahhwG2yWDdHFQGFGwMc7Tn4yXelt+IgAz4QIDAQABo1MwUTAd
+BgNVHQ4EFgQUe3/xar+sJ+td1BJDDx0vT9cH8FcwHwYDVR0jBBgwFoAUe3/xar+s
+J+td1BJDDx0vT9cH8FcwDwYDVR0TAQH/BAUwAwEB/zANBgkqhkiG9w0BAQsFAAOC
+AQEAXGkUor1OcX7lRc1T/1mKmT/RtxwKwTAqSjvTDw/4IDVqt8pjn2bMSNGctfmP
+gCj4ZP2H6pSo4wEP3+34F27G7t7NE12ToECcRbV3fygDvIR3MLYcJfwXOr1oFT7a
+CNQZDs7PoqErFGw5hDZ3VeqYp0P5ArJEsLAyUCRA+ooM+7YVfuiDIao77STtI7Ag
+7ox1yqN1CqtJgXQa7AlgS9Du0rSVE9PTALiB4eArqrh3n34BLc7pXjUx0Y/ABr25
+/zoi+leG97MKf5r1ERSqzagTTPZsUeYk4trGMeKU27e+DTJvsSkYcIz6BFukSiB9
+XXCwPmQzwKhuiqqlYk94KnQLfg==
+-----END CERTIFICATE-----
+`
+    public static readonly LeafPem = `-----BEGIN CERTIFICATE-----
+MIICtTCCAZ0CFBymizWtCiRt2uN0tNUveUSC+APIMA0GCSqGSIb3DQEBCwUAMBcx
+FTATBgNVBAMMDFRlc3QgUm9vdCBDQTAeFw0yNjEyMjIxMDA2MDRaFw0zNjEyMTkx
+MDA2MDRaMBcxFTATBgNVBAMMDGxlYWYuZXhhbXBsZTCCASIwDQYJKoZIhvcNAQEB
+BQADggEPADCCAQoCggEBAJoZEvhDgrT/ew3gEuY6wz3ElVRD/sHGZSTGopIgOfrr
+wqJKzXmBPAw805vwfpIrO3Ct1qG+PehM5rF5kwu/mR6tgmBcp8dpPBJJv3BNrbj6
+yFwunDt/lCmkAA0nkd2CJB7JxBAusjqNnmOyuz09r+dm+KcxBEpPY+FLLRA/sDpK
+fXBOp6NJkOdVGMk0jyjj5994CY14dj65/yBF0BPSdtiLKT4toWCaMVf0pCeftW8p
+0W/0bNnJBT5+lGt530SH5xExqQgEKYZ/p+x5SnWRp0Kr6HjhLNBj4VZVDsqPjM3A
+IWRlC9idzVjEZhxpRFts2S4IQjwVgUBlnBW5yVRUZS0CAwEAATANBgkqhkiG9w0B
+AQsFAAOCAQEALi52gdb5K8zX08Kl1a+wEknoZHot7Iza26upI03hBW3KrxMd4TeJ
+1ubkHpLhAlXJDlgXRz5tj93oRXJkMuLj27pzF8/rhVCv2/Vclb18XF3llVD5/b+x
+Yijvs+329QE8+4pLjcPY4f0Uy6WWBhcUyM+TynXdkCpdrCLdkURNE3Ccn9pGM5+i
+VECt01JZj+S2EryXjBtj0ycf3mb7hw1/mfjlrG7OutHIxg1GO9BGI+vsg+k7Unwx
+ABZjuHQ++NSc/ZvrNh1/zTdgwYSdIGjMsbS3l73Xe+fgfZj780jJfIw16AJmEqRV
+yS1NJpOnhjdrbaH4OR+2gpDekSE82Cyj7w==
+-----END CERTIFICATE-----
+`
     public static readonly Token = 'throwaway-admin-token'
     public static readonly ThrowawayAdmin = 'https://parent.e2e.test:9443'
     public static readonly ThrowawayIssuer = 'https://parent.e2e.test/'
@@ -53,6 +92,31 @@ describe('ParentTarget.Parse', () =>
         assert.equal(ParentTarget.Parse({ adminUrl: Samples.ThrowawayAdmin, publicIssuerBase: Samples.ThrowawayIssuer }, undefined), undefined)
         assert.equal(ParentTarget.Parse(undefined, { adminToken: Samples.Token, ca: Samples.Pem }), undefined)
         assert.equal(ParentTarget.Parse([], {}), undefined)
+    })
+})
+
+describe('ParentTarget.CaRootIssue', () =>
+{
+    it('accepts a self-signed root (the one shape Node TLS can anchor)', () =>
+    {
+        assert.equal((Samples.Target({}, { ca: Samples.RootPem }) as ParentTarget).CaRootIssue(), undefined)
+    })
+
+    it('rejects a served chain with no self-signed root, pointing at the public root', () =>
+    {
+        const issue = (Samples.Target({}, { ca: Samples.LeafPem }) as ParentTarget).CaRootIssue()
+        assert.ok(issue !== undefined && issue.includes('self-signed public root'), issue)
+    })
+
+    it('accepts a bundle that includes the self-signed root alongside the chain', () =>
+    {
+        assert.equal((Samples.Target({}, { ca: Samples.LeafPem + Samples.RootPem }) as ParentTarget).CaRootIssue(), undefined)
+    })
+
+    it('reports an unreadable CA when the PEM is not a parseable certificate', () =>
+    {
+        const issue = (Samples.Target({}, { ca: Samples.Pem }) as ParentTarget).CaRootIssue()
+        assert.ok(issue !== undefined && issue.includes('could not be parsed'), issue)
     })
 })
 
