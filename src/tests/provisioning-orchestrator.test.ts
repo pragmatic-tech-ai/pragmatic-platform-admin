@@ -526,3 +526,57 @@ test('a client at its tenant or hive limit, or without a statement, is refused n
         assert.equal(f.provisioning.Calls.length, 0)
         }
 })
+
+test('FederateTenant federates an unfederated hosted tenant against the configured seam, recording the link and returning it without the secret', async () =>
+{
+    const broker = new FakeBroker()
+    const f = await OrchestratorFixture.Create(broker)
+    await f.directory.CreateTenant({ id: 't1', clientId: 'c1', displayName: 'Existing' })
+    const result = await f.orchestrator.FederateTenant('t1')
+    assert.ok(result !== undefined)
+    assert.equal(result.alreadyFederated, false)
+    assert.equal(result.parentIssuer, FakeBroker.Issuer)
+    assert.equal(result.parentRealm, 'org-c1')
+    assert.equal(result.brokerClientId, 'broker-t1')
+    assert.deepEqual(result.operatorGroups, [FakeBroker.Group, FakeBroker.TenantGroupPrefix + 't1'])
+    // The configured seam was used: the org realm ensured with the client's display name, the broker client registered.
+    assert.deepEqual(broker.ensured, [{ clientId: 'c1', displayName: 'Existing' }])
+    assert.deepEqual(broker.registered, ['t1'])
+    // The link is recorded on the tenant; the broker secret is sealed into the store and never rides back on the result.
+    const tenant = f.directory.GetTenant('t1')
+    assert.equal(tenant?.brokerClientId, 'broker-t1')
+    assert.equal(tenant?.parentIssuer, FakeBroker.Issuer)
+    assert.deepEqual(tenant?.operatorGroups, [FakeBroker.Group, FakeBroker.TenantGroupPrefix + 't1'])
+    assert.equal(f.credentials?.entries.get(ProvisioningOrchestrator.BrokerSecretRefOf('t1'))?.toString('utf8'), FakeBroker.Secret)
+    assert.ok(!JSON.stringify(result).includes(FakeBroker.Secret), 'the broker secret never surfaces on the federation result')
+})
+
+test('FederateTenant is idempotent: an already-federated tenant keeps its link and is not re-registered', async () =>
+{
+    const broker = new FakeBroker()
+    const f = await OrchestratorFixture.Create(broker)
+    await f.directory.CreateTenant({ id: 't1', clientId: 'c1', displayName: 'Existing' })
+    await f.orchestrator.FederateTenant('t1')
+    const again = await f.orchestrator.FederateTenant('t1')
+    assert.ok(again !== undefined)
+    assert.equal(again.alreadyFederated, true)
+    assert.equal(again.brokerClientId, 'broker-t1')
+    assert.equal(again.parentRealm, 'org-c1')
+    assert.equal(broker.registered.length, 1, 'the broker client is registered exactly once across re-runs')
+    assert.equal(broker.ensured.length, 1, 'the org realm is ensured exactly once across re-runs')
+})
+
+test('FederateTenant returns undefined when no parent seam is configured, writing nothing', async () =>
+{
+    const f = await OrchestratorFixture.Create()
+    await f.directory.CreateTenant({ id: 't1', clientId: 'c1', displayName: 'Existing' })
+    const result = await f.orchestrator.FederateTenant('t1')
+    assert.equal(result, undefined)
+    assert.equal(f.directory.GetTenant('t1')?.brokerClientId, undefined)
+})
+
+test('FederateTenant rejects an unknown tenant', async () =>
+{
+    const f = await OrchestratorFixture.Create(new FakeBroker())
+    await assert.rejects(() => f.orchestrator.FederateTenant('ghost'), (e: unknown) => e instanceof UnknownTenantError)
+})
