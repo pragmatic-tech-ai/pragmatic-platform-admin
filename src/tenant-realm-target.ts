@@ -23,8 +23,9 @@ export interface ITenantRealmClient
  * Two safety invariants, the same as the per-call parent target:
  *  1. a target is barred from a production parent host (`Policy.IsProduction`), so this can never write into the
  *     production parent realm;
- *  2. the action is accepted only for a `temporary`+`teardown` tenant — the handler checks the tenant's tags
- *     (`ParentTargetPolicy.AllowsTags`) and the gate folds the same tags into the ceiling.
+ *  2. the action is accepted only for a disposable tenant, per capability — a churn action (register a login client)
+ *     needs `temporary`, a delete action (deregister one) needs `teardown`, and never `production`. The handler checks the
+ *     tenant's tags (`ParentTargetPolicy.AllowsTag`) and the gate folds the same tags into the ceiling.
  * The realm a login client is registered in is the tenant realm, whose id equals the tenant id.
  */
 export class TenantRealmTargets

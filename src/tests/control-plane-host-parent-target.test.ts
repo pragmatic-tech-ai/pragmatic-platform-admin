@@ -234,9 +234,9 @@ describe('per-call parent target on provision.run and org-operators.seed/.teardo
             assert.ok(!r.body.includes('minted-secret'), 'the broker secret is never echoed')
         })
 
-        it('refuses (403, nothing created) for a tenant that is untagged, only temporary, only teardown, or production', async () =>
+        it('refuses (403, nothing created) for a tenant untagged, teardown-only, or production — a per-call parent target is churn (needs temporary)', async () =>
         {
-            for (const tags of [undefined, ['temporary'], ['teardown'], ['production']])
+            for (const tags of [undefined, ['teardown'], ['production']])
             {
                 const r = await Harness.Send(host, 'POST', '/api/provision', Samples.ProvisionBody(tags))
                 assert.equal(r.status, 403, JSON.stringify(tags) + ' ' + r.body)
@@ -248,6 +248,15 @@ describe('per-call parent target on provision.run and org-operators.seed/.teardo
             assert.equal(directory.GetTenant('t1'), undefined)
             assert.deepEqual(supplied.calls, [])
             assert.deepEqual(built, [], 'no provisioner is built for a refused target')
+        })
+
+        it('permits a per-call parent target for a temporary-only tenant (churn), provisioning against the supplied parent', async () =>
+        {
+            const r = await Harness.Send(host, 'POST', '/api/provision', Samples.ProvisionBody(['temporary']))
+            assert.equal(r.status, 201, r.body)
+            assert.deepEqual(directory.GetTenant('t1')?.tags, ['temporary'])
+            assert.equal(built.length, 1, 'the supplied parent is built')
+            assert.deepEqual(configured.calls, [], 'the configured (production) parent is untouched')
         })
 
         it('refuses (400) a target on an existing tenant: the override only ever provisions a new throwaway tenant', async () =>
@@ -361,15 +370,21 @@ describe('per-call parent target on provision.run and org-operators.seed/.teardo
             assert.deepEqual(configured.calls, [])
         })
 
-        it('refuses (403) a tenant that is not both temporary and teardown, or that belongs to another client', async () =>
+        it('refuses (403) per capability — seed needs temporary, teardown needs teardown — or a tenant of another client', async () =>
         {
             await directory.CreateTenant({ id: 'prod', clientId: 'acme', displayName: 'P', ownerEmail: 'o@x.test' })
-            await directory.CreateTenant({ id: 'half', clientId: 'acme', displayName: 'H', ownerEmail: 'o@x.test', tags: [ObjectTag.Temporary] })
+            await directory.CreateTenant({ id: 'temp-only', clientId: 'acme', displayName: 'T', ownerEmail: 'o@x.test', tags: [ObjectTag.Temporary] })
+            await directory.CreateTenant({ id: 'tear-only', clientId: 'acme', displayName: 'D', ownerEmail: 'o@x.test', tags: [ObjectTag.Teardown] })
             await directory.CreateTenant({ id: 'foreign', clientId: 'other', displayName: 'F', ownerEmail: 'o@x.test', tags: Samples.TestTags })
-            for (const tenantId of ['prod', 'half', 'foreign'])
+            // Seed is churn: refused without temporary (teardown-only, production), and for a tenant of another client.
+            for (const tenantId of ['prod', 'tear-only', 'foreign'])
             {
-                assert.equal((await Harness.Send(host, 'POST', '/api/orgs/acme/operators', Samples.SeedBody({ tenantId }))).status, 403, tenantId)
-                assert.equal((await Harness.Send(host, 'POST', '/api/orgs/acme/operators/teardown', Samples.TeardownBody({ tenantId }))).status, 403, tenantId)
+                assert.equal((await Harness.Send(host, 'POST', '/api/orgs/acme/operators', Samples.SeedBody({ tenantId }))).status, 403, 'seed ' + tenantId)
+            }
+            // Teardown is a delete: refused without teardown (temporary-only, production), and for a tenant of another client.
+            for (const tenantId of ['prod', 'temp-only', 'foreign'])
+            {
+                assert.equal((await Harness.Send(host, 'POST', '/api/orgs/acme/operators/teardown', Samples.TeardownBody({ tenantId }))).status, 403, 'teardown ' + tenantId)
             }
             assert.deepEqual(supplied.calls, [])
             assert.deepEqual(built, [])

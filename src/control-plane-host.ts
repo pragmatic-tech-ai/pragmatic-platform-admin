@@ -570,7 +570,6 @@ export class ControlPlaneHost
     private static readonly ParentTargetInvalidMessage = 'parentTarget (adminUrl and publicIssuerBase, https URLs without credentials, query or fragment) and parentTargetCredential (adminToken, and ca as a PEM certificate) must be given together'
     private static readonly ParentTargetNewTenantMessage = 'a per-call parent target applies only to a new tenant (tenant.existing must not be true)'
     private static readonly ParentTargetTenantIdMessage = 'tenantId (non-empty string) is required with a per-call parent target'
-    private static readonly ParentTargetTagsMessage = 'a per-call parent target is accepted only for a tenant tagged both temporary and teardown (and not production)'
     private static readonly ParentTargetProductionMessage = 'a per-call parent target cannot name the production parent IdP'
     private static readonly ParentIdpFailedMessage = 'The federated-parent IdP rejected or could not complete the request.'
     private static readonly OrgOperatorSeedFieldsMessage = 'email (valid), principalId (non-empty), displayName (non-empty) and group (a /-rooted path) are required; password, when given, must be at least ' + ControlPlaneHost.MinOperatorPasswordLength + ' characters'
@@ -580,7 +579,8 @@ export class ControlPlaneHost
     private static readonly LoginClientFieldsMessage = 'clientId (a safe id, not broker-* and not _*) and redirectUris (1-' + ControlPlaneHost.MaxRedirectUris + ' https or loopback URLs, no fragment) are required'
     private static readonly IdpTargetInvalidMessage = 'idpTarget (adminUrl and publicIssuerBase, https URLs without credentials, query or fragment) and idpTargetCredential (adminToken, and ca as a PEM certificate) must be given together'
     private static readonly IdpTargetProductionMessage = 'a tenant-realm target cannot name the production parent IdP'
-    private static readonly TenantNotDisposableMessage = 'this action is accepted only for a tenant tagged both temporary and teardown (and not production)'
+    private static readonly ChurnNotDisposableMessage = 'this action is accepted only for a disposable tenant tagged temporary (and not production)'
+    private static readonly DeleteNotDisposableMessage = 'this action is accepted only for a disposable tenant tagged teardown (and not production)'
     private static readonly OrphanBrokerNotDisposableMessage = 'this action removes only an orphaned disposable test-tenant broker: the tenant id must start with the reserved test prefix (' + ControlPlaneHost.ReservedTestTenantPrefix + ')'
     private static readonly OrphanBrokerTenantLiveMessage = 'this tenant still exists; deregister its broker with platform.tenant.deregister-broker (which tag-checks the live tenant), not the orphan-cleanup action'
     private static readonly TenantRealmOwnerNotRecordedMessage = 'this tenant records no Owner principal, so its Owner password cannot be reset'
@@ -2609,8 +2609,9 @@ export class ControlPlaneHost
         {
             return
         }
-        // A per-call parent target: only for a NEW tenant born temporary+teardown by this very request, so it can only ever
-        // provision a throwaway tenant against the supplied parent, never attach to an existing (possibly production) one.
+        // A per-call parent target: only for a NEW tenant this very request borns (a create is churn, so it needs a
+        // `temporary` tag), so it can only ever provision a throwaway tenant against the supplied parent, never attach to an
+        // existing (possibly production) one.
         let parentIdp: IParentIdpProvisioner | undefined
         if (C.ParentTargetRequested(body))
         {
@@ -2619,7 +2620,7 @@ export class ControlPlaneHost
                 ctx.WriteJson(C.StatusBadRequest, { error: C.ParentTargetNewTenantMessage })
                 return
             }
-            parentIdp = this.ResolveParentTarget(ctx, body, bornTags)
+            parentIdp = this.ResolveParentTarget(ctx, body, bornTags, ObjectTag.Temporary)
             if (parentIdp === undefined)
             {
                 return
@@ -2671,7 +2672,8 @@ export class ControlPlaneHost
             ctx.WriteJson(C.StatusBadRequest, { error: C.OrgOperatorSeedFieldsMessage })
             return
         }
-        const parentIdp = this.OrgOperatorParentIdp(ctx, body, clientId)
+        // Seeding an operator is churn: a temporary tenant.
+        const parentIdp = this.OrgOperatorParentIdp(ctx, body, clientId, ObjectTag.Temporary)
         if (parentIdp === undefined)
         {
             return
@@ -2709,7 +2711,8 @@ export class ControlPlaneHost
             ctx.WriteJson(C.StatusBadRequest, { error: C.OrgOperatorTeardownFieldsMessage })
             return
         }
-        const parentIdp = this.OrgOperatorParentIdp(ctx, body, clientId)
+        // Tearing operators down is a delete: a teardown tenant.
+        const parentIdp = this.OrgOperatorParentIdp(ctx, body, clientId, ObjectTag.Teardown)
         if (parentIdp === undefined)
         {
             return
@@ -2731,7 +2734,7 @@ export class ControlPlaneHost
     /** POST /api/tenants/:id/realm/login-clients — register a confidential OIDC login client in the tenant's realm (for the
      *  federated-login e2e harness to drive the auth-code flow). The control plane mints the secret and reveals it once; the
      *  per-call tenant IdP target (the on-hive harness supplies the tenant hive IdP's `/_admin` URL, realm admin token and
-     *  CA) is masked in the preview. Only for a temporary+teardown tenant. */
+     *  CA) is masked in the preview. Only for a disposable tenant tagged `temporary` (registering a client is churn). */
     private async HandleRegisterLoginClient(ctx: RequestContext): Promise<void>
     {
         const C = ControlPlaneHost
@@ -2748,7 +2751,8 @@ export class ControlPlaneHost
             ctx.WriteJson(C.StatusBadRequest, { error: C.LoginClientFieldsMessage })
             return
         }
-        const client = this.ResolveTenantRealmClient(ctx, tenantId, body)
+        // Registering a login client is churn: a temporary tenant.
+        const client = this.ResolveTenantRealmClient(ctx, tenantId, body, ObjectTag.Temporary)
         if (client === undefined)
         {
             return
@@ -2775,7 +2779,8 @@ export class ControlPlaneHost
         }
         const tenantId = ctx.Param(C.IdParam)
         const clientId = ctx.Param(C.ClientIdParam)
-        const client = this.ResolveTenantRealmClient(ctx, tenantId, body)
+        // Deregistering a login client is a delete: a teardown tenant.
+        const client = this.ResolveTenantRealmClient(ctx, tenantId, body, ObjectTag.Teardown)
         if (client === undefined)
         {
             return
@@ -2788,7 +2793,8 @@ export class ControlPlaneHost
     }
 
     /** POST /api/tenants/:id/realm/owner-password — set a fresh Owner (break-glass) password in the tenant's own hive realm
-     *  and reveal it once (NoStore), never stored or logged. Only for a temporary+teardown tenant (DisposableTenant), and the
+     *  and reveal it once (NoStore), never stored or logged. Only for a disposable tenant tagged `temporary` (resetting the
+     *  owner password is churn; DisposableTenant), and the
      *  per-call tenant IdP target it carries is never echoed. The Owner principal reset is the tenant record's own
      *  ownerPrincipalId (never caller-supplied), so this can only ever reset the recorded Owner of the named tenant. The
      *  counterpart of platform.tenant.reset-owner-password for a hosted (in-hive) realm the frontdoor holds no admin token for. */
@@ -2801,7 +2807,8 @@ export class ControlPlaneHost
             return
         }
         const tenantId = ctx.Param(C.IdParam)
-        const tenant = this.DisposableTenant(ctx, tenantId)
+        // Resetting the owner password is churn: a temporary tenant.
+        const tenant = this.DisposableTenant(ctx, tenantId, ObjectTag.Temporary)
         if (tenant === undefined)
         {
             return
@@ -2811,7 +2818,7 @@ export class ControlPlaneHost
             ctx.WriteJson(C.StatusConflict, { error: C.TenantRealmOwnerNotRecordedMessage })
             return
         }
-        const client = this.ResolveTenantRealmClient(ctx, tenantId, body)
+        const client = this.ResolveTenantRealmClient(ctx, tenantId, body, ObjectTag.Temporary)
         if (client === undefined)
         {
             return
@@ -2828,8 +2835,8 @@ export class ControlPlaneHost
         })
     }
 
-    /** POST /api/tenants/:id/org-principal — seed a federated principal into the org parent realm for a temporary+teardown
-     *  tenant's run. By default group-less, so no tenant realm maps it and deny-by-default leaves it with no admin anywhere
+    /** POST /api/tenants/:id/org-principal — seed a federated principal into the org parent realm for a disposable tenant's
+     *  run (tagged `temporary`; seeding a principal is churn). By default group-less, so no tenant realm maps it and deny-by-default leaves it with no admin anywhere
      *  (the "no implicit admin" assertion). With `operator: true` it is also added to THIS tenant's own per-tenant admin
      *  group (PerTenantGroupOf — server-derived, never caller-supplied), the group only this tenant's realm maps to `admin`,
      *  so the operator is admin on this disposable tenant alone (the federated-operator + isolation assertions). The
@@ -2845,7 +2852,8 @@ export class ControlPlaneHost
             return
         }
         const tenantId = ctx.Param(C.IdParam)
-        const tenant = this.DisposableTenant(ctx, tenantId)
+        // Seeding a principal is churn: a temporary tenant.
+        const tenant = this.DisposableTenant(ctx, tenantId, ObjectTag.Temporary)
         if (tenant === undefined)
         {
             return
@@ -2897,7 +2905,8 @@ export class ControlPlaneHost
         const C = ControlPlaneHost
         const tenantId = ctx.Param(C.IdParam)
         const principalId = ctx.Param(C.PrincipalIdParam)
-        const tenant = this.DisposableTenant(ctx, tenantId)
+        // Tearing a principal down is a delete: a teardown tenant.
+        const tenant = this.DisposableTenant(ctx, tenantId, ObjectTag.Teardown)
         if (tenant === undefined)
         {
             return
@@ -2926,12 +2935,13 @@ export class ControlPlaneHost
 
     /** DELETE /api/tenants/:id/broker-client — deregister the tenant's broker client at its org parent realm (teardown
      *  hygiene: run before deleting a federated test tenant so no broker client is left orphaned). Only for a
-     *  temporary+teardown tenant; a production tenant's broker client is never removed autonomously. Idempotent. */
+     *  disposable tenant tagged `teardown` (deregistering a broker is a delete); a production tenant's broker client is never removed autonomously. Idempotent. */
     private async HandleDeregisterBroker(ctx: RequestContext): Promise<void>
     {
         const C = ControlPlaneHost
         const tenantId = ctx.Param(C.IdParam)
-        const tenant = this.DisposableTenant(ctx, tenantId)
+        // Deregistering a broker is a delete: a teardown tenant.
+        const tenant = this.DisposableTenant(ctx, tenantId, ObjectTag.Teardown)
         if (tenant === undefined)
         {
             return
@@ -2998,9 +3008,18 @@ export class ControlPlaneHost
     }
 
     /** The tenant named by a tenant-keyed federated-login action, or undefined with the error response written: 404 for an
-     *  unknown tenant, 403 when it is not both temporary and teardown (so these actions can only ever act for a disposable
-     *  test tenant). The gate already folds the same tags into the ceiling; this is the load-bearing handler-side check. */
-    private DisposableTenant(ctx: RequestContext, tenantId: string): TenantRecord | undefined
+     *  unknown tenant, 403 when its tags do not make it disposable for `required` (temporary for a churn action, teardown
+     *  for a delete action; never production), so these actions can only ever act for a disposable test tenant. The gate
+     *  already folds the same tags into the ceiling; this is the load-bearing handler-side check. */
+    /** The 403 reason a tenant's tags did not make it disposable for `required`: teardown (a delete action) or temporary
+     *  (a churn action). */
+    private static NotDisposableMessageFor(required: ObjectTag): string
+    {
+        const C = ControlPlaneHost
+        return required === ObjectTag.Teardown ? C.DeleteNotDisposableMessage : C.ChurnNotDisposableMessage
+    }
+
+    private DisposableTenant(ctx: RequestContext, tenantId: string, required: ObjectTag): TenantRecord | undefined
     {
         const C = ControlPlaneHost
         const tenant = this.options.Directory.GetTenant(tenantId)
@@ -3009,9 +3028,9 @@ export class ControlPlaneHost
             ctx.WriteJson(C.StatusNotFound, { error: C.NotFoundMessage })
             return undefined
         }
-        if (!ParentTargetPolicy.AllowsTags(tenant.tags))
+        if (!ParentTargetPolicy.AllowsTag(tenant.tags, required))
         {
-            ctx.WriteJson(C.StatusForbidden, { error: C.TenantNotDisposableMessage })
+            ctx.WriteJson(C.StatusForbidden, { error: C.NotDisposableMessageFor(required) })
             return undefined
         }
         return tenant
@@ -3019,9 +3038,9 @@ export class ControlPlaneHost
 
     /** The tenant-realm admin client for a request's per-call tenant IdP target, or undefined with the error response
      *  written: 404 for an unknown tenant, 409 when the tenant-realm seam is off, 400 for a malformed target, 403 when the
-     *  tenant is not temporary+teardown or the target names the production parent. The target and its credential never
-     *  appear in a response. */
-    private ResolveTenantRealmClient(ctx: RequestContext, tenantId: string, body: Record<string, unknown>): ITenantRealmClient | undefined
+     *  tenant's tags do not make it disposable for `required` (temporary for a churn action, teardown for a delete action)
+     *  or the target names the production parent. The target and its credential never appear in a response. */
+    private ResolveTenantRealmClient(ctx: RequestContext, tenantId: string, body: Record<string, unknown>, required: ObjectTag): ITenantRealmClient | undefined
     {
         const C = ControlPlaneHost
         const tenant = this.options.Directory.GetTenant(tenantId)
@@ -3042,9 +3061,9 @@ export class ControlPlaneHost
             ctx.WriteJson(C.StatusBadRequest, { error: C.IdpTargetInvalidMessage })
             return undefined
         }
-        if (!ParentTargetPolicy.AllowsTags(tenant.tags))
+        if (!ParentTargetPolicy.AllowsTag(tenant.tags, required))
         {
-            ctx.WriteJson(C.StatusForbidden, { error: C.TenantNotDisposableMessage })
+            ctx.WriteJson(C.StatusForbidden, { error: C.NotDisposableMessageFor(required) })
             return undefined
         }
         if (realms.Policy.IsProduction(target))
@@ -3122,11 +3141,12 @@ export class ControlPlaneHost
 
     /**
      * The parent IdP an org-operator action (seed / teardown) acts on. With a per-call parent target in the body, the
-     * supplied parent — for the tenant named by `tenantId`, which must belong to this client and be temporary+teardown
-     * tagged (so the override can only ever manage a throwaway tenant's operators); otherwise the control plane's own
-     * configured parent (409 when that seam is off). undefined when an error response has been written.
+     * supplied parent — for the tenant named by `tenantId`, which must belong to this client and be disposable for the
+     * action's capability (`required`: `temporary` for seed, `teardown` for teardown; never `production`), so the override
+     * can only ever manage a throwaway tenant's operators; otherwise the control plane's own configured parent (409 when
+     * that seam is off). undefined when an error response has been written.
      */
-    private OrgOperatorParentIdp(ctx: RequestContext, body: Record<string, unknown>, clientId: string): IParentIdpProvisioner | undefined
+    private OrgOperatorParentIdp(ctx: RequestContext, body: Record<string, unknown>, clientId: string, required: ObjectTag): IParentIdpProvisioner | undefined
     {
         const C = ControlPlaneHost
         if (!C.ParentTargetRequested(body))
@@ -3151,7 +3171,7 @@ export class ControlPlaneHost
         // A tenant of another client is refused with the same answer as an untagged one: the override reaches only this
         // client's own throwaway tenant.
         const tags = tenant.clientId === clientId ? tenant.tags : undefined
-        return this.ResolveParentTarget(ctx, body, tags)
+        return this.ResolveParentTarget(ctx, body, tags, required)
     }
 
     /** Whether a request body carries a per-call parent target (either part): the request is then handled as an override. */
@@ -3162,10 +3182,11 @@ export class ControlPlaneHost
 
     /**
      * The provisioner for a request's per-call parent target, or undefined with the error response written: 409 when the
-     * control plane has no targets seam, 400 for a malformed target, 403 when the tenant (its `tags`) is not both temporary
-     * and teardown, or when the target names the production parent. The target and its credential never appear in a response.
+     * control plane has no targets seam, 400 for a malformed target, 403 when the tenant (its `tags`) is not disposable for
+     * churn (a per-call parent target only ever borns a new tenant, so it needs `temporary`, never `production`), or when
+     * the target names the production parent. The target and its credential never appear in a response.
      */
-    private ResolveParentTarget(ctx: RequestContext, body: Record<string, unknown>, tags: readonly ObjectTag[] | undefined): IParentIdpProvisioner | undefined
+    private ResolveParentTarget(ctx: RequestContext, body: Record<string, unknown>, tags: readonly ObjectTag[] | undefined, required: ObjectTag): IParentIdpProvisioner | undefined
     {
         const C = ControlPlaneHost
         const targets = this.options.ParentTargets
@@ -3180,9 +3201,9 @@ export class ControlPlaneHost
             ctx.WriteJson(C.StatusBadRequest, { error: C.ParentTargetInvalidMessage })
             return undefined
         }
-        if (!ParentTargetPolicy.AllowsTags(tags))
+        if (!ParentTargetPolicy.AllowsTag(tags, required))
         {
-            ctx.WriteJson(C.StatusForbidden, { error: C.ParentTargetTagsMessage })
+            ctx.WriteJson(C.StatusForbidden, { error: C.NotDisposableMessageFor(required) })
             return undefined
         }
         if (targets.Policy.IsProduction(target))

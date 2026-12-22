@@ -124,16 +124,22 @@ describe('ParentTargetPolicy', () =>
 {
     const policy = new ParentTargetPolicy([Samples.ProductionAdmin, Samples.ProductionIssuer])
 
-    it('permits only a tenant tagged both temporary and teardown, never production', () =>
+    it('permits a churn action (temporary) and a delete action (teardown) per capability, never on production', () =>
     {
-        assert.equal(ParentTargetPolicy.AllowsTags([ObjectTag.Temporary, ObjectTag.Teardown]), true)
-        assert.equal(ParentTargetPolicy.AllowsTags([ObjectTag.Teardown, ObjectTag.Temporary]), true)
-        assert.equal(ParentTargetPolicy.AllowsTags([ObjectTag.Temporary]), false)
-        assert.equal(ParentTargetPolicy.AllowsTags([ObjectTag.Teardown]), false)
-        assert.equal(ParentTargetPolicy.AllowsTags([ObjectTag.Production]), false)
-        assert.equal(ParentTargetPolicy.AllowsTags([ObjectTag.Production, ObjectTag.Temporary, ObjectTag.Teardown]), false)
-        assert.equal(ParentTargetPolicy.AllowsTags([]), false)
-        assert.equal(ParentTargetPolicy.AllowsTags(undefined), false)
+        // Churn needs temporary.
+        assert.equal(ParentTargetPolicy.AllowsTag([ObjectTag.Temporary], ObjectTag.Temporary), true)
+        assert.equal(ParentTargetPolicy.AllowsTag([ObjectTag.Temporary, ObjectTag.Teardown], ObjectTag.Temporary), true)
+        assert.equal(ParentTargetPolicy.AllowsTag([ObjectTag.Teardown], ObjectTag.Temporary), false)
+        // Delete needs teardown.
+        assert.equal(ParentTargetPolicy.AllowsTag([ObjectTag.Teardown], ObjectTag.Teardown), true)
+        assert.equal(ParentTargetPolicy.AllowsTag([ObjectTag.Temporary, ObjectTag.Teardown], ObjectTag.Teardown), true)
+        assert.equal(ParentTargetPolicy.AllowsTag([ObjectTag.Temporary], ObjectTag.Teardown), false)
+        // Production is never disposable, whatever else it carries, for either capability.
+        assert.equal(ParentTargetPolicy.AllowsTag([ObjectTag.Production, ObjectTag.Temporary, ObjectTag.Teardown], ObjectTag.Temporary), false)
+        assert.equal(ParentTargetPolicy.AllowsTag([ObjectTag.Production, ObjectTag.Temporary, ObjectTag.Teardown], ObjectTag.Teardown), false)
+        assert.equal(ParentTargetPolicy.AllowsTag([ObjectTag.Production], ObjectTag.Temporary), false)
+        assert.equal(ParentTargetPolicy.AllowsTag([], ObjectTag.Temporary), false)
+        assert.equal(ParentTargetPolicy.AllowsTag(undefined, ObjectTag.Teardown), false)
     })
 
     it('bars a target on the production admin host or the production issuer host (any port, path or case)', () =>

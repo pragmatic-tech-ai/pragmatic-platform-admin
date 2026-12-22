@@ -146,9 +146,11 @@ export class ParentTarget
 
 /**
  * Whether a per-call parent target may be used (the load-bearing safety invariants of the override):
- *  1. it is accepted ONLY for a tenant tagged both `temporary` and `teardown` and not `production` (`AllowsTags`), so the
- *     override can only ever act for a throwaway tenant — a production or untagged tenant always uses the control plane's
- *     own configured parent;
+ *  1. it is accepted ONLY for a disposable tenant, and the required disposability is per capability (`AllowsTag`): a churn
+ *     action (register a login client, seed a principal, reset the owner password, born a tenant) needs `temporary`; a
+ *     delete action (deregister a broker or login client, tear a principal down) needs `teardown`. A `production` tenant is
+ *     never disposable, whatever else it carries. So the override can only ever act for a throwaway tenant — a production
+ *     or untagged tenant always uses the control plane's own configured parent;
  *  2. it is barred from the production parent (`IsProduction`): a target whose admin URL OR issuer base is on a host the
  *     control plane's configuration, or the built-in default, names as the production parent is refused, so the override
  *     can never be used to write into prod.
@@ -164,10 +166,11 @@ export class ParentTargetPolicy
         this.productionHosts = new Set(productionUrls.map(url => ParentTarget.HostOf(url)).filter((h): h is string => h !== undefined))
     }
 
-    /** Whether the tenant's tags permit a supplied parent: both `temporary` and `teardown`, and never `production`. */
-    public static AllowsTags(tags: readonly ObjectTag[] | undefined): boolean
+    /** Whether the tenant's tags make it disposable for an action needing `required` — `temporary` for a churn/mutate
+     *  action, `teardown` for a delete action: it carries that tag and is never `production` (production is never disposable). */
+    public static AllowsTag(tags: readonly ObjectTag[] | undefined, required: ObjectTag): boolean
     {
-        return tags !== undefined && tags.includes(ObjectTag.Temporary) && tags.includes(ObjectTag.Teardown) && !tags.includes(ObjectTag.Production)
+        return tags !== undefined && tags.includes(required) && !tags.includes(ObjectTag.Production)
     }
 
     /** Whether the target reaches a production parent host (by its admin URL or its issuer base). */

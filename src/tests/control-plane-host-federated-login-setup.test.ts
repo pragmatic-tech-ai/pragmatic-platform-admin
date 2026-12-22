@@ -400,24 +400,32 @@ describe('federated-login test-setup actions (login client, group-less principal
         })
     })
 
-    describe('refuses a tenant that is not disposable, or unknown', () =>
+    describe('refuses a tenant not disposable for the action, per capability, or unknown', () =>
     {
+        // Disposable is per capability: a churn action (register / seed / reset owner password) needs `temporary`; a delete
+        // action (teardown principal / deregister broker) needs `teardown`. Production (untagged here) is never disposable.
         beforeEach(async () =>
         {
             await Start({ withRealms: true, withParent: true })
             await directory.CreateTenant({ id: 'prod', clientId: 'acme', displayName: 'P', ownerEmail: 'o@x.test' })
-            await directory.CreateTenant({ id: 'half', clientId: 'acme', displayName: 'H', ownerEmail: 'o@x.test', tags: [ObjectTag.Temporary] })
+            await directory.CreateTenant({ id: 'temp-only', clientId: 'acme', displayName: 'T', ownerEmail: 'o@x.test', tags: [ObjectTag.Temporary] })
+            await directory.CreateTenant({ id: 'tear-only', clientId: 'acme', displayName: 'D', ownerEmail: 'o@x.test', tags: [ObjectTag.Teardown] })
         })
 
-        it('register / seed / teardown / broker all 403 a non-temporary+teardown tenant and 404 an unknown one', async () =>
+        it('churn actions 403 a tenant without temporary; delete actions 403 a tenant without teardown; 404 an unknown one', async () =>
         {
-            for (const id of ['prod', 'half'])
+            // Churn needs temporary: refused for production and a teardown-only tenant.
+            for (const id of ['prod', 'tear-only'])
             {
                 assert.equal((await Harness.Send(host, 'POST', `/api/tenants/${id}/realm/login-clients`, Samples.RegisterBody())).status, 403, 'register ' + id)
                 assert.equal((await Harness.Send(host, 'POST', `/api/tenants/${id}/org-principal`, Samples.SeedBody())).status, 403, 'seed ' + id)
+                assert.equal((await Harness.Send(host, 'POST', `/api/tenants/${id}/realm/owner-password`, { idpTarget: Samples.Target(), idpTargetCredential: Samples.Credential() })).status, 403, 'reset ' + id)
+            }
+            // Delete needs teardown: refused for production and a temporary-only tenant.
+            for (const id of ['prod', 'temp-only'])
+            {
                 assert.equal((await Harness.Send(host, 'DELETE', `/api/tenants/${id}/org-principal/${id}-e2e-x`)).status, 403, 'teardown ' + id)
                 assert.equal((await Harness.Send(host, 'DELETE', `/api/tenants/${id}/broker-client`)).status, 403, 'broker ' + id)
-                assert.equal((await Harness.Send(host, 'POST', `/api/tenants/${id}/realm/owner-password`, { idpTarget: Samples.Target(), idpTargetCredential: Samples.Credential() })).status, 403, 'reset ' + id)
             }
             assert.equal((await Harness.Send(host, 'POST', '/api/tenants/ghost/org-principal', Samples.SeedBody())).status, 404)
             assert.equal((await Harness.Send(host, 'POST', '/api/tenants/ghost/realm/owner-password', { idpTarget: Samples.Target(), idpTargetCredential: Samples.Credential() })).status, 404)
