@@ -337,6 +337,10 @@ export class ControlPlaneHost
     private static readonly TenantOwnerPasswordPath = '/api/tenants/:id/owner-password'
     private static readonly OrgOperatorsPath = '/api/orgs/:clientId/operators'
     private static readonly OrgOperatorsTeardownPath = '/api/orgs/:clientId/operators/teardown'
+    // Orphan-broker cleanup: remove a broker client left in an org parent realm after its disposable test tenant was
+    // already deleted (so there is no tenant record left to tag-check). Org-keyed (the broker lives in `org-<clientId>`)
+    // and names the deleted tenant whose `broker-<tenantId>` is to be removed.
+    private static readonly OrgBrokerClientPath = '/api/orgs/:clientId/broker-clients/:tenantId'
     // Federated-login e2e test-setup routes (all tenant-keyed so object-tag ceilings govern them). Register / deregister a
     // confidential OIDC login client in a tenant realm; seed / tear down a group-less federated principal in the org parent
     // realm (for the "no implicit admin" assertion); deregister a tenant's broker client at the org parent (teardown hygiene).
@@ -398,6 +402,10 @@ export class ControlPlaneHost
     private static readonly ActionOrgPrincipalSeed = 'platform.org-operators.seed-principal'
     private static readonly ActionOrgPrincipalTeardown = 'platform.org-operators.teardown-principal'
     private static readonly ActionTenantDeregisterBroker = 'platform.tenant.deregister-broker'
+    // Orphan-broker cleanup (Tz29k). Autonomous and NOT tag-governed: the tenant is already gone, so there is no object
+    // whose tags could fold the ceiling. Two independent handler-side guards make it provably unable to touch a live
+    // (staff included) or production broker — the reserved disposable-test id prefix and the "no live tenant" check.
+    private static readonly ActionOrgBrokerDeregisterOrphan = 'platform.org-brokers.deregister-orphan'
     private static readonly ActionTenantCreate = 'platform.tenant.create'
     private static readonly ActionTenantDelete = 'platform.tenant.delete'
     private static readonly ActionTenantResetOwnerPassword = 'platform.tenant.reset-owner-password'
@@ -449,7 +457,13 @@ export class ControlPlaneHost
     private static readonly ClaimsField = 'claims'
     private static readonly IdParam = 'id'
     private static readonly ClientIdParam = 'clientId'
+    private static readonly TenantIdParam = 'tenantId'
     private static readonly PrincipalIdParam = 'principalId'
+    /** The reserved id prefix a disposable test tenant carries. A production (untagged) tenant can never be created with
+     *  it through the governed create surface (ReservedTestTenantIdMessage), so a broker named `broker-<prefix>…` can only
+     *  ever belong to a disposable test tenant — the load-bearing half of the orphan-broker guard. `e2e-` is the prefix the
+     *  e2e harness already names its throwaway tenants with (e.g. `e2e-fedlogin-<stamp>`). */
+    private static readonly ReservedTestTenantPrefix = 'e2e-'
     private static readonly VersionParam = 'version'
     private static readonly MutationParam = 'mutation'
     private static readonly ComponentParam = 'component'
@@ -564,6 +578,8 @@ export class ControlPlaneHost
     private static readonly IdpTargetInvalidMessage = 'idpTarget (adminUrl and publicIssuerBase, https URLs without credentials, query or fragment) and idpTargetCredential (adminToken, and ca as a PEM certificate) must be given together'
     private static readonly IdpTargetProductionMessage = 'a tenant-realm target cannot name the production parent IdP'
     private static readonly TenantNotDisposableMessage = 'this action is accepted only for a tenant tagged both temporary and teardown (and not production)'
+    private static readonly OrphanBrokerNotDisposableMessage = 'this action removes only an orphaned disposable test-tenant broker: the tenant id must start with the reserved test prefix (' + ControlPlaneHost.ReservedTestTenantPrefix + ')'
+    private static readonly OrphanBrokerTenantLiveMessage = 'this tenant still exists; deregister its broker with platform.tenant.deregister-broker (which tag-checks the live tenant), not the orphan-cleanup action'
     private static readonly OrgPrincipalFieldsMessage = 'email (valid) and displayName (non-empty) are required; password, when given, must be at least ' + ControlPlaneHost.MinOperatorPasswordLength + ' characters. The principal id is minted by the control plane.'
     private static readonly ReleaseRefreshFailedLog = 'release refresh failed: '
     private static readonly ReleaseRefreshFailedMessage = 'The release refresh failed.'
@@ -586,6 +602,7 @@ export class ControlPlaneHost
     private static readonly OwnerEmailRequiredMessage = 'ownerEmail (non-empty string) is required'
     private static readonly ReservedIdMessage = "id must not start with '_' (reserved for the IdP namespace)"
     private static readonly ReservedIdPrefix = '_'
+    private static readonly ReservedTestTenantIdMessage = "a production tenant's id must not start with '" + ControlPlaneHost.ReservedTestTenantPrefix + "' (reserved for disposable test tenants); create it with temporary+teardown tags, or choose another id"
     private static readonly ClientIdRequiredMessage = 'clientId (non-empty string) is required'
     private static readonly TenantIdRequiredMessage = 'tenantId (non-empty string) is required'
     private static readonly OptionalStringMessage = 'optional reference fields must be strings'
@@ -834,6 +851,12 @@ export class ControlPlaneHost
         write(HttpMethod.Post, C.TenantOrgPrincipalPath, C.ActionOrgPrincipalSeed, AutomationCeiling.Autonomous, ctx => this.HandleSeedOrgPrincipal(ctx), undefined, [C.BodyFieldPassword], tenantMutate)
         write(HttpMethod.Delete, C.TenantOrgPrincipalItemPath, C.ActionOrgPrincipalTeardown, AutomationCeiling.Autonomous, ctx => this.HandleTeardownOrgPrincipal(ctx), undefined, undefined, tenantDelete)
         write(HttpMethod.Delete, C.TenantBrokerClientPath, C.ActionTenantDeregisterBroker, AutomationCeiling.Autonomous, ctx => this.HandleDeregisterBroker(ctx), undefined, undefined, tenantDelete)
+        // Orphan-broker cleanup (Tz29k): remove a broker client an org parent realm still holds after its disposable test
+        // tenant was deleted. There is no tenant record left to tag-govern, so this is NOT TagGovernance'd; Autonomous is
+        // made safe instead by two independent handler guards (reserved disposable-test id prefix + no live tenant), so an
+        // autonomous call can only ever remove a `broker-<e2e-…>` whose tenant is already gone — never a live or production
+        // broker, staff's included. Always mounted (stable catalogue); the handler answers 409 when the seam is off.
+        write(HttpMethod.Delete, C.OrgBrokerClientPath, C.ActionOrgBrokerDeregisterOrphan, AutomationCeiling.Autonomous, ctx => this.HandleDeregisterOrphanBroker(ctx))
         // Platform records.
         // Clients are read-only: the clients ledger owns them (operators never type commercial facts into the console).
         for (const resource of Object.values(PlatformResource))
@@ -2405,6 +2428,15 @@ export class ControlPlaneHost
             {
                 return
             }
+            // The reserved test prefix is for disposable tenants only: refuse it for a production (non-disposable) create,
+            // so a `broker-<prefix>…` can only ever belong to a disposable test tenant — the invariant the autonomous
+            // orphan-broker cleanup leans on (HandleDeregisterOrphanBroker). A disposable (temporary+teardown) create may
+            // use it, and is the only create that may.
+            if (!C.DisposableOnly(bornTags) && C.IsDisposableTestTenantId(id))
+            {
+                ctx.WriteJson(C.StatusBadRequest, { error: C.ReservedTestTenantIdMessage })
+                return
+            }
             const { record, ownerPassword } = await this.entitlements.Run({ ClientId: clientId }, [EntitledOperation.CreateTenant],
                 () => this.options.Provisioning.Provision({ id, clientId, displayName, ownerEmail: body.ownerEmail as string, createdBy: ControlPlaneHost.OperatorKeyOf(ctx), tags: bornTags }))
             // The one-time Owner password is revealed exactly once here; never logged or stored.
@@ -2864,6 +2896,54 @@ export class ControlPlaneHost
             await parentIdp.Deregister(tenant.clientId, tenantId)
             ctx.WriteJson(C.StatusOk, { tenantId, clientId: tenant.clientId, deregistered: true })
         })
+    }
+
+    /** DELETE /api/orgs/:clientId/broker-clients/:tenantId — remove a broker client (`broker-<tenantId>`) an org parent
+     *  realm (`org-<clientId>`) still holds after its disposable test tenant was deleted (teardown hygiene for a run that
+     *  tore the tenant down before deregistering its broker, or whose deregister failed). There is no tenant record left to
+     *  tag-check, so two independent handler guards stand in for the usual tag governance, each on its own sufficient to
+     *  keep this off staff's (and any live/production) broker:
+     *   1. the tenant id must carry the reserved disposable-test prefix (`IsDisposableTestTenantId`) — a production tenant
+     *      can never be born with it through the governed create surface, so `broker-<prefix>…` is provably a test broker;
+     *   2. no live tenant may still hold that id (`GetTenant` undefined) — a live tenant's broker is removed through
+     *      `platform.tenant.deregister-broker`, which tag-checks the tenant. Staff's tenant is permanently live, so this
+     *      alone bars staff even were the prefix guard somehow satisfied.
+     *  Idempotent at the parent (Deregister of an absent client is not an error). */
+    private async HandleDeregisterOrphanBroker(ctx: RequestContext): Promise<void>
+    {
+        const C = ControlPlaneHost
+        const clientId = ctx.Param(C.ClientIdParam)
+        const tenantId = ctx.Param(C.TenantIdParam)
+        if (!C.IsDisposableTestTenantId(tenantId))
+        {
+            ctx.WriteJson(C.StatusForbidden, { error: C.OrphanBrokerNotDisposableMessage })
+            return
+        }
+        if (this.options.Directory.GetTenant(tenantId) !== undefined)
+        {
+            ctx.WriteJson(C.StatusConflict, { error: C.OrphanBrokerTenantLiveMessage })
+            return
+        }
+        const parentIdp = this.options.ParentIdp
+        if (parentIdp === undefined)
+        {
+            ctx.WriteJson(C.StatusConflict, { error: C.ParentIdpNotConfiguredMessage })
+            return
+        }
+        await this.WithParentIdp(ctx, async () =>
+        {
+            await parentIdp.Deregister(clientId, tenantId)
+            ctx.WriteJson(C.StatusOk, { clientId, tenantId, brokerClientId: C.BrokerClientPrefix + tenantId, deregistered: true })
+        })
+    }
+
+    /** Whether a tenant id is a disposable test-tenant id: it carries the reserved test prefix and has at least one
+     *  character beyond it. Load-bearing for the orphan-broker guard — see HandleDeregisterOrphanBroker and
+     *  ReservedTestTenantPrefix. The production create surface refuses this prefix, so it can only ever name a test tenant. */
+    private static IsDisposableTestTenantId(tenantId: string): boolean
+    {
+        const C = ControlPlaneHost
+        return tenantId.startsWith(C.ReservedTestTenantPrefix) && tenantId.length > C.ReservedTestTenantPrefix.length
     }
 
     /** The tenant named by a tenant-keyed federated-login action, or undefined with the error response written: 404 for an

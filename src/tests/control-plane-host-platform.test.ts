@@ -333,6 +333,16 @@ describe('ControlPlaneHost platform routes', () =>
         assert.equal(fake.Calls.length, 0)
     })
 
+    it('reserves the e2e- id prefix for disposable test tenants (a production create with it is 400, a disposable one is 201)', async () =>
+    {
+        // Load-bearing for the orphan-broker cleanup: a production (untagged) tenant can never be born with the reserved
+        // prefix through the governed create surface, so a broker named broker-e2e-… belongs only to a disposable tenant.
+        assert.equal((await Harness.Send(host, 'POST', '/api/tenants', { id: 'e2e-prod', clientId: 'acme', displayName: 'T', ownerEmail: 'o@x.test' })).status, 400)
+        assert.equal(fake.Calls.length, 0)
+        // A disposable (temporary+teardown) create with the prefix is the one create that may use it.
+        assert.equal((await Harness.Send(host, 'POST', '/api/tenants', { id: 'e2e-test', clientId: 'acme', displayName: 'T', ownerEmail: 'o@x.test', tags: ['temporary', 'teardown'] })).status, 201)
+    })
+
     it('maps provisioning failures to 400 and 409', async () =>
     {
         const body = { id: 't1', clientId: 'acme', displayName: 'T', ownerEmail: 'o@x.test' }
