@@ -1,5 +1,5 @@
 import { AutomationCeiling, HttpMethod, JsonApi, RouteAuth, type RequestContext, type RouteTable } from '@pragmatic-tech-ai/pragmatic-app-host'
-import { IntentActions, ProtocolDecodeError } from '@pragmatic-tech-ai/pragmatic-hive-protocol'
+import { CreateEnvironment, EnvironmentPurpose, IntentActions, ProtocolDecodeError } from '@pragmatic-tech-ai/pragmatic-hive-protocol'
 import { OperatorRoleClaims } from '../operator-sessions.js'
 import type { IntentOutbox } from './intent-outbox.js'
 import { IntentPublisher, IntentRefusal, IntentRefusedError } from './intent-publisher.js'
@@ -77,6 +77,19 @@ export class OperatorIntentRoutes
             expired: this.outbox.IsExpired(record), progress: record.progress, failure: record.failure, decision: record.decision,
             supersededBy: record.supersededBy, reissues: record.reissues, publishedBy: record.publishedBy,
         }
+    }
+
+    /**
+     * Publishes (or dedupes to) a create-environment intent for a RUNTIME environment on the hive, for the operator /
+     * automation environment-create action. Mirrors the customer API's RequestEnvironment issuance: a hive with an open
+     * create of the same environment answers that same intent (one open for another purpose is refused
+     * ConflictingRequest). Throws IntentRefusedError on refusal; the caller maps it to a response.
+     */
+    public RequestEnvironment(hiveId: string, environment: string, publishedBy: string): Promise<IntentRecord>
+    {
+        return this.publisher.ForHive(hiveId, async () =>
+            this.publisher.OpenCreateOf(hiveId, environment, EnvironmentPurpose.Runtime)
+            ?? await this.publisher.PublishInTurn(hiveId, new CreateEnvironment(environment, EnvironmentPurpose.Runtime, null), publishedBy))
     }
 
     private async List(ctx: RequestContext): Promise<void>
