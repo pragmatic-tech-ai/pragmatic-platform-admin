@@ -34,6 +34,9 @@ export class PlatformAdminGolden
      *  image reaper #48 — no descriptor settings changed): no settings changed. Re-pinned at 0.1.49 for the version bump
      *  alone (the executor's fail-closed dump guard #52 — no descriptor settings changed): no settings changed. Re-pinned
      *  at 0.1.50 for the version bump alone (carries the governed federated-login test-setup actions #56 — new action
-     *  routes only, no descriptor settings changed): no settings changed. */
-    public static readonly Digest = 'sha256:407ec8f542a1c49823675b20657c0202061214b449a501a0b1491c6bd366c827'
+     *  routes only, no descriptor settings changed): no settings changed. Re-pinned at 0.1.51 for the version bump alone
+     *  (carries fix check C: the governed owner-password reset for hosted realms, the Owner→admin realm mapping at
+     *  provision, and the per-capability disposable gate #61, plus #59/#60 — new action routes and handler-side gating
+     *  only): no settings changed. */
+    public static readonly Digest = 'sha256:7e39df0a71ce3c958ec72733bcdeb922a923825393016207c32b3f86ba6b56d5'
 }
