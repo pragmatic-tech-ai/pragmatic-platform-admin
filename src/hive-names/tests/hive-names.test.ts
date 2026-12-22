@@ -35,6 +35,14 @@ describe('HiveNames', () =>
         assert.deepEqual(HiveNames.Of(world.Directory.GetHive(own.Self.Id) as PlatformHiveRecord), [], 'a hive on its own domain holds no name of ours')
     })
 
+    it('recovers the console host of a sign-in (idp) host, leaving a non-sign-in host unchanged', () =>
+    {
+        assert.equal(HiveNames.ConsoleHostOfIdpHost('acme-prod-idp.hives.pragmatic-tech.ai'), 'acme-prod.hives.pragmatic-tech.ai')
+        assert.equal(HiveNames.ConsoleHostOfIdpHost('e2e-fedlogin-d1222t1148-ochv-idp.hives.pragmatic-tech.ai'), 'e2e-fedlogin-d1222t1148-ochv.hives.pragmatic-tech.ai')
+        assert.equal(HiveNames.ConsoleHostOfIdpHost('acme-prod.hives.pragmatic-tech.ai'), 'acme-prod.hives.pragmatic-tech.ai', 'a console host (first label has no -idp suffix) is unchanged')
+        assert.equal(HiveNames.ConsoleHostOfIdpHost('idp.acme.example'), 'idp.acme.example', 'a bare "idp" first label is not a "-idp" sign-in suffix')
+    })
+
     it('a second hive may not take the name of another hive, nor the -idp name of its console', async () =>
     {
         const world = await HiveChannelWorld.Create()

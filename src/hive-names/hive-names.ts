@@ -29,6 +29,23 @@ export class HiveNames
         return [ConsoleAddress.SubdomainOf(label), ConsoleAddress.SubdomainOf(label + HiveNames.IdpSuffix)]
     }
 
+    /**
+     * The console host a sign-in (idp) host belongs to: the first label's `-idp` suffix removed and the rest of the host
+     * kept, so `x-idp.hives.pragmatic-tech.ai` becomes `x.hives.pragmatic-tech.ai`. The host is returned unchanged when its
+     * first label is not a sign-in label. A hosted engine seeds its Owner at `owner@<console host>` (the chart's
+     * `engine.ownerEmail` default, where `console.baseDomain` equals `console.host`), so a caller that holds only the
+     * tenant's sign-in host recovers that address with this.
+     */
+    public static ConsoleHostOfIdpHost(idpHost: string): string
+    {
+        const label = HiveNames.LabelOf(idpHost)
+        if (!label.endsWith(HiveNames.IdpSuffix))
+        {
+            return idpHost
+        }
+        return label.slice(0, label.length - HiveNames.IdpSuffix.length) + idpHost.slice(label.length)
+    }
+
     /** Whether a hive's console answers at one of our names (hive subdomain, plain or relayed), and it has not left. */
     public static ServesSubdomain(hive: PlatformHiveRecord): boolean
     {

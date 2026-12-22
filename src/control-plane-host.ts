@@ -56,6 +56,7 @@ import { HiveConsoleSpecs } from './hive-console-spec.js'
 import { ProvisioningOrchestrator, ProvisionFailedError } from './provisioning-orchestrator.js'
 import { ReservedOperatorGroupError, type IParentIdpProvisioner, type ParentOperatorSeed } from './parent-idp-provisioner.js'
 import { ParentTarget, ParentTargetPolicy, type ParentIdpTargets } from './parent-idp-target.js'
+import { HiveNames } from './hive-names/hive-names.js'
 import type { TenantRealmTargets, ITenantRealmClient } from './tenant-realm-target.js'
 import type { PlatformDeploymentRegistry } from './platform-deployment-registry.js'
 import { ReleaseRefresher } from './release/release-refresher.js'
@@ -350,6 +351,7 @@ export class ControlPlaneHost
     private static readonly TenantOrgPrincipalPath = '/api/tenants/:id/org-principal'
     private static readonly TenantOrgPrincipalItemPath = '/api/tenants/:id/org-principal/:principalId'
     private static readonly TenantBrokerClientPath = '/api/tenants/:id/broker-client'
+    private static readonly TenantFederatePath = '/api/tenants/:id/federate'
     private static readonly TenantPlacementPath = '/api/tenants/:id/placement'
     private static readonly TenantLedgerRegisterPath = '/api/tenants/:id/ledger-register'
     private static readonly TenantEmailDomainsPath = '/api/tenants/:id/email-domains'
@@ -404,6 +406,7 @@ export class ControlPlaneHost
     private static readonly ActionOrgPrincipalSeed = 'platform.org-operators.seed-principal'
     private static readonly ActionOrgPrincipalTeardown = 'platform.org-operators.teardown-principal'
     private static readonly ActionTenantDeregisterBroker = 'platform.tenant.deregister-broker'
+    private static readonly ActionTenantFederate = 'platform.tenant.federate'
     // Orphan-broker cleanup (Tz29k). Autonomous and NOT tag-governed: the tenant is already gone, so there is no object
     // whose tags could fold the ceiling. Two independent handler-side guards make it provably unable to touch a live
     // (staff included) or production broker — the reserved disposable-test id prefix and the "no live tenant" check.
@@ -499,6 +502,9 @@ export class ControlPlaneHost
     private static readonly RedirectUrisKey = 'redirectUris'
     private static readonly LoginClientSecretBytes = 32
     private static readonly OwnerPasswordBytes = 24
+    // A hosted engine seeds its Owner at `owner@<console host>`; the realm reset returns that address (recovered from the
+    // resolved sign-in host), never the tenant record's pre-placement placeholder, so an autonomous driver can sign in.
+    private static readonly OwnerEmailLocalPart = 'owner@'
     private static readonly MaxLoginClientIdLength = 128
     private static readonly LoginClientIdPattern = /^[A-Za-z0-9][A-Za-z0-9._-]*$/
     private static readonly BrokerClientPrefix = 'broker-'
@@ -858,6 +864,15 @@ export class ControlPlaneHost
         // so it is the hosted-realm counterpart of platform.tenant.reset-owner-password (which resets a control-plane-managed
         // IdP). TagGovernance(Mutate) + the DisposableTenant handler check confine it to a temporary+teardown test tenant.
         write(HttpMethod.Post, C.TenantRealmOwnerPasswordPath, C.ActionRealmResetOwnerPassword, AutomationCeiling.Autonomous, ctx => this.HandleResetTenantRealmOwnerPassword(ctx), C.ParentTargetBodyBytes, [C.IdpTargetCredentialKey], tenantMutate)
+        // Federate a hosted tenant against the control plane's CONFIGURED org parent — the governed path for a tenant created
+        // hosted (create + placement), whose realm the new-tenant provision federation never reached. It registers a broker
+        // client at the REAL org parent (the configured seam, not a per-call target that policy blocks from production), so it
+        // carries more weight than the login-client / seed / reset actions above; but like them its code ceiling is
+        // Autonomous, folded by TagGovernance
+        // (tenantMutate): Autonomous on a disposable (temporary) test tenant — a low ceiling for disposable infrastructure —
+        // and folded to Supervised on a production tenant. DisposableTenant(Temporary) still confines it to a temporary test
+        // tenant, and the broker secret is sealed, never returned. Takes no body: the seam is the control plane's own.
+        write(HttpMethod.Post, C.TenantFederatePath, C.ActionTenantFederate, AutomationCeiling.Autonomous, ctx => this.HandleFederateTenant(ctx), undefined, undefined, tenantMutate)
         write(HttpMethod.Post, C.TenantOrgPrincipalPath, C.ActionOrgPrincipalSeed, AutomationCeiling.Autonomous, ctx => this.HandleSeedOrgPrincipal(ctx), undefined, [C.BodyFieldPassword], tenantMutate)
         write(HttpMethod.Delete, C.TenantOrgPrincipalItemPath, C.ActionOrgPrincipalTeardown, AutomationCeiling.Autonomous, ctx => this.HandleTeardownOrgPrincipal(ctx), undefined, undefined, tenantDelete)
         write(HttpMethod.Delete, C.TenantBrokerClientPath, C.ActionTenantDeregisterBroker, AutomationCeiling.Autonomous, ctx => this.HandleDeregisterBroker(ctx), undefined, undefined, tenantDelete)
@@ -2824,7 +2839,13 @@ export class ControlPlaneHost
             return
         }
         const ownerPrincipalId = tenant.ownerPrincipalId
-        const ownerEmail = tenant.ownerEmail
+        // The owner account the realm seeded signs in as `owner@<console host>` (the hosted engine's chart default); the
+        // tenant record's `ownerEmail` is the pre-placement placeholder and does NOT authenticate, so recover the real
+        // address from the resolved sign-in host. The target re-parse cannot fail — ResolveTenantRealmClient validated it
+        // above — and the record value is the fallback if its host is somehow unreadable.
+        const target = ParentTarget.Parse(body[C.IdpTargetKey], body[C.IdpTargetCredentialKey])
+        const idpHost = target === undefined ? undefined : ParentTarget.HostOf(target.PublicIssuerBase)
+        const ownerEmail = idpHost === undefined ? tenant.ownerEmail : C.OwnerEmailLocalPart + HiveNames.ConsoleHostOfIdpHost(idpHost)
         const ownerPassword = randomBytes(C.OwnerPasswordBytes).toString('base64url')
         await this.WithParentIdp(ctx, async () =>
         {
@@ -2832,6 +2853,35 @@ export class ControlPlaneHost
             // The fresh Owner password is revealed exactly once here; never logged or stored.
             CacheControl.NoStore(ctx.Response)
             ctx.WriteJson(C.StatusOk, { tenantId, ownerEmail, ownerPassword })
+        })
+    }
+
+    /** POST /api/tenants/:id/federate — federate an existing hosted tenant against the control plane's CONFIGURED org parent
+     *  (the governed path for a tenant created hosted, create + placement, whose realm the new-tenant provision federation
+     *  never reached, so human/federated login could not work). Idempotent; registers a broker client at the REAL org parent
+     *  (the configured seam), so — unlike the per-call login-client / seed / reset actions — it is approval-gated. Confined to
+     *  a disposable tenant tagged `temporary` (federation is churn setup; DisposableTenant). Returns the org parent issuer /
+     *  realm, the tenant's broker client id and the operator groups that map to `admin`; never the broker secret, which is
+     *  sealed and reaches the hive only through the signed ParentLinkGrant. */
+    private async HandleFederateTenant(ctx: RequestContext): Promise<void>
+    {
+        const C = ControlPlaneHost
+        const tenantId = ctx.Param(C.IdParam)
+        // Federation is churn setup for a disposable test tenant.
+        const tenant = this.DisposableTenant(ctx, tenantId, ObjectTag.Temporary)
+        if (tenant === undefined)
+        {
+            return
+        }
+        await this.WithParentIdp(ctx, async () =>
+        {
+            const result = await this.orchestrator.FederateTenant(tenantId)
+            if (result === undefined)
+            {
+                ctx.WriteJson(C.StatusConflict, { error: C.ParentIdpNotConfiguredMessage })
+                return
+            }
+            ctx.WriteJson(C.StatusOk, { tenantId, clientId: tenant.clientId, ...result })
         })
     }
 

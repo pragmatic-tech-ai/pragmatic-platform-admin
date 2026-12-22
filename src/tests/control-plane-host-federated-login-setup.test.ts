@@ -367,8 +367,11 @@ describe('federated-login test-setup actions (login client, group-less principal
             assert.deepEqual(parentIdp.calls, ['deregister-broker:acme:t1'])
         })
 
-        it('resets the tenant realm Owner password, revealing a fresh password once, never echoing the target credential', async () =>
+        it('resets the tenant realm Owner password, returning the real sign-in address, revealing a fresh password once, never echoing the target credential', async () =>
         {
+            // The record's ownerEmail (`owner@t2.test`) is the pre-placement placeholder; the hosted realm actually seeds the
+            // Owner at `owner@<console host>` of its sign-in host (publicIssuerBase `…/t1-abc-idp.hives.test`). The reset must
+            // return THAT address — `owner@t1-abc.hives.test` — so an autonomous driver can sign the break-glass Owner in.
             await directory.CreateTenant({ id: 't2', clientId: 'acme', displayName: 'T2', ownerEmail: 'owner@t2.test', ownerPrincipalId: 'owner', tags: Samples.TestTags })
             const r = await Harness.Send(host, 'POST', '/api/tenants/t2/realm/owner-password', { idpTarget: Samples.Target(), idpTargetCredential: Samples.Credential() })
             assert.equal(r.status, 200, r.body)
@@ -376,10 +379,31 @@ describe('federated-login test-setup actions (login client, group-less principal
             assert.ok(realmClient.calls[0]?.startsWith('reset:t2:owner:pw['), realmClient.calls[0])
             const parsed = JSON.parse(r.body) as { tenantId: string; ownerEmail: string; ownerPassword: string }
             assert.equal(parsed.tenantId, 't2')
-            assert.equal(parsed.ownerEmail, 'owner@t2.test')
+            assert.equal(parsed.ownerEmail, 'owner@t1-abc.hives.test')
             assert.ok(parsed.ownerPassword.length >= 24, 'a fresh owner password is minted and revealed once')
             assert.ok(!r.body.includes(Samples.Token), 'the admin token is never echoed')
             assert.ok(!r.body.includes(Samples.Pem.slice(0, 20)), 'the CA is never echoed')
+        })
+
+        it('federates a disposable tenant against the configured org parent, recording the link and returning it without the broker secret', async () =>
+        {
+            const r = await Harness.Send(host, 'POST', '/api/tenants/t1/federate')
+            assert.equal(r.status, 200, r.body)
+            const parsed = JSON.parse(r.body) as { tenantId: string; clientId: string; parentIssuer: string; parentRealm: string; brokerClientId: string; operatorGroups: string[]; alreadyFederated: boolean }
+            assert.equal(parsed.tenantId, 't1')
+            assert.equal(parsed.clientId, 'acme')
+            assert.equal(parsed.parentRealm, 'org-acme')
+            assert.equal(parsed.brokerClientId, 'broker-t1')
+            assert.equal(parsed.alreadyFederated, false)
+            assert.ok(parsed.parentIssuer.length > 0, 'the org parent issuer is returned')
+            assert.ok(Array.isArray(parsed.operatorGroups) && parsed.operatorGroups.length > 0, 'the admin-mapped operator groups are returned')
+            assert.ok(!r.body.includes('"secret"'), 'the broker secret never rides back on the response: ' + r.body)
+            // The link is recorded on the tenant, so the serving hive's ParentLinkGrant carries it.
+            assert.equal(directory.GetTenant('t1')?.brokerClientId, 'broker-t1')
+            // Idempotent: a second federate keeps the link and reports it as already federated, re-registering nothing.
+            const again = JSON.parse((await Harness.Send(host, 'POST', '/api/tenants/t1/federate')).body) as { alreadyFederated: boolean; brokerClientId: string }
+            assert.equal(again.alreadyFederated, true)
+            assert.equal(again.brokerClientId, 'broker-t1')
         })
 
         it('owner-password reset 409s a disposable tenant that records no Owner principal', async () =>
@@ -420,6 +444,7 @@ describe('federated-login test-setup actions (login client, group-less principal
                 assert.equal((await Harness.Send(host, 'POST', `/api/tenants/${id}/realm/login-clients`, Samples.RegisterBody())).status, 403, 'register ' + id)
                 assert.equal((await Harness.Send(host, 'POST', `/api/tenants/${id}/org-principal`, Samples.SeedBody())).status, 403, 'seed ' + id)
                 assert.equal((await Harness.Send(host, 'POST', `/api/tenants/${id}/realm/owner-password`, { idpTarget: Samples.Target(), idpTargetCredential: Samples.Credential() })).status, 403, 'reset ' + id)
+                assert.equal((await Harness.Send(host, 'POST', `/api/tenants/${id}/federate`)).status, 403, 'federate ' + id)
             }
             // Delete needs teardown: refused for production and a temporary-only tenant.
             for (const id of ['prod', 'temp-only'])
@@ -449,6 +474,7 @@ describe('federated-login test-setup actions (login client, group-less principal
             assert.equal((await Harness.Send(host, 'POST', '/api/tenants/t1/realm/login-clients', Samples.RegisterBody())).status, 409)
             assert.equal((await Harness.Send(host, 'POST', '/api/tenants/t2/realm/owner-password', { idpTarget: Samples.Target(), idpTargetCredential: Samples.Credential() })).status, 409)
             assert.equal((await Harness.Send(host, 'POST', '/api/tenants/t1/org-principal', Samples.SeedBody())).status, 409)
+            assert.equal((await Harness.Send(host, 'POST', '/api/tenants/t1/federate')).status, 409)
             assert.equal((await Harness.Send(host, 'DELETE', '/api/tenants/t1/org-principal/t1-checkb')).status, 409)
             assert.equal((await Harness.Send(host, 'DELETE', '/api/tenants/t1/broker-client')).status, 409)
         })

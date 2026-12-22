@@ -3,7 +3,7 @@ import type { ObjectTag } from '@pragmatic-tech-ai/pragmatic-app-host'
 import { RecordExistsError, RecordKind, TenantClientMismatchError, UnknownClientError, UnknownTenantError, type PlatformDirectory } from './platform-directory.js'
 import type { TenantProvisioningService } from './tenant-provisioning-service.js'
 import type { ClientRecord } from './platform-records.js'
-import type { IParentIdpProvisioner } from './parent-idp-provisioner.js'
+import { OrgParentRealm, type IParentIdpProvisioner } from './parent-idp-provisioner.js'
 import { EntitledOperation } from '@pragmatic-tech-ai/pragmatic-entitlements-contract'
 import { OperatorEntitlementGate } from './entitlements/operator-entitlement-gate.js'
 
@@ -38,6 +38,13 @@ export type ProvisionInput = {
 export type ProvisionSecrets = { ownerEmail?: string; ownerPassword?: string; brokerClientId?: string; brokerRedirectUri?: string }
 
 export type ProvisionResult = { client: ClientRecord; tenant: TenantRecord; hive: HiveRecord; secrets: ProvisionSecrets }
+
+// What FederateTenant records on the tenant and hands back to the caller: the org parent OIDC `parentIssuer` and its realm
+// (`org-<clientId>`), the tenant's `brokerClientId`, and the operator `groups` (org-admin + this tenant's per-tenant admin
+// group) that map to the tenant `admin` role — everything an OIDC login journey needs to drive and assert federated login.
+// `alreadyFederated` is true when the tenant already held a link (idempotent re-run). The broker SECRET is never returned:
+// it is sealed and reaches the hive only through the signed ParentLinkGrant, exactly as the new-tenant path keeps it.
+export type FederationResult = { parentIssuer: string; parentRealm: string; brokerClientId: string; operatorGroups: string[]; operatorGroupsClaim?: string; parentCa?: string; alreadyFederated: boolean }
 
 export type ProvisionRollback = { rolledBack: readonly string[]; residue: readonly string[] }
 
@@ -155,6 +162,72 @@ export class ProvisioningOrchestrator
         return {
             tenant: provisioned.record,
             secrets: { ownerEmail: provisioned.record.ownerEmail ?? input.tenant.ownerEmail, ownerPassword: provisioned.ownerPassword }
+        }
+    }
+
+    /**
+     * Federates an EXISTING tenant against the control plane's configured org parent — the governed path for a tenant that
+     * was created hosted (create + placement), which the new-tenant Provision federation above never reached, so its realm
+     * came up local-only and human (federated) login could not work. Uses the SAME configured seam Provision uses for a new
+     * tenant; it is not a per-call parent target.
+     *
+     * Idempotent: a tenant that already holds a parent link keeps it and its recorded federation is returned unchanged
+     * (`alreadyFederated`), never re-registering the broker client or re-minting its secret. Returns undefined when no parent
+     * seam is configured, so the caller can answer that the control plane cannot federate.
+     *
+     * Runs BEFORE the tenant is placed, when no hive exists yet: Register can then set only a PROVISIONAL broker redirect
+     * (keyed by the tenant id), which BrokerRedirectUpdater corrects to the real serving host once the hive that serves the
+     * tenant enrols — the same correction the new-tenant path already depends on.
+     */
+    public async FederateTenant(tenantId: string): Promise<FederationResult | undefined>
+    {
+        const tenant = this.directory.GetTenant(tenantId)
+        if (tenant === undefined)
+        {
+            throw new UnknownTenantError(tenantId)
+        }
+        if (tenant.parentIssuer !== undefined && tenant.brokerClientId !== undefined)
+        {
+            return {
+                parentIssuer: tenant.parentIssuer,
+                parentRealm: OrgParentRealm.RealmIdOf(tenant.clientId),
+                brokerClientId: tenant.brokerClientId,
+                operatorGroups: tenant.operatorGroups ?? [],
+                operatorGroupsClaim: tenant.operatorGroupsClaim,
+                ...(tenant.parentCa === undefined ? {} : { parentCa: tenant.parentCa }),
+                alreadyFederated: true
+            }
+        }
+        if (this.parentIdp === undefined || this.credentials === undefined)
+        {
+            return undefined
+        }
+        const client = this.directory.GetClient(tenant.clientId)
+        if (client === undefined)
+        {
+            throw new UnknownClientError(tenant.clientId)
+        }
+        await this.parentIdp.EnsureOrgRealm(tenant.clientId, client.displayName)
+        // No hive yet: Register's provisional redirect is keyed by the tenant id and corrected at enrolment (see above).
+        const link = await this.parentIdp.Register(tenant.clientId, tenantId, tenantId)
+        const secretRef = ProvisioningOrchestrator.BrokerSecretRefOf(tenantId)
+        await this.credentials.Put(secretRef, Buffer.from(link.secret, 'utf8'))
+        await this.directory.SetTenantParentLink(tenantId, {
+            parentIssuer: link.issuer,
+            brokerClientId: link.clientId,
+            brokerSecretRef: secretRef,
+            operatorGroups: link.groups,
+            operatorGroupsClaim: link.groupsClaim,
+            ...(link.ca === undefined ? {} : { parentCa: link.ca })
+        })
+        return {
+            parentIssuer: link.issuer,
+            parentRealm: OrgParentRealm.RealmIdOf(tenant.clientId),
+            brokerClientId: link.clientId,
+            operatorGroups: link.groups,
+            operatorGroupsClaim: link.groupsClaim,
+            ...(link.ca === undefined ? {} : { parentCa: link.ca }),
+            alreadyFederated: false
         }
     }
 
