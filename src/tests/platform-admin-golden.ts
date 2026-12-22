@@ -37,6 +37,8 @@ export class PlatformAdminGolden
      *  routes only, no descriptor settings changed): no settings changed. Re-pinned at 0.1.51 for the version bump alone
      *  (carries fix check C: the governed owner-password reset for hosted realms, the Owner→admin realm mapping at
      *  provision, and the per-capability disposable gate #61, plus #59/#60 — new action routes and handler-side gating
-     *  only): no settings changed. */
-    public static readonly Digest = 'sha256:7e39df0a71ce3c958ec72733bcdeb922a923825393016207c32b3f86ba6b56d5'
+     *  only): no settings changed. Re-pinned at 0.1.52 for the version bump alone (carries the real break-glass Owner
+     *  sign-in address from the hosted owner-password reset and the governed platform.tenant.federate action #62 — new
+     *  action route and handler-side logic only): no settings changed. */
+    public static readonly Digest = 'sha256:db6e6b8e0b10b816c02d704c6465dc5bba8eb194f68fc6b1e687949c01df423e'
 }
