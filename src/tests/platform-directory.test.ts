@@ -12,6 +12,7 @@ import { HiveRegistry } from '../hive-registry.js'
 import { HiveBackend, InfraMode, InvalidRecordIdError, type ClusterSpec, type RegistrySpec, EnvStatus, EnvType, Template, type EnvironmentRecord, IngressTlsSource, type HiveConsoleSpec, HivePlacementError, InvalidEmailDomainError } from '../tenant-plane/index.js'
 import { PlatformDirectory, RecordExistsError, UnknownClientError, UnknownTenantError, TenantHasHivesError, HiveHasEnvironmentsError, InHiveConsoleTakenError, type IEnvironmentLookup } from '../platform-directory.js'
 import { UnknownHiveError } from '@pragmatic-tech-ai/pragmatic-platform-link'
+import { ObjectTag } from '@pragmatic-tech-ai/pragmatic-app-host'
 import { InvalidHiveConsoleError } from '../hive-console-spec.js'
 
 class FakeEnvironments implements IEnvironmentLookup
@@ -128,6 +129,28 @@ test('CreateHive writes the hive\'s level: Hosted unless given, as every operato
         assert.equal((f.directory.GetHive('h1') as PlatformHiveRecord).level, HiveLevel.Hosted)
         const enrolled = await f.directory.CreateHive({ id: 'h2', tenantId: 't1', displayName: 'H2', cluster: { backend: HiveBackend.Local, mode: InfraMode.Attach }, registry: { mode: InfraMode.Attach }, level: HiveLevel.Enrolled })
         assert.equal(enrolled.level, HiveLevel.Enrolled)
+    }
+    finally
+    {
+        await f.Dispose()
+    }
+})
+
+test('EnrolHive inherits the tenant\'s automation tags, so a disposable tenant\'s placed hive is disposable too (production stays untagged)', async () =>
+{
+    const f = await DirectoryFixture.Create()
+    try
+    {
+        await f.directory.RecordClient({ id: 'c1', displayName: 'C1' })
+        await f.directory.CreateTenant({ id: 'tdisp', clientId: 'c1', displayName: 'Disposable', tags: [ObjectTag.Temporary, ObjectTag.Teardown] })
+        await f.directory.CreateTenant({ id: 'tprod', clientId: 'c1', displayName: 'Production' })
+        const dispKey = SigningKeyPair.Generate().PublicKey
+        const prodKey = SigningKeyPair.Generate().PublicKey
+        const disposable = await f.directory.EnrolHive({ id: 'hdisp', tenantId: 'tdisp', level: HiveLevel.Enrolled, publicKey: dispKey.ToJson(), keyId: dispKey.KeyId, engineVersion: '0.1.0', consoleAddress: { Option: ConsoleAddressOption.HiveSubdomain, Host: 'hdisp.hives.pragmatic-tech.ai', IngressAddress: null }, enrolledBy: 'agent' })
+        const production = await f.directory.EnrolHive({ id: 'hprod', tenantId: 'tprod', level: HiveLevel.Enrolled, publicKey: prodKey.ToJson(), keyId: prodKey.KeyId, engineVersion: '0.1.0', consoleAddress: { Option: ConsoleAddressOption.HiveSubdomain, Host: 'hprod.hives.pragmatic-tech.ai', IngressAddress: null }, enrolledBy: 'agent' })
+        assert.deepEqual([...(disposable.tags ?? [])].sort(), [ObjectTag.Teardown, ObjectTag.Temporary])
+        assert.equal((f.directory.GetHive('hdisp') as PlatformHiveRecord).tags?.includes(ObjectTag.Teardown), true)
+        assert.equal(production.tags, undefined)
     }
     finally
     {
