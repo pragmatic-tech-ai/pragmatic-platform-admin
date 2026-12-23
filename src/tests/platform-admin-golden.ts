@@ -41,6 +41,7 @@ export class PlatformAdminGolden
      *  sign-in address from the hosted owner-password reset and the governed platform.tenant.federate action #62 — new
      *  action route and handler-side logic only): no settings changed. Re-pinned at 0.1.53 for the version bump alone
      *  (carries the governed platform.environment.create action #64 — a new action route and handler only, no descriptor
-     *  settings changed): no settings changed. */
-    public static readonly Digest = 'sha256:1a28800b038ff4c6688b5dab6e2369e761b6b4de22096dc3d3059939e20a8e02'
+     *  settings changed): no settings changed. Re-pinned at 0.1.54 for the version bump alone (the Hosted-hive
+     *  environment-intent gate — publisher and pull-handler logic only, no descriptor settings changed): no settings changed. */
+    public static readonly Digest = 'sha256:4d0ae57112fbd89b318f0ee157379be3c8a60789d878fd03f653d53992a56ac0'
 }
