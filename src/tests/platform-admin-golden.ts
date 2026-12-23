@@ -47,6 +47,9 @@ export class PlatformAdminGolden
      *  that fixes Hosted graph-create; a new action route and handler only, no descriptor settings changed): no settings
      *  changed. Re-pinned at 0.1.57 for the version bump (autonomous disposable-tenant teardown #68 — owning-tenant tag
      *  fold into hive/env + a governed ?cascade=true on tenant/hive delete; gate and route/handler logic only, the
-     *  descriptor ToJson is unchanged, only the version-driven content digest moved): no settings changed. */
-    public static readonly Digest = 'sha256:7ac7328b0a86fb027d824beb83e9c55098e05d79d9be89f6d64291642c381929'
+     *  descriptor ToJson is unchanged, only the version-driven content digest moved): no settings changed.
+     *  Re-pinned at 0.1.58 for the version bump (first-class platform.tenant.teardown catalogued action #70 — a new
+     *  action route/handler and action-catalogue entry only; the descriptor ToJson is version-only on top of #69's
+     *  hiveHostId variable, so only the version-driven content digest moved): no settings changed. */
+    public static readonly Digest = 'sha256:b47931839b1244dd04729eebf837a80fbcb5de21b0072b5887a5c889e3e04819'
 }
