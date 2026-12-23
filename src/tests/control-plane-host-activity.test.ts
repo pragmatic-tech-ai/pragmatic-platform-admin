@@ -291,7 +291,7 @@ describe('ControlPlaneHost operator action audit', () =>
 
     it('audits a handler throw as a 500 with the real actor, exactly once', async () =>
     {
-        const res = await Harness.Send(host, 'DELETE', '/api/environments/e1/graphs/g1', {})
+        const res = await Harness.Send(host, 'DELETE', '/api/environments/e1/graphs/g1')
         assert.equal(res.status, 500)
         const recent = (await audit.Recent(10))
         assert.equal(recent.length, 1)
