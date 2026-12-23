@@ -463,7 +463,8 @@ export class PlatformDirectory implements ITenantRecordSource
     {
         K8sManifestBuilder.AssertValidHiveId(input.id)
         this.AssertNew(RecordKind.Hive, input.id, this.hives.Get(input.id))
-        if (this.tenants.Get(input.tenantId) === undefined)
+        const tenant = this.tenants.Get(input.tenantId)
+        if (tenant === undefined)
         {
             throw new UnknownTenantError(input.tenantId)
         }
@@ -484,6 +485,15 @@ export class PlatformDirectory implements ITenantRecordSource
             enrolledAt: stamp,
             enrolledBy: input.enrolledBy,
             ...(input.console === undefined ? {} : { console: input.console }),
+        }
+        // A placed hive inherits its tenant's automation tags at enrolment (object-tag ceilings, B-tag-2), so a new hive
+        // record is self-descriptive. The gate no longer depends on this copy — PlatformObjectTagSource folds the owning
+        // tenant's tags live at decision time — so a hive enrolled before this (or whose tenant is tagged later) still
+        // reads disposable through its tenant; this keeps the stored record in step for display and direct readers. A
+        // production (untagged) tenant leaves the hive untagged.
+        if (tenant.tags !== undefined && tenant.tags.length > 0)
+        {
+            record.tags = [...tenant.tags]
         }
         await this.hives.Put(record)
         return record

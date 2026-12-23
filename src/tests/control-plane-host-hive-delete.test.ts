@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, it } from 'node:test'
 import { FakeProvisioning } from './fake-provisioning.js'
 import { RolloutFixture } from './rollout-fixture.js'
 import { ControlPlaneHost } from '../control-plane-host.js'
-import { type IEnvironmentService, type IGraphService, HiveOrchestratorFactory, HiveBackend, InfraMode, MemoryRecordMap } from '../tenant-plane/index.js'
+import { type IEnvironmentService, type IGraphService, type EnvironmentRecord, HiveOrchestratorFactory, HiveBackend, InfraMode, MemoryRecordMap, EnvType, Template, EnvStatus } from '../tenant-plane/index.js'
 import { PlacementStore, PlacementState, type PlacementRecord } from '../placement/placement-record.js'
 import { PlacementRegistry } from '../placement/placement-registry.js'
 import { OperatorRole, type IOperatorIdentity, type OperatorPrincipal, type OperatorSummary } from '../operator-identity.js'
@@ -22,6 +22,40 @@ import { InMemoryAuditRepository } from '@pragmatic-tech-ai/pragmatic-app-host'
 
 type Reply = { status: number; body: string }
 type DeleteBody = { ok?: boolean; retained?: string[]; failed?: string[]; notice?: string; error?: string; code?: string }
+
+/** A minimal environment store serving both the directory's environment lookup (List) and the host's IEnvironmentService
+ *  (List + Delete) over one shared array, so a cascade's Service.Delete also clears the directory's hive-deletable check.
+ *  Every other IEnvironmentService method is unused by the delete path. */
+class FakeEnvironments
+{
+    public readonly records: EnvironmentRecord[] = []
+    public readonly deleted: string[] = []
+
+    public static Record(name: string, hiveId: string, tenantId: string): EnvironmentRecord
+    {
+        return { name, type: EnvType.Development, template: Template.DevBlank, environmentId: name, hiveId, tenantId, createdAt: new Date(0).toISOString(), status: EnvStatus.Running }
+    }
+
+    public List(): readonly EnvironmentRecord[]
+    {
+        return this.records
+    }
+
+    public async Delete(name: string): Promise<void>
+    {
+        this.deleted.push(name)
+        const index = this.records.findIndex(r => r.name === name)
+        if (index >= 0)
+        {
+            this.records.splice(index, 1)
+        }
+    }
+
+    public AsService(): IEnvironmentService
+    {
+        return this as unknown as IEnvironmentService
+    }
+}
 
 class FakeOperator implements IOperatorIdentity
 {
@@ -80,6 +114,7 @@ describe('ControlPlaneHost hive and tenant delete decommission the placements th
     let placements: PlacementRegistry
     let audit: InMemoryAuditRepository
     let events: string[]
+    let fakeEnv: FakeEnvironments
 
     beforeEach(async () =>
     {
@@ -87,11 +122,12 @@ describe('ControlPlaneHost hive and tenant delete decommission the placements th
         const root = join(parent, 'static')
         mkdirSync(root)
         writeFileSync(join(root, 'index.html'), '<h1>portal</h1>')
+        fakeEnv = new FakeEnvironments()
         directory = new PlatformDirectory(
             new ClientRegistry(join(parent, 'clients.json')),
             new TenantRegistry(join(parent, 'tenants.json')),
             new HiveRegistry(join(parent, 'hives.json')),
-            { List: () => [] })
+            fakeEnv)
         await directory.Load()
         await directory.RecordClient({ id: 'acme', displayName: 'Acme' })
         events = []
@@ -111,7 +147,7 @@ describe('ControlPlaneHost hive and tenant delete decommission the placements th
         placements = new PlacementRegistry(placementStore)
         audit = new InMemoryAuditRepository()
         const sessions = await HostSessions.With(FakeOperator.Token, FakeOperator.Principal())
-        host = new ControlPlaneHost({ Service: {} as IEnvironmentService, Graphs: {} as IGraphService, PortalRoot: root, Operator: new FakeOperator(), Sessions: sessions.Sessions,
+        host = new ControlPlaneHost({ Service: fakeEnv.AsService(), Graphs: {} as IGraphService, PortalRoot: root, Operator: new FakeOperator(), Sessions: sessions.Sessions,
             Directory: directory, Entitlements: TestEntitlements.Gate(directory), Deployments: deployments, Provisioning: new FakeProvisioning(directory).AsService(), Observations: RolloutFixture.Observations(parent),
             Placements: placements, Audit: audit })
         await host.Listen(0, '127.0.0.1')
@@ -211,5 +247,30 @@ describe('ControlPlaneHost hive and tenant delete decommission the placements th
         await placements.Schedule(p.id, { HostId: 'h1', Label: 't-sched-aaaa', HiveHostName: 'x', EngineVersion: '0.1.0', ChartDigest: 'sha256:' + 'a'.repeat(64) })
         assert.equal((await Harness.Send(host, 'DELETE', '/api/tenants/t-sched')).status, 200)
         assert.equal(placements.Get(p.id)?.state, PlacementState.Removing)
+    })
+
+    it('a non-empty hive 409s a bare delete, but ?cascade=true deletes its environments first, then the hive', async () =>
+    {
+        fakeEnv.records.push(FakeEnvironments.Record('e1', 'local1', 't-local1'), FakeEnvironments.Record('e2', 'local1', 't-local1'))
+        assert.equal((await Harness.Send(host, 'DELETE', '/api/hives/local1')).status, 409, 'a non-empty hive still fails closed without cascade')
+        assert.ok(directory.GetHive('local1') !== undefined)
+        const r = await Harness.Send(host, 'DELETE', '/api/hives/local1?cascade=true')
+        assert.equal(r.status, 200)
+        assert.deepEqual([...fakeEnv.deleted].sort(), ['e1', 'e2'])
+        assert.equal(directory.GetHive('local1'), undefined)
+        assert.equal((await audit.Recent(10)).find(e => e.Action === 'DELETE')?.Note, 'cascaded teardown (cascade=true)')
+    })
+
+    it('a tenant that owns a hive 409s a bare delete, but ?cascade=true tears down its hives, then the tenant', async () =>
+    {
+        const id = await placed('local1', 't-local1')
+        assert.equal((await Harness.Send(host, 'DELETE', '/api/tenants/t-local1')).status, 409, 'a tenant with a hive still fails closed without cascade')
+        assert.ok(directory.GetTenant('t-local1') !== undefined)
+        const r = await Harness.Send(host, 'DELETE', '/api/tenants/t-local1?cascade=true')
+        assert.equal(r.status, 200)
+        assert.equal(directory.GetHive('local1'), undefined, 'the hive is torn down by the cascade')
+        assert.equal(placements.Get(id)?.state, PlacementState.Removing, 'the hive\'s slot is freed')
+        assert.equal(directory.GetTenant('t-local1'), undefined, 'then the tenant itself')
+        assert.equal((await audit.Recent(10)).find(e => e.Action === 'DELETE')?.Note, 'cascaded teardown (cascade=true)')
     })
 })
