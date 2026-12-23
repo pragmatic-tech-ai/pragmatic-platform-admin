@@ -48,5 +48,5 @@ export class PlatformAdminGolden
      *  changed. Re-pinned at 0.1.57 for the version bump (autonomous disposable-tenant teardown #68 — owning-tenant tag
      *  fold into hive/env + a governed ?cascade=true on tenant/hive delete; gate and route/handler logic only, the
      *  descriptor ToJson is unchanged, only the version-driven content digest moved): no settings changed. */
-    public static readonly Digest = 'sha256:936f8b0cd6f864d39ad2e99f94616f2bd18e49f877f8091b37ea14eb5840ede0'
+    public static readonly Digest = 'sha256:7ac7328b0a86fb027d824beb83e9c55098e05d79d9be89f6d64291642c381929'
 }
