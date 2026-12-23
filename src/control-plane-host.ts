@@ -560,6 +560,14 @@ export class ControlPlaneHost
     private static readonly ForceValue = 'true'
     /** The audit note of a delete anyway (the query itself is never audited). */
     private static readonly ForcedNote = 'deleted anyway (force=true)'
+    /** `DELETE /api/(tenants|hives)/ID?cascade=true`: tear down the object's children first (a tenant's hives, a hive's
+     *  environments) so the delete does not 409 on a non-empty object. Governed by the object's own TagGovernance(Delete),
+     *  so the single gate decision covers the whole cascade: autonomous on a teardown-tagged (disposable) object,
+     *  supervised on production. Opt-in: a bare delete still fails closed on a non-empty object. */
+    private static readonly CascadeParam = 'cascade'
+    private static readonly CascadeValue = 'true'
+    /** The audit note of a cascading teardown (the query itself is never audited). */
+    private static readonly CascadedNote = 'cascaded teardown (cascade=true)'
     private static readonly ForgetFailedLogPrefix = '[hive-delete] hive '
     private static readonly TenantDeleteLogPrefix = '[tenant-delete] tenant '
     private static readonly ForgetAdvertLogInfix = ': forgetting its console advert failed: '
@@ -2261,9 +2269,14 @@ export class ControlPlaneHost
         const C = ControlPlaneHost
         JsonApi.Drain(ctx.Request)
         const id = ctx.Param(C.IdParam)
+        const cascade = ctx.Query.get(C.CascadeParam) === C.CascadeValue
         if (resource !== PlatformResource.Hives)
         {
-            await this.DeletePlatform(resource, id)
+            await this.DeletePlatform(resource, id, cascade)
+            if (cascade)
+            {
+                ctx.NoteAudit(C.CascadedNote)
+            }
             ctx.WriteJson(C.StatusOk, { ok: true })
             return
         }
@@ -2276,13 +2289,13 @@ export class ControlPlaneHost
         let outcome: HiveDeleteOutcome
         try
         {
-            outcome = await this.DeleteHiveEverywhere(id)
+            outcome = await this.DeleteHiveEverywhere(id, cascade)
         }
         finally
         {
             this.hiveWrites.delete(id)
         }
-        const note = C.HiveDeleteNote(outcome, force)
+        const note = C.HiveDeleteNote(outcome, force, cascade)
         if (note !== undefined)
         {
             ctx.NoteAudit(note)
@@ -2290,13 +2303,19 @@ export class ControlPlaneHost
         ctx.WriteJson(C.StatusOk, { ok: true, ...outcome })
     }
 
-    /** Deletes a tenant. Hives are deleted by DeleteHiveEverywhere, under the per-hive operation lock. */
-    private async DeletePlatform(resource: PlatformResource, id: string): Promise<void>
+    /** Deletes a tenant. Hives are deleted by DeleteHiveEverywhere, under the per-hive operation lock. With `cascade`, the
+     *  tenant's hives (and their environments) are torn down first, so a disposable tenant can be removed in one governed
+     *  call instead of a hand-ordered sequence; without it the hives guard still 409s a non-empty tenant. */
+    private async DeletePlatform(resource: PlatformResource, id: string, cascade: boolean): Promise<void>
     {
         const directory = this.options.Directory
         switch (resource)
         {
             case PlatformResource.Tenants:
+                if (cascade)
+                {
+                    await this.CascadeTenantHives(id)
+                }
                 // Fail-closed: the hives guard runs first, then the per-tenant IdP is torn down BEFORE the record is removed,
                 // so a teardown failure leaves the tenant record for retry rather than stranding a live IdP.
                 directory.AssertTenantDeletable(id)
@@ -2367,13 +2386,17 @@ export class ControlPlaneHost
 
     /** The audit note of a hive delete: that it was a delete anyway, what it kept (`retained: ...`) and which environment
      *  namespaces it could not delete (`failed: ...`). */
-    private static HiveDeleteNote(outcome: HiveDeleteOutcome, forced: boolean): string | undefined
+    private static HiveDeleteNote(outcome: HiveDeleteOutcome, forced: boolean, cascaded: boolean): string | undefined
     {
         const C = ControlPlaneHost
         const parts: string[] = []
         if (forced)
         {
             parts.push(C.ForcedNote)
+        }
+        if (cascaded)
+        {
+            parts.push(C.CascadedNote)
         }
         if (outcome.retained.length > 0)
         {
@@ -2393,9 +2416,13 @@ export class ControlPlaneHost
      * placement held, exactly as the customer "leave hive" flow does. The platform reaches into no cluster itself (the
      * customer's own engine removes its workloads for a self-run hive), so `force` changes nothing but the audit note.
      */
-    private async DeleteHiveEverywhere(id: string): Promise<HiveDeleteOutcome>
+    private async DeleteHiveEverywhere(id: string, cascade: boolean = false): Promise<HiveDeleteOutcome>
     {
         const directory = this.options.Directory
+        if (cascade)
+        {
+            await this.CascadeHiveEnvironments(id)
+        }
         directory.AssertHiveDeletable(id)
         const placements = this.options.Placements
         const placement = placements?.OfHive(id)
@@ -2407,6 +2434,44 @@ export class ControlPlaneHost
         }
         await this.ForgetHiveAdvert(ControlPlaneHost.ForgetFailedLogPrefix, id)
         return { retained: [], failed: [] }
+    }
+
+    /**
+     * Tears down every hive a tenant being cascade-deleted owns, each by DeleteHiveEverywhere under the per-hive operation
+     * lock and itself cascading its environments — so a disposable tenant's whole infrastructure is removed in one governed
+     * call, in order (environments → hive → tenant). A hosted hive's placement is decommissioned, so its host-agent destroys
+     * the cluster and every environment and graph on the hive's own console dies with it; the control-plane records are the
+     * counterpart cleaned up here. The tenant teardown's own AssertTenantDeletable then finds no hives left.
+     */
+    private async CascadeTenantHives(tenantId: string): Promise<void>
+    {
+        for (const hive of this.options.Directory.ListHives(tenantId))
+        {
+            this.hiveWrites.add(hive.id)
+            try
+            {
+                await this.DeleteHiveEverywhere(hive.id, true)
+            }
+            finally
+            {
+                this.hiveWrites.delete(hive.id)
+            }
+        }
+    }
+
+    /**
+     * Deletes every environment record the hive owns in the platform registry before the hive is removed, so a cascade
+     * does not 409 on a non-empty hive. IEnvironmentService.Delete drops the environment's graphs with it. A hosted hive's
+     * environments live on its own in-cluster console (not the platform registry) and die with the cluster when its
+     * placement is removed, so this cleans up only the records the platform plane itself keeps (level-less or directly
+     * placed hives).
+     */
+    private async CascadeHiveEnvironments(hiveId: string): Promise<void>
+    {
+        for (const env of this.options.Service.List().filter(record => record.hiveId === hiveId))
+        {
+            await this.options.Service.Delete(env.name)
+        }
     }
 
     /**
