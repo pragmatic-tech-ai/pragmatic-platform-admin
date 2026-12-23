@@ -53,6 +53,11 @@ class FakeChannel implements IUpgradeChannel
         this.pending = pending
     }
 
+    public HostHealth(): Promise<{ fresh: boolean; lastReportAt: string | null; agentVersion: string | null }>
+    {
+        return Promise.resolve({ fresh: false, lastReportAt: null, agentVersion: null })
+    }
+
     public PullPending(): Promise<readonly PendingControlPlaneOrder[]>
     {
         return Promise.resolve(this.pending)

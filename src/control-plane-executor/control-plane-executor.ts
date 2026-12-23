@@ -1,4 +1,5 @@
 import type { SignedEnvelopeJson } from '@pragmatic-tech-ai/pragmatic-hive-protocol'
+import type { ControlPlaneHostHealthWire } from '../control-plane/control-plane-executor-link.js'
 import { ControlPlaneIntentStatus } from '../control-plane/control-plane-upgrade-intent.js'
 import type { ControlPlaneOrderVerifier } from './control-plane-order-verifier.js'
 import type { IHostOperations } from './control-plane-host-operations.js'
@@ -29,6 +30,8 @@ export interface IUpgradeChannel
     /** Reports a transition for one order; `runningDigest` is the pre-roll image, omitted when the order never verified;
      *  `reason` is set only on a terminal failure, naming the step and host error that abandoned the roll. */
     Report(id: string, status: ControlPlaneIntentStatus, runningDigest?: string, reason?: string): Promise<void>
+    /** The console's view of a hosting machine's agent: whether it is fresh, and when it last reported. */
+    HostHealth(machine: string): Promise<ControlPlaneHostHealthWire>
 }
 
 /** A pause between report retries, a seam so the loop is testable without real time. */

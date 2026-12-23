@@ -1,6 +1,6 @@
 import type { InternalApiCredential } from '@pragmatic-tech-ai/pragmatic-app-host'
 import type { SignedEnvelopeJson } from '@pragmatic-tech-ai/pragmatic-hive-protocol'
-import { ControlPlaneExecutorLink, type ControlPlanePullReplyWire, type ControlPlaneReportWire } from '../control-plane/control-plane-executor-link.js'
+import { ControlPlaneExecutorLink, type ControlPlaneHostHealthWire, type ControlPlanePullReplyWire, type ControlPlaneReportWire } from '../control-plane/control-plane-executor-link.js'
 import type { ControlPlaneIntentStatus } from '../control-plane/control-plane-upgrade-intent.js'
 import type { IUpgradeChannel, PendingControlPlaneOrder } from './control-plane-executor.js'
 
@@ -68,6 +68,22 @@ export class HttpUpgradeChannel implements IUpgradeChannel
         const url = new URL(ControlPlaneExecutorLink.ReportPath, this.base)
         const body: ControlPlaneReportWire = { id, status, ...(runningDigest === undefined ? {} : { runningDigest }), ...(reason === undefined ? {} : { reason }) }
         await this.Send(url, C.PostMethod, body)
+    }
+
+    public async HostHealth(machine: string): Promise<ControlPlaneHostHealthWire>
+    {
+        const C = HttpUpgradeChannel
+        const url = new URL(ControlPlaneExecutorLink.HostHealthPath, this.base)
+        url.searchParams.set(ControlPlaneExecutorLink.MachineParam, machine)
+        const body = C.ReadJson(await this.Send(url, C.GetMethod)) as Partial<ControlPlaneHostHealthWire> | null
+        const fresh = body?.fresh
+        const lastReportAt = body?.lastReportAt
+        const agentVersion = body?.agentVersion
+        if (typeof fresh !== 'boolean' || (lastReportAt !== null && typeof lastReportAt !== 'string') || (agentVersion !== null && typeof agentVersion !== 'string'))
+        {
+            throw new UpgradeChannelUnavailableError(C.BadBodyMessage)
+        }
+        return { fresh, lastReportAt, agentVersion }
     }
 
     /** One request with the executor bearer and a hard deadline; resolves the response text on a 2xx, throws otherwise. */

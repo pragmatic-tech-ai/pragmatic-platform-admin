@@ -429,7 +429,7 @@ export class ControlPlaneServer
             : new InternalHost(internalSettings, {
                 Discovery: discoveryBackend, Sink: entitlements, Customer: customerApi, Exchange: exchange, Issuers: issuers, ...(exchange === undefined ? {} : { Tunnels: new TunnelAdmission(exchange, hiveNames) }), Registry: new RegistryAuthorizer(directory, deployments, observations),
                 Verifier: internalSettings.Central === undefined ? undefined : CentralLoginVerifiers.Create(internalSettings.Central),
-                ...(controlPlane === undefined ? {} : { ControlPlaneExecutor: controlPlane }),
+                ...(controlPlane === undefined ? {} : { ControlPlaneExecutor: controlPlane, Hosts: hostRegistry }),
             })
         // Daily DNS re-check of verified domains (after approvals.Load; its interval timer is unref'd, so no shutdown hook).
         new DomainVerificationRechecker(approvals, domainVerifier).Start()

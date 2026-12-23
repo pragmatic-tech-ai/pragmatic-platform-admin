@@ -26,8 +26,19 @@ export interface ControlPlaneReportWire
     reason?: string
 }
 
+/** The host-health reply: what the console last heard from a hosting machine's agent. */
+export interface ControlPlaneHostHealthWire
+{
+    /** Whether the agent's newest report is recent and healthy. */
+    fresh: boolean
+    /** When the newest report arrived (ISO 8601), or null when the host has never reported. */
+    lastReportAt: string | null
+    /** The agent version the host is recorded with, or null when none is recorded. */
+    agentVersion: string | null
+}
+
 /**
- * The contract of the console's control-plane executor link: the two internal routes the co-located host executor
+ * The contract of the console's control-plane executor link: the internal routes the co-located host executor
  * reaches on the admin's internal listener (pull the pending self-upgrade orders it owns, report each lifecycle
  * transition back), the components query parameter, and the HMAC link label that keys the executor's bearer apart from
  * every other internal caller's. Both ends — the admin route (`ControlPlaneExecutorRoutes`) and the host channel
@@ -46,6 +57,10 @@ export class ControlPlaneExecutorLink
     public static readonly ReportPath = '/internal/v1/control-plane/orders/report'
     /** The components to pull for, comma-separated (e.g. `platform-admin`). */
     public static readonly ComponentsParam = 'components'
+    /** GET: what the console last heard from one hosting machine's agent (the executor's post-restart health gate). */
+    public static readonly HostHealthPath = '/internal/v1/control-plane/host-health'
+    /** The machine name to read the health of. */
+    public static readonly MachineParam = 'machine'
     private static readonly ComponentSeparator = ','
 
     /** Joins the components for the pull query. */
