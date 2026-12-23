@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { generateKeyPairSync } from 'node:crypto'
 import { ControlPlaneUpgrade, EnvelopeVerifier, InMemoryNonceLedger, KeyDirectory, MessageKind, Participant, ProtocolVerificationError, SignedEnvelope, SystemProtocolClock, VerificationFailure, type IProtocolClock, type SignedEnvelopeJson, type SigningPublicKey } from '@pragmatic-tech-ai/pragmatic-hive-protocol'
 import { MemoryRecordMap } from '../../tenant-plane/index.js'
-import { ControlPlaneIntentSigner } from '../control-plane-intent-signer.js'
+import { ControlPlaneIntentSigner, ControlPlaneSigners } from '../control-plane-intent-signer.js'
 import { RunningComponentVersions } from '../control-plane-component-sources.js'
 import { ControlPlaneUpgrades, type IControlPlaneDigests } from '../control-plane-upgrades.js'
 import { ControlPlaneIntentStatus, ControlPlaneIntentStore, ControlPlaneUpgradeRefusal, ControlPlaneUpgradeRefusedError, type ControlPlaneUpgradeIntent } from '../control-plane-upgrade-intent.js'
@@ -48,7 +48,7 @@ class Cases
         const digests = options.digests ?? new FakeDigests(new Map([[Cases.TargetVersion, Cases.TargetDigest]]))
         const service = new ControlPlaneUpgrades({
             Store: store,
-            Signer: signer,
+            Signers: new ControlPlaneSigners(signer),
             Digests: digests,
             RunningVersions: new RunningComponentVersions(new Map([[Cases.Component, Cases.Running]])),
         })

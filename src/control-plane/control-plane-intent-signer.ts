@@ -39,3 +39,33 @@ export class ControlPlaneIntentSigner
         return this.signer.Sign(ControlPlaneIntentSigner.Kind, this.Audience, order)
     }
 }
+
+/**
+ * Resolves the signer — and so the host-executor audience — a component's upgrade order is signed under. The co-located
+ * frontdoor components (platform-admin, platform-edge, ledger) share one executor on the frontdoor VPS and so one
+ * audience; the hive-laptop `host-agent` is rolled by a separate executor on another machine and must be addressed to
+ * its own audience, or the hive executor (verifying `Self = Participant.Host(hive-laptop)`) would reject an order signed
+ * for the frontdoor. One platform signing key underlies every signer — only the audience differs per component.
+ */
+export interface IControlPlaneSigners
+{
+    /** The signer for `component`'s order; its audience is the host executor that component is rolled by. */
+    For(component: string): ControlPlaneIntentSigner
+}
+
+/**
+ * A default signer (the co-located frontdoor executor's audience) with per-component overrides — `host-agent` to the
+ * hive executor's audience. A component with no override is signed under the fallback, so a frontdoor component keeps
+ * the frontdoor audience and only the explicitly-overridden components are addressed elsewhere.
+ */
+export class ControlPlaneSigners implements IControlPlaneSigners
+{
+    public constructor(private readonly fallback: ControlPlaneIntentSigner, private readonly overrides: ReadonlyMap<string, ControlPlaneIntentSigner> = new Map())
+    {
+    }
+
+    public For(component: string): ControlPlaneIntentSigner
+    {
+        return this.overrides.get(component) ?? this.fallback
+    }
+}

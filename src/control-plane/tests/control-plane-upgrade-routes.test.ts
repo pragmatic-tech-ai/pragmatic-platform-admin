@@ -6,7 +6,7 @@ import type { IEnvironmentService, IGraphService } from '../../tenant-plane/inde
 import { MemoryRecordMap } from '../../tenant-plane/index.js'
 import { ControlPlaneHost, type ControlPlaneHostOptions } from '../../control-plane-host.js'
 import { OperatorSessions } from '../../operator-sessions.js'
-import { ControlPlaneIntentSigner } from '../control-plane-intent-signer.js'
+import { ControlPlaneIntentSigner, ControlPlaneSigners } from '../control-plane-intent-signer.js'
 import { RunningComponentVersions } from '../control-plane-component-sources.js'
 import { ControlPlaneUpgrades, type IControlPlaneDigests } from '../control-plane-upgrades.js'
 import { ControlPlaneIntentStore, type ControlPlaneUpgradeIntent } from '../control-plane-upgrade-intent.js'
@@ -33,7 +33,7 @@ class RoutesFixture
         await store.Load()
         return new ControlPlaneUpgrades({
             Store: store,
-            Signer: ControlPlaneIntentSigner.FromPrivatePem(pair.privateKey, 'frontdoor-host'),
+            Signers: new ControlPlaneSigners(ControlPlaneIntentSigner.FromPrivatePem(pair.privateKey, 'frontdoor-host')),
             Digests: RoutesFixture.Digests(),
             RunningVersions: new RunningComponentVersions(new Map([[ControlPlaneUpgrades.PlatformAdminComponent, '0.1.40']])),
         })

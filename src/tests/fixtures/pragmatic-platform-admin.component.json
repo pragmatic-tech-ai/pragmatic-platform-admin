@@ -490,6 +490,13 @@
           "description": "PRAGMATIC_ADMIN_CONTROL_PLANE_HOST_ID: The frontdoor host executor the signed upgrade order is addressed to (its envelope audience). Unset, the self-upgrade action is absent."
         },
         {
+          "name": "hiveHostId",
+          "type": "string",
+          "required": false,
+          "secret": false,
+          "description": "PRAGMATIC_ADMIN_CONTROL_PLANE_HIVE_HOST_ID: The hive-laptop host executor the host-agent upgrade order is addressed to (its own envelope audience, distinct from the frontdoor hostId). Unset, a host-agent order falls back to the frontdoor audience and sits pending until the hive executor is enrolled."
+        },
+        {
           "name": "executorSecret",
           "type": "string",
           "required": false,

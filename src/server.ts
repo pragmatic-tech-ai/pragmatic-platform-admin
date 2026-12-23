@@ -102,7 +102,7 @@ import { ControlPlaneRoles, ControlPlaneStart, type IControlPlaneListenerStarts 
 import { ReleaseCatalogConfig, type IReleaseServices } from './release/release-catalog-config.js'
 import { ControlPlaneUpgrades } from './control-plane/control-plane-upgrades.js'
 import { ControlPlaneIntentStore } from './control-plane/control-plane-upgrade-intent.js'
-import { ControlPlaneIntentSigner } from './control-plane/control-plane-intent-signer.js'
+import { ControlPlaneIntentSigner, ControlPlaneSigners } from './control-plane/control-plane-intent-signer.js'
 import { RunningComponentVersions } from './control-plane/control-plane-component-sources.js'
 import { PlatformAdminComponent } from './platform-admin-component.js'
 import { PlatformReleaseCountersigner, type IReleaseCountersigner } from './release/release-countersigner.js'
@@ -178,6 +178,7 @@ export class ControlPlaneServer
     private static readonly SigningKeyRefEnvVar = 'PRAGMATIC_ADMIN_SIGNING_KEY_REF'
     /** The frontdoor host executor the control-plane upgrade order addresses; the action is absent until it is set. */
     private static readonly ControlPlaneHostIdEnvVar = 'PRAGMATIC_ADMIN_CONTROL_PLANE_HOST_ID'
+    private static readonly ControlPlaneHiveHostIdEnvVar = 'PRAGMATIC_ADMIN_CONTROL_PLANE_HIVE_HOST_ID'
     private static readonly TempSuffix = '.tmp'
     private static readonly PublicKeyMode = 0o644
     private static readonly SignaturesFileName = PlatformHiveOrchestratorFactory.SignaturesFileName
@@ -571,9 +572,20 @@ export class ControlPlaneServer
         }
         const store = new ControlPlaneIntentStore(await database.Map(PlatformAdminRegistry.ControlPlaneIntents))
         await store.Load()
-        const signer = ControlPlaneIntentSigner.FromPrivatePem(await keys.PrivateKey(signingKeyRef), hostId)
+        const signingPem = await keys.PrivateKey(signingKeyRef)
+        // The frontdoor components share the frontdoor executor's audience; host-agent, rolled by the hive executor on
+        // another machine, is signed for its own audience when a hive host id is configured (and sits pending, inert,
+        // until that hive executor is enrolled). One signing key underlies both — only the audience differs.
+        const frontdoor = ControlPlaneIntentSigner.FromPrivatePem(signingPem, hostId)
+        const hiveHostId = env[ControlPlaneServer.ControlPlaneHiveHostIdEnvVar]?.trim()
+        const overrides = new Map<string, ControlPlaneIntentSigner>()
+        if (hiveHostId !== undefined && hiveHostId.length > 0)
+        {
+            overrides.set(ControlPlaneUpgrades.HostAgentComponent, ControlPlaneIntentSigner.FromPrivatePem(signingPem, hiveHostId))
+        }
+        const signers = new ControlPlaneSigners(frontdoor, overrides)
         const running = new RunningComponentVersions(new Map([[ControlPlaneUpgrades.PlatformAdminComponent, PlatformAdminComponent.Version]]))
-        return new ControlPlaneUpgrades({ Store: store, Signer: signer, Digests: digests, RunningVersions: running })
+        return new ControlPlaneUpgrades({ Store: store, Signers: signers, Digests: digests, RunningVersions: running })
     }
 
     /** Derives the operator bootstrap settings and cookie policy from the environment (reads the password file, if one is named). */

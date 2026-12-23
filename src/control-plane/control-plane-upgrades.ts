@@ -3,7 +3,7 @@ import { VersionOrder } from '../version-order.js'
 import { ControlPlaneIntentStatus, ControlPlaneUpgradeRefusal, ControlPlaneUpgradeRefusedError, type ControlPlaneIntentStore, type ControlPlaneUpgradeIntent } from './control-plane-upgrade-intent.js'
 import { ControlPlaneComponentStatuses, type ControlPlaneComponentStatus } from './control-plane-component-status.js'
 import type { ControlPlaneOrderWire } from './control-plane-executor-link.js'
-import type { ControlPlaneIntentSigner } from './control-plane-intent-signer.js'
+import type { IControlPlaneSigners } from './control-plane-intent-signer.js'
 
 /** Where the running version of a frontdoor component is read (so an upgrade can refuse a non-newer target). */
 export interface IRunningComponentVersions
@@ -32,7 +32,7 @@ interface ControlPlaneTarget
 export interface ControlPlaneUpgradesDeps
 {
     Store: ControlPlaneIntentStore
-    Signer: ControlPlaneIntentSigner
+    Signers: IControlPlaneSigners
     Digests: IControlPlaneDigests
     RunningVersions: IRunningComponentVersions
     /** The id random source (tests pin it); default crypto random. The signed envelope carries its own nonce and times. */
@@ -49,16 +49,24 @@ export interface ControlPlaneUpgradesDeps
  */
 export class ControlPlaneUpgrades
 {
-    /** The frontdoor control-plane components the governed self-upgrade action manages. */
+    /** The control-plane components the governed self-upgrade action manages. The first three are co-located frontdoor
+     *  components rolled by the frontdoor executor; `host-agent` is the hive-laptop Docker container rolled by the hive
+     *  executor (its own audience, Docker recreate, no pre-roll dump — see §2 of the host-agent upgrade design). */
     public static readonly PlatformAdminComponent = 'platform-admin'
     public static readonly PlatformEdgeComponent = 'platform-edge'
     public static readonly LedgerComponent = 'ledger'
+    /** The hive-laptop host agent. Named `host-agent` (not `pragmatic-host-agent`) so the registry repo resolves to
+     *  `<namespace>/pragmatic-host-agent`, never a doubled `pragmatic-pragmatic-…` prefix. */
+    public static readonly HostAgentComponent = 'host-agent'
     private static readonly SupportedComponents: ReadonlySet<string> = new Set([
         ControlPlaneUpgrades.PlatformAdminComponent,
         ControlPlaneUpgrades.PlatformEdgeComponent,
         ControlPlaneUpgrades.LedgerComponent,
+        ControlPlaneUpgrades.HostAgentComponent,
     ])
-    /** The components that carry state, so a roll takes a pre-roll dump by default (platform-edge is stateless). */
+    /** The components that carry state, so a roll takes a pre-roll dump by default. platform-edge is stateless, and the
+     *  host agent keeps its identity/placement state on a bind mount preserved across the container recreate (nothing to
+     *  dump), so both roll with no dump. */
     private static readonly StatefulComponents: ReadonlySet<string> = new Set([
         ControlPlaneUpgrades.PlatformAdminComponent,
         ControlPlaneUpgrades.LedgerComponent,
@@ -249,7 +257,7 @@ export class ControlPlaneUpgrades
 
     private async Record(component: string, target: ControlPlaneTarget, publishedBy: string, approvalId: string | null): Promise<ControlPlaneUpgradeIntent>
     {
-        const envelope = this.deps.Signer.Sign({ Component: component, TargetDigest: target.TargetDigest, TargetVersion: target.TargetVersion, DumpBeforeRoll: target.DumpBeforeRoll })
+        const envelope = this.deps.Signers.For(component).Sign({ Component: component, TargetDigest: target.TargetDigest, TargetVersion: target.TargetVersion, DumpBeforeRoll: target.DumpBeforeRoll })
         const record: ControlPlaneUpgradeIntent = {
             id: this.NewId(),
             component,
