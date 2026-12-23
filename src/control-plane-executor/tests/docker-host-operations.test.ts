@@ -196,15 +196,18 @@ describe('DockerHostOperations', () =>
         }
     })
 
-    it('passes the gate only on a fresh report that arrived after the restart', async () =>
+    it('passes the gate only on a fresh report strictly newer than the pre-restart baseline', async () =>
     {
         const bench = await Bench.Open()
         try
         {
+            // Apply reads the baseline (the old container's final report, here Start+0) after the rm; the gate must then
+            // wait for a report NEWER than it. A failed read and a fresh-but-not-newer report both keep it polling.
+            bench.Channel.Answers = [Bench.Health(true, 0), new Error('unreachable'), Bench.Health(true, -1_000), Bench.Health(true, 3_000)]
             await bench.Operations.Swap(Wire.Component, Wire.TargetDigest)
             await bench.Operations.Apply(Wire.Component)
-            bench.Channel.Answers = [new Error('unreachable'), Bench.Health(true, -1_000), Bench.Health(false, 6_000), Bench.Health(true, 7_000)]
             assert.equal(await bench.Operations.AwaitHealthy(Wire.Component), true)
+            // One baseline read during Apply, then three gate polls (unreachable, not-newer, newer).
             assert.deepEqual(bench.Channel.Machines, ['hive-laptop', 'hive-laptop', 'hive-laptop', 'hive-laptop'])
         }
         finally
@@ -213,14 +216,18 @@ describe('DockerHostOperations', () =>
         }
     })
 
-    it('times out when the agent never dials home again', async () =>
+    it('times out when no report advances past the baseline', async () =>
     {
         const bench = await Bench.Open()
         try
         {
-            bench.Channel.Answers = [Bench.Health(true, -1_000)]
+            // Baseline Start+0, then every gate read is fresh but exactly at the baseline (never newer): the gate times out.
+            bench.Channel.Answers = [Bench.Health(true, 0)]
+            await bench.Operations.Swap(Wire.Component, Wire.TargetDigest)
+            await bench.Operations.Apply(Wire.Component)
             assert.equal(await bench.Operations.AwaitHealthy(Wire.Component), false)
-            assert.equal(bench.Channel.Machines.length, 4)
+            // One baseline read during Apply, then four gate polls at 0/5k/10k/15k ms before the 20s timeout.
+            assert.equal(bench.Channel.Machines.length, 5)
         }
         finally
         {

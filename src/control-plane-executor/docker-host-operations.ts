@@ -86,6 +86,12 @@ export class DockerHostOperations implements IHostOperations
     private readonly now: () => Date
     private readonly sleep: (ms: number) => Promise<void>
     private swapped: string | undefined
+    // The gate is clock-domain-consistent: both sides of the comparison are the ADMIN's `lastReportAt`. Before the
+    // restart (after the old container is removed, so its final report is frozen) the agent's last report is captured as
+    // the baseline; the gate then waits for the admin to hold a report STRICTLY NEWER than it, which can only come from
+    // the recreated agent. The executor-clock `restartedAt` is a fallback bound used only when the baseline read fails
+    // (never comparing the executor's clock to the admin's unless there is no admin baseline to compare against).
+    private baselineReportAt: string | null
     private restartedAt: Date
 
     public constructor(private readonly target: DockerHostTarget, private readonly channel: IUpgradeChannel, private readonly commands: IHostCommands = new PodmanHostCommands(), timing: DockerHostTiming = {})
@@ -94,6 +100,7 @@ export class DockerHostOperations implements IHostOperations
         this.healthTimeoutMs = timing.HealthTimeoutMs ?? DockerHostOperations.DefaultHealthTimeoutMs
         this.now = timing.Now ?? (() => new Date())
         this.sleep = timing.Sleep ?? (ms => new Promise(resolve => setTimeout(resolve, ms)))
+        this.baselineReportAt = null
         this.restartedAt = this.now()
     }
 
@@ -219,6 +226,10 @@ export class DockerHostOperations implements IHostOperations
         {
             // There may be no container to remove (a rollback after a failed run); a real leftover fails the run below.
         }
+        // The old container is now gone and can report no more, so the agent's current last report is frozen: capture it
+        // as the baseline AFTER the removal (not before), or a last-moment report from the old container would race past
+        // an earlier baseline and the gate would pass on the agent we just replaced.
+        this.baselineReportAt = await this.LastReportAtOrNull()
         const args = [
             C.RunVerb, C.DetachFlag, C.NameFlag, this.target.ContainerName, C.RestartFlag, C.RestartPolicy, C.NetworkFlag, C.HostNetwork,
             C.VolumeFlag, C.SocketPath + C.VolumeSeparator + C.SocketPath, C.GroupAddFlag, groupId,
@@ -234,17 +245,43 @@ export class DockerHostOperations implements IHostOperations
         this.restartedAt = this.now()
     }
 
-    /** One host-health read; a failed read is not-yet-healthy. */
+    /**
+     * One host-health read: healthy when the console holds a FRESH report that is strictly newer than the baseline
+     * captured just before the recreate (admin-domain on both sides). When no baseline was captured (the pre-restart read
+     * failed, or the agent had never reported), it falls back to the executor-clock restart instant. A failed read is
+     * not-yet-healthy, so the gate keeps polling until its timeout.
+     */
     private async DialledHome(): Promise<boolean>
     {
         try
         {
             const health = await this.channel.HostHealth(this.target.MachineName)
-            return health.fresh && health.lastReportAt !== null && Date.parse(health.lastReportAt) > this.restartedAt.getTime()
+            if (!health.fresh || health.lastReportAt === null)
+            {
+                return false
+            }
+            if (this.baselineReportAt !== null)
+            {
+                return Date.parse(health.lastReportAt) > Date.parse(this.baselineReportAt)
+            }
+            return Date.parse(health.lastReportAt) > this.restartedAt.getTime()
         }
         catch
         {
             return false
+        }
+    }
+
+    /** The console's current `lastReportAt` for the agent, or null when the read fails or the agent has never reported. */
+    private async LastReportAtOrNull(): Promise<string | null>
+    {
+        try
+        {
+            return (await this.channel.HostHealth(this.target.MachineName)).lastReportAt
+        }
+        catch
+        {
+            return null
         }
     }
 }
