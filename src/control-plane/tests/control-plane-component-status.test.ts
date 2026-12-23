@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { generateKeyPairSync } from 'node:crypto'
 import { MemoryRecordMap } from '../../tenant-plane/index.js'
 import type { SignedEnvelopeJson } from '@pragmatic-tech-ai/pragmatic-hive-protocol'
-import { ControlPlaneIntentSigner } from '../control-plane-intent-signer.js'
+import { ControlPlaneIntentSigner, ControlPlaneSigners } from '../control-plane-intent-signer.js'
 import { RunningComponentVersions } from '../control-plane-component-sources.js'
 import { ControlPlaneUpgrades, type IControlPlaneDigests } from '../control-plane-upgrades.js'
 import { ControlPlaneIntentStatus, ControlPlaneIntentStore, type ControlPlaneUpgradeIntent } from '../control-plane-upgrade-intent.js'
@@ -169,7 +169,7 @@ class ServiceCases
         await store.Load()
         return new ControlPlaneUpgrades({
             Store: store,
-            Signer: ControlPlaneIntentSigner.FromPrivatePem(pair.privateKey, 'frontdoor-host'),
+            Signers: new ControlPlaneSigners(ControlPlaneIntentSigner.FromPrivatePem(pair.privateKey, 'frontdoor-host')),
             Digests: new FakeDigests(new Map([[ServiceCases.TargetVersion, ServiceCases.TargetDigest]])),
             RunningVersions: new RunningComponentVersions(new Map([[ServiceCases.Component, ServiceCases.Running]])),
         })
@@ -188,7 +188,7 @@ describe('ControlPlaneUpgrades.ComponentStatuses', () =>
         const service = await ServiceCases.Service()
         const statuses = service.ComponentStatuses()
         assert.deepEqual(statuses.map(s => s.component),
-            [ControlPlaneUpgrades.PlatformAdminComponent, ControlPlaneUpgrades.PlatformEdgeComponent, ControlPlaneUpgrades.LedgerComponent])
+            [ControlPlaneUpgrades.PlatformAdminComponent, ControlPlaneUpgrades.PlatformEdgeComponent, ControlPlaneUpgrades.LedgerComponent, ControlPlaneUpgrades.HostAgentComponent])
         for (const status of statuses)
         {
             assert.equal(status.latest, null)

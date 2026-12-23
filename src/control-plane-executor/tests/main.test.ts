@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, it } from 'node:test'
-import { ControlPlaneExecutorConfigError, ControlPlaneExecutorHost, ControlPlaneTargetField } from '../main.js'
+import { ControlPlaneExecutorConfigError, ControlPlaneExecutorHost, ControlPlaneHostRuntime, ControlPlaneTargetField } from '../main.js'
 
 describe('ControlPlaneExecutorHost.ReadConfig', () =>
 {
@@ -117,5 +117,37 @@ describe('ControlPlaneExecutorHost.ReadConfig', () =>
     {
         assert.throws(() => H.ReadConfig({ ...base, [H.TrustRootFileEnvVar]: join(dir, 'no-such.pem') }),
             (error: unknown) => error instanceof ControlPlaneExecutorConfigError && error.message.includes(H.TrustRootFileEnvVar))
+    })
+
+    it('runs on podman with no docker target unless the runtime says docker', () =>
+    {
+        const config = H.ReadConfig(base)
+        assert.equal(config.HostRuntime, ControlPlaneHostRuntime.Podman)
+        assert.equal(config.DockerTarget, undefined)
+    })
+
+    it('builds the host-agent docker target with the launcher environment, needing no quadlet', () =>
+    {
+        const env = { ...base, [H.HostRuntimeEnvVar]: 'docker', [H.HostIdEnvVar]: 'hive-laptop', [H.HostAgentMeshAddressEnvVar]: '100.64.0.3', [H.HostAgentHiveSlotsEnvVar]: '3' }
+        delete (env as Record<string, string>)[H.QuadletEnvVar]
+        const config = H.ReadConfig(env)
+        assert.deepEqual([...config.Components], ['host-agent'])
+        const target = config.DockerTarget
+        assert.ok(target !== undefined)
+        assert.equal(target.MarkerPath, '/var/lib/pragmatic-host-agent/.control-plane-previous-image')
+        assert.deepEqual([...target.Env], [
+            ['PRAGMATIC_HOST_STATE_DIR', '/var/lib/pragmatic-host-agent'],
+            ['PRAGMATIC_HOST_MACHINE_NAME', 'hive-laptop'],
+            ['PRAGMATIC_HOST_MESH_ADDRESS', '100.64.0.3'],
+            ['PRAGMATIC_HOST_HIVE_SLOTS', '3'],
+            ['PRAGMATIC_HOST_TRUST_ROOT_FILE', '/etc/pragmatic-host-agent/platform-signing-key.pub'],
+        ])
+    })
+
+    it('rejects an unknown runtime, and any component but host-agent under docker', () =>
+    {
+        assert.throws(() => H.ReadConfig({ ...base, [H.HostRuntimeEnvVar]: 'containerd' }), ControlPlaneExecutorConfigError)
+        assert.throws(() => H.ReadConfig({ ...base, [H.HostRuntimeEnvVar]: 'docker', [H.ComponentsEnvVar]: 'platform-admin' }),
+            (error: unknown) => error instanceof ControlPlaneExecutorConfigError && error.message.includes('platform-admin'))
     })
 })

@@ -174,9 +174,9 @@ export class PodmanHostOperations implements IHostOperations
     private static readonly ColonReplacement = '-'
     private static readonly DigestSeparator = '@'
     /** An image reference pinned by digest: `<repository>@sha256:<64 hex>`. Group 1 is the repository, group 2 the digest. */
-    private static readonly RefWithDigest = /^(.+)@(sha256:[0-9a-f]{64})$/
+    public static readonly RefWithDigest = /^(.+)@(sha256:[0-9a-f]{64})$/
     /** A bare index digest with no repository: `sha256:<64 hex>`. */
-    private static readonly BareDigest = /^sha256:[0-9a-f]{64}$/
+    public static readonly BareDigest = /^sha256:[0-9a-f]{64}$/
     private static readonly MissingImageMessage = 'the Quadlet has no Image= line: '
     private static readonly NotPinnedMessage = 'the Quadlet Image is not pinned by a sha256 digest: '
     private static readonly NoRepositoryMessage = 'the Quadlet Image names no repository to pull the target digest from: '

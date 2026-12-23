@@ -142,6 +142,7 @@ export class PlatformAdminComponent
                 description: 'The frontdoor control-plane self-upgrade action (Option A): it mints a signed upgrade order a host executor pulls, and (with the executor secret) serves the executor its pull/report routes on the internal listener. Off until a host executor id is set (and the release read credential, which resolves the target digest).',
                 settings: [
                     { name: 'hostId', type: SettingType.String, source: 'PRAGMATIC_ADMIN_CONTROL_PLANE_HOST_ID', description: 'The frontdoor host executor the signed upgrade order is addressed to (its envelope audience). Unset, the self-upgrade action is absent.' },
+                    { name: 'hiveHostId', type: SettingType.String, source: 'PRAGMATIC_ADMIN_CONTROL_PLANE_HIVE_HOST_ID', description: 'The hive-laptop host executor the host-agent upgrade order is addressed to (its own envelope audience, distinct from the frontdoor hostId). Unset, a host-agent order falls back to the frontdoor audience and sits pending until the hive executor is enrolled.' },
                     { name: 'executorSecret', type: SettingType.String, source: 'PRAGMATIC_ADMIN_CONTROL_PLANE_EXECUTOR_SECRET_FILE', secret: true, description: 'The shared secret the co-located host executor authenticates its pull/report link with (a mounted secret file, its own HMAC label). Unset, the executor routes are absent and the signed orders sit pending.' },
                 ],
             },

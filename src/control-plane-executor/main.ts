@@ -6,6 +6,7 @@ import { ControlPlaneExecutor } from './control-plane-executor.js'
 import { ControlPlaneOrderVerifier } from './control-plane-order-verifier.js'
 import { HttpUpgradeChannel } from './http-upgrade-channel.js'
 import { PodmanHostOperations, type ControlPlaneHostTarget } from './control-plane-host-operations.js'
+import { DockerHostOperations, type DockerHostTarget } from './docker-host-operations.js'
 
 /** A required executor setting is missing or malformed. Names the setting, never a secret or a file's content. */
 export class ControlPlaneExecutorConfigError extends Error
@@ -17,6 +18,13 @@ export class ControlPlaneExecutorConfigError extends Error
         super(message)
         this.name = ControlPlaneExecutorConfigError.ErrorName
     }
+}
+
+/** The container runtime the executor rolls its components on. */
+export enum ControlPlaneHostRuntime
+{
+    Podman = 'podman',
+    Docker = 'docker',
 }
 
 /** The per-component host-target settings the executor reads, each as `PRAGMATIC_EXECUTOR_<COMPONENT>_<FIELD>`. */
@@ -50,6 +58,9 @@ export interface ControlPlaneExecutorConfig
     Components: readonly string[]
     PollIntervalMs: number
     Targets: ReadonlyMap<string, ControlPlaneHostTarget>
+    HostRuntime: ControlPlaneHostRuntime
+    /** Set only under the Docker runtime: the host-agent container to roll. */
+    DockerTarget?: DockerHostTarget
 }
 
 /**
@@ -60,7 +71,8 @@ export interface ControlPlaneExecutorConfig
  * new one with a health-gated auto-rollback. It is a `padmin`-user sibling of `platform-admin`, so it survives the
  * restart it triggers (design §5). A bad setting fails the start loudly before the first pass, never mid-roll. Nothing
  * runs until the executor is enrolled and the unit is started (Task 5, owner go); the admin's routes are absent and the
- * signed intents simply sit pending until then.
+ * signed intents simply sit pending until then. With `PRAGMATIC_EXECUTOR_HOST_RUNTIME=docker` it instead owns the
+ * hosting machine's `host-agent` Docker container (`DockerHostOperations`); unset, it is the Podman executor.
  */
 export class ControlPlaneExecutorHost
 {
@@ -73,6 +85,19 @@ export class ControlPlaneExecutorHost
     public static readonly PlatformAdminComponent = 'platform-admin'
     public static readonly PlatformEdgeComponent = 'platform-edge'
     public static readonly LedgerComponent = 'ledger'
+    public static readonly HostAgentComponent = 'host-agent'
+    public static readonly HostRuntimeEnvVar = 'PRAGMATIC_EXECUTOR_HOST_RUNTIME'
+    public static readonly HostAgentContainerNameEnvVar = 'PRAGMATIC_EXECUTOR_HOST_AGENT_CONTAINER_NAME'
+    public static readonly HostAgentRepositoryEnvVar = 'PRAGMATIC_EXECUTOR_HOST_AGENT_REPOSITORY'
+    public static readonly HostAgentStateDirEnvVar = 'PRAGMATIC_EXECUTOR_HOST_AGENT_STATE_DIR'
+    public static readonly HostAgentConfigDirEnvVar = 'PRAGMATIC_EXECUTOR_HOST_AGENT_CONFIG_DIR'
+    public static readonly HostAgentMachineNameEnvVar = 'PRAGMATIC_EXECUTOR_HOST_AGENT_MACHINE_NAME'
+    public static readonly HostAgentMarkerEnvVar = 'PRAGMATIC_EXECUTOR_HOST_AGENT_MARKER'
+    public static readonly HostAgentMeshAddressEnvVar = 'PRAGMATIC_EXECUTOR_HOST_AGENT_MESH_ADDRESS'
+    public static readonly HostAgentHiveSlotsEnvVar = 'PRAGMATIC_EXECUTOR_HOST_AGENT_HIVE_SLOTS'
+    public static readonly HostAgentTrustRootFileEnvVar = 'PRAGMATIC_EXECUTOR_HOST_AGENT_TRUST_ROOT_FILE'
+    public static readonly HostAgentEnrolmentCodeFileEnvVar = 'PRAGMATIC_EXECUTOR_HOST_AGENT_ENROLMENT_CODE_FILE'
+    public static readonly HostAgentAcmeDirectoryEnvVar = 'PRAGMATIC_EXECUTOR_HOST_AGENT_ACME_DIRECTORY'
     // Per-component host-target settings: PRAGMATIC_EXECUTOR_<COMPONENT>_<FIELD>, with <COMPONENT> the upper-snake of the
     // component name (platform-admin -> PLATFORM_ADMIN). The platform-admin names below are the generalised scheme at the
     // platform-admin component, kept as named constants for the enrolment unit and the tests. (EnvVarPrefix/Separator are
@@ -84,6 +109,23 @@ export class ControlPlaneExecutorHost
     public static readonly UnitEnvVar = ControlPlaneExecutorHost.EnvVarFor(ControlPlaneExecutorHost.PlatformAdminComponent, ControlPlaneTargetField.Unit)
     public static readonly HealthUrlEnvVar = ControlPlaneExecutorHost.EnvVarFor(ControlPlaneExecutorHost.PlatformAdminComponent, ControlPlaneTargetField.HealthUrl)
 
+    private static readonly DefaultContainerName = 'pragmatic-host-agent'
+    private static readonly DefaultRepository = 'ghcr.io/pragmatic-tech-ai/pragmatic-host-agent'
+    private static readonly DefaultStateDir = '/var/lib/pragmatic-host-agent'
+    private static readonly DefaultConfigDir = '/etc/pragmatic-host-agent'
+    private static readonly MarkerFileName = '/.control-plane-previous-image'
+    private static readonly TrustRootFileName = '/platform-signing-key.pub'
+    // The environment the agent container itself reads.
+    private static readonly AgentStateDirKey = 'PRAGMATIC_HOST_STATE_DIR'
+    private static readonly AgentMachineNameKey = 'PRAGMATIC_HOST_MACHINE_NAME'
+    private static readonly AgentMeshAddressKey = 'PRAGMATIC_HOST_MESH_ADDRESS'
+    private static readonly AgentHiveSlotsKey = 'PRAGMATIC_HOST_HIVE_SLOTS'
+    private static readonly AgentTrustRootFileKey = 'PRAGMATIC_HOST_TRUST_ROOT_FILE'
+    private static readonly AgentEnrolmentCodeFileKey = 'PRAGMATIC_HOST_ENROLMENT_CODE_FILE'
+    private static readonly AgentAcmeDirectoryKey = 'PRAGMATIC_HOST_ACME_DIRECTORY'
+    private static readonly UnknownRuntimePrefix = 'Invalid '
+    private static readonly UnknownRuntimeSuffix = ' (expected podman or docker)'
+    private static readonly DockerComponentInfix = ' cannot be rolled by the docker runtime (only host-agent)'
     private static readonly DefaultAdminUrl = 'http://127.0.0.1:7001'
     private static readonly DefaultPollIntervalMs = 15_000
     private static readonly MinPollIntervalMs = 1_000
@@ -126,7 +168,7 @@ export class ControlPlaneExecutorHost
     {
         const channel = new HttpUpgradeChannel(config.AdminUrl, InternalApiCredential.FromFile(config.SecretFile, ControlPlaneExecutorLink.CredentialLabel))
         const verifier = ControlPlaneOrderVerifier.FromPublicPem(config.TrustRootPem, config.HostId)
-        const host = new PodmanHostOperations(config.Targets)
+        const host = config.DockerTarget === undefined ? new PodmanHostOperations(config.Targets) : new DockerHostOperations(config.DockerTarget, channel)
         const executor = new ControlPlaneExecutor({ Channel: channel, Verifier: verifier, Host: host, Components: config.Components })
         return new ControlPlaneExecutorHost(executor, config.PollIntervalMs, config.AdminUrl, config.Components)
     }
@@ -184,11 +226,21 @@ export class ControlPlaneExecutorHost
         const trustRootFile = C.Require(env, C.TrustRootFileEnvVar)
         const hostId = C.Require(env, C.HostIdEnvVar)
         const trustRootPem = C.ReadFile(trustRootFile, C.TrustRootFileEnvVar)
-        const components = C.Components(env)
+        const runtime = C.Runtime(env)
+        const docker = runtime === ControlPlaneHostRuntime.Docker
+        const components = C.Components(env, docker ? C.HostAgentComponent : C.PlatformAdminComponent)
         const targets = new Map<string, ControlPlaneHostTarget>()
         for (const component of components)
         {
-            targets.set(component, C.TargetFor(env, component))
+            if (!docker)
+            {
+                targets.set(component, C.TargetFor(env, component))
+            }
+            else if (component !== C.HostAgentComponent)
+            {
+                // Every order would recreate the agent container, so no other component may be owned here.
+                throw new ControlPlaneExecutorConfigError(component + C.DockerComponentInfix)
+            }
         }
         return {
             AdminUrl: C.ReadOr(env, C.AdminUrlEnvVar, C.DefaultAdminUrl),
@@ -198,6 +250,57 @@ export class ControlPlaneExecutorHost
             Components: components,
             PollIntervalMs: C.PollInterval(env),
             Targets: targets,
+            HostRuntime: runtime,
+            ...(docker ? { DockerTarget: C.DockerTargetFor(env, hostId) } : {}),
+        }
+    }
+
+    private static Runtime(env: NodeJS.ProcessEnv): ControlPlaneHostRuntime
+    {
+        const C = ControlPlaneExecutorHost
+        const raw = C.ReadOr(env, C.HostRuntimeEnvVar, ControlPlaneHostRuntime.Podman)
+        const runtime = Object.values(ControlPlaneHostRuntime).find(each => each === raw)
+        if (runtime === undefined)
+        {
+            throw new ControlPlaneExecutorConfigError(C.UnknownRuntimePrefix + C.HostRuntimeEnvVar + C.UnknownRuntimeSuffix)
+        }
+        return runtime
+    }
+
+    /** The host-agent container, mirroring the launcher's spec; mesh address and hive slots are required. */
+    private static DockerTargetFor(env: NodeJS.ProcessEnv, hostId: string): DockerHostTarget
+    {
+        const C = ControlPlaneExecutorHost
+        const stateDir = C.ReadOr(env, C.HostAgentStateDirEnvVar, C.DefaultStateDir)
+        const configDir = C.ReadOr(env, C.HostAgentConfigDirEnvVar, C.DefaultConfigDir)
+        const machineName = C.ReadOr(env, C.HostAgentMachineNameEnvVar, hostId)
+        const agentEnv = new Map<string, string>([
+            [C.AgentStateDirKey, stateDir],
+            [C.AgentMachineNameKey, machineName],
+            [C.AgentMeshAddressKey, C.Require(env, C.HostAgentMeshAddressEnvVar)],
+            [C.AgentHiveSlotsKey, C.Require(env, C.HostAgentHiveSlotsEnvVar)],
+            [C.AgentTrustRootFileKey, C.ReadOr(env, C.HostAgentTrustRootFileEnvVar, configDir + C.TrustRootFileName)],
+        ])
+        const optional: readonly (readonly [string, string])[] = [
+            [C.AgentEnrolmentCodeFileKey, C.HostAgentEnrolmentCodeFileEnvVar],
+            [C.AgentAcmeDirectoryKey, C.HostAgentAcmeDirectoryEnvVar],
+        ]
+        for (const [key, name] of optional)
+        {
+            const value = C.ReadOr(env, name, '')
+            if (value !== '')
+            {
+                agentEnv.set(key, value)
+            }
+        }
+        return {
+            ContainerName: C.ReadOr(env, C.HostAgentContainerNameEnvVar, C.DefaultContainerName),
+            Repository: C.ReadOr(env, C.HostAgentRepositoryEnvVar, C.DefaultRepository),
+            StateDir: stateDir,
+            ConfigDir: configDir,
+            MachineName: machineName,
+            MarkerPath: C.ReadOr(env, C.HostAgentMarkerEnvVar, stateDir + C.MarkerFileName),
+            Env: agentEnv,
         }
     }
 
@@ -235,11 +338,11 @@ export class ControlPlaneExecutorHost
         return component.toUpperCase().split(C.ComponentDash).join(C.EnvVarSeparator)
     }
 
-    private static Components(env: NodeJS.ProcessEnv): readonly string[] {
+    private static Components(env: NodeJS.ProcessEnv, fallback: string): readonly string[] {
         const raw = env[ControlPlaneExecutorHost.ComponentsEnvVar]?.trim()
         if (raw === undefined || raw === '')
         {
-            return [ControlPlaneExecutorHost.PlatformAdminComponent]
+            return [fallback]
         }
         return raw.split(ControlPlaneExecutorHost.ComponentSeparator).map(each => each.trim()).filter(each => each.length > 0)
     }
