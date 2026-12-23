@@ -88,6 +88,8 @@ export class IntentPublisher
     private static readonly EnvironmentField = 'Environment'
     private static readonly PurposeField = 'Purpose'
     private static readonly ReissuableProgress: ReadonlySet<IntentProgress> = new Set([IntentProgress.Failed, IntentProgress.Expired])
+    /** The console-owned environment actions a Hosted hive may be published and pull, though its components reach it by push. */
+    private static readonly EnvironmentKinds: ReadonlySet<IntentActionKind> = new Set([IntentActionKind.CreateEnvironment, IntentActionKind.UpdateEnvironment, IntentActionKind.DeleteEnvironment])
     /** One queue per hive: every check-then-publish of a hive runs alone (with the sequence table's conditional write). */
     private readonly queues = new Map<string, Promise<unknown>>()
 
@@ -103,6 +105,19 @@ export class IntentPublisher
             return false
         }
         return action.Kind !== IntentActionKind.Rotate || action.Subject !== RotationSubject.TrustRoot
+    }
+
+    /**
+     * Whether `hive` may be published this intent. An environment intent (create/update/delete-environment) reaches
+     * every hive that TakesEnvironmentIntents — Enrolled or Delegated hives, and enrolled Hosted hives, whose console
+     * still owns their environments. Any other kind reaches only a hive that TakesIntents, so a Hosted hive's
+     * components, repairs and rotations stay on push (HiveReach), never published here.
+     */
+    public static AcceptsAction(hive: PlatformHiveRecord, action: IntentAction): boolean
+    {
+        return IntentPublisher.EnvironmentKinds.has(action.Kind)
+            ? PlatformHiveRecords.TakesEnvironmentIntents(hive)
+            : PlatformHiveRecords.TakesIntents(hive)
     }
 
     public Publish(hiveId: string, action: IntentAction, publishedBy: string, lifetimeDays: number = IntentPublisher.DefaultLifetimeDays): Promise<IntentRecord>
@@ -207,6 +222,17 @@ export class IntentPublisher
         return hive
     }
 
+    /** The hive, when it accepts this action's kind (AcceptsAction); refused otherwise. */
+    private RequireAccepts(hiveId: string, action: IntentAction): PlatformHiveRecord
+    {
+        const hive = this.RequireKnown(hiveId)
+        if (!IntentPublisher.AcceptsAction(hive, action))
+        {
+            throw new IntentRefusedError(IntentRefusal.HiveTakesNoIntents)
+        }
+        return hive
+    }
+
     private CanReissue(record: IntentRecord): boolean
     {
         if (record.supersededBy !== null)
@@ -227,7 +253,7 @@ export class IntentPublisher
         {
             throw new IntentRefusedError(IntentRefusal.Malformed)
         }
-        const hive = this.RequireTakesIntents(hiveId)
+        const hive = this.RequireAccepts(hiveId, action)
         if (this.outbox.OpenForHive(hive.id).length >= P.MaxOpen)
         {
             throw new IntentRefusedError(IntentRefusal.TooManyOpen)
