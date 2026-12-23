@@ -388,12 +388,14 @@ describe('C3.4 review fixes', () =>
         assert.ok(world.Publisher.OpenCreateOf(hive.Self.Id, 'e7', EnvironmentPurpose.Runtime) !== undefined)
     })
 
-    it('a hive not managed by intents may not pull them; settled intents are not served', async () =>
+    it('an enrolled Hosted hive pulls (its console owns environments, so it takes environment intents); settled intents are not served', async () =>
     {
         const world = await HiveChannelWorld.Create()
         const hosted = new FakeHiveAgent(world.Channel, world.Clock, world.TrustRoot.PublicKey)
         await hosted.Enrol(await world.IssueCode(HiveChannelWorld.TenantA, CustomerHiveLevel.Hosted), HiveChannelWorld.TenantA, HiveLevel.Hosted, HiveChannelWorld.UniqueAddress())
-        await assert.rejects(hosted.PullIntents(), (error: unknown) => error instanceof WorldRefusalError && error.Code === AgentExchangeRefusal.UnsupportedKind)
+        // A Hosted hive is push-managed for its components, but its own in-cluster console still owns its environments, so
+        // the platform publishes it environment intents and it pulls them: its pull is answered (empty here), not refused.
+        assert.deepEqual(await hosted.PullIntents(), [])
         const hive = await IntentCases.Hive(world)
         const done = await world.Publisher.Publish(hive.Self.Id, IntentCases.Create('done'), IntentCases.Operator)
         const open = await world.Publisher.Publish(hive.Self.Id, IntentCases.Create('open'), IntentCases.Operator)

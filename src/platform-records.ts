@@ -111,6 +111,19 @@ export class PlatformHiveRecords
         return (level === HiveLevel.Enrolled || level === HiveLevel.Delegated) && PlatformHiveRecords.IsEnrolled(hive) && !PlatformHiveRecords.HasLeft(hive)
     }
 
+    /**
+     * Whether the hive pulls environment intents (create/update/delete-environment): every hive that TakesIntents
+     * (Enrolled or Delegated), and also an enrolled, present Hosted or level-less hive. Such a hive is on our machines
+     * and its components reach it by push (Pushable, HiveReach), but its environments are still owned and created by its
+     * own in-cluster console (C3.3), which has no other way to be told to create one — so the platform publishes a
+     * signed create-environment intent and the hive pulls it, exactly as an Enrolled hive does. The one predicate the
+     * environment publish gate (IntentPublisher.AcceptsAction) and the environment pull gate (HiveIntentPulls) share.
+     */
+    public static TakesEnvironmentIntents(hive: PlatformHiveRecord): boolean
+    {
+        return PlatformHiveRecords.TakesIntents(hive) || (PlatformHiveRecords.Pushable(hive) && PlatformHiveRecords.IsEnrolled(hive) && !PlatformHiveRecords.HasLeft(hive))
+    }
+
     /** Whether the platform may push to the hive (C3.4): only Hosted hives and records without a level (all on our machines). */
     public static Pushable(hive: PlatformHiveRecord): boolean
     {

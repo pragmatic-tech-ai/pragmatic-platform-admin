@@ -40,7 +40,7 @@ export class HiveIntentPulls implements IPullSource
         {
             throw new AgentExchangeRefusedError(AgentExchangeRefusal.HiveGone)
         }
-        if (!PlatformHiveRecords.TakesIntents(hive))
+        if (!PlatformHiveRecords.TakesEnvironmentIntents(hive))
         {
             throw new AgentExchangeRefusedError(AgentExchangeRefusal.UnsupportedKind)
         }
