@@ -108,3 +108,35 @@ Hosted stay on push (`HiveReach`); only console-owned environment/cert intents a
 Whichever of A/B, this is a real platform feature (owner chose to build it properly). The
 Enrolled/Delegated pull path is already complete, so option 1 (a Delegated hive) remains
 the fast path to a green journey if the feature is ever wanted decoupled from it.
+
+## Unification decision (2026-12-23, owner)
+
+The owner refined the direction: this is **not** a special Hosted env-intent case bolted
+beside push management — it is **one intent mechanism for every managed hive**. The
+earlier build over-engineered it by making Hosted a push-only, intent-refusing level and
+then adding a parallel "environment-intents-only" exception. The real axis is just the
+**apply decision**, which the hive's own level already carries:
+
+- **Enrolled** — waits for the customer admin's approval (the customer owns the hive and
+  wants to decide each change).
+- **Delegated** — applies directly (the customer owns the hive but delegated the decision).
+- **Hosted** — applies directly, automatically: the hive is on our machines, so the
+  control plane is the owner and there is no admin to wait for.
+
+So Hosted is a first-class intent level that **auto-applies**, exactly like Delegated.
+`IntentAdmission` reduces to: *await approval iff either the hive's own level or the
+issued level is Enrolled; otherwise apply directly*. Standalone alone takes no intents.
+
+**What actually shipped vs. what was broken.** The whole delivery path for Hosted
+environment intents was already built — platform-admin publishes them
+(`TakesEnvironmentIntents`, `AcceptsAction`), and the hive-agent runs the environment-only
+intent loop (`IntentLoop.ComposeEnvironmentOnly` → `EnvironmentIntentExecutor` → the
+in-cluster console). It was **dead code**: the shared `hive-protocol` refused the `hosted`
+level — `Intent.Parse` rejected it and `IntentAdmission.ModeFor(hosted)` threw
+`IntentNotAcceptedError` — so `platform.environment.create` stamped a `hosted`-level intent
+and got a 500. The fix is therefore confined to the protocol: make Hosted an
+intent-carrying level that auto-applies (`HiveLevels.IntentCarrying`, split from the
+self-enrolment set `HiveLevels.SelfEnrolling`), and the already-built path lights up.
+Transport is unchanged and remains a detail: a Hosted hive still pulls only its console's
+environment intents; its components still reach it by push (`HiveReach`). No component
+rollout changes.
