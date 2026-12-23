@@ -583,7 +583,10 @@ export class ControlPlaneServer
         {
             overrides.set(ControlPlaneUpgrades.HostAgentComponent, ControlPlaneIntentSigner.FromPrivatePem(signingPem, hiveHostId))
         }
-        const signers = new ControlPlaneSigners(frontdoor, overrides)
+        // host-agent is rolled by the hive executor and must carry the hive audience; without the hive host id its
+        // override is absent, so minting an order for it is refused (AudienceUnconfigured) rather than signed for the
+        // frontdoor audience the hive executor would reject — the quiet-failure guard behind the #25/#26 re-mint.
+        const signers = new ControlPlaneSigners(frontdoor, overrides, new Set([ControlPlaneUpgrades.HostAgentComponent]))
         const running = new RunningComponentVersions(new Map([[ControlPlaneUpgrades.PlatformAdminComponent, PlatformAdminComponent.Version]]))
         return new ControlPlaneUpgrades({ Store: store, Signers: signers, Digests: digests, RunningVersions: running })
     }

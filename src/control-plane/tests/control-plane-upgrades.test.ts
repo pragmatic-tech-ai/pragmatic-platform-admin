@@ -33,17 +33,23 @@ class Cases
     public static readonly TargetVersion = '0.1.41'
     public static readonly TargetDigest = 'sha256:' + 'a'.repeat(64)
     public static readonly HostId = 'frontdoor-host'
+    public static readonly HiveHostId = 'hive-laptop'
+    public static readonly HostAgentVersion = '0.1.12'
+    public static readonly HostAgentDigest = 'sha256:' + '7'.repeat(64)
     public static readonly PublishedBy = 'operator:admin@control-plane.test'
     private static readonly Reason = 'roll admin to the signed 0.1.41 index'
     private static readonly KeyType = 'ed25519'
     private static readonly PemFormat = 'pem'
 
-    public static async Build(options: { digests?: IControlPlaneDigests } = {}): Promise<{ Service: ControlPlaneUpgrades; Signer: ControlPlaneIntentSigner; Store: ControlPlaneIntentStore; Clock: IProtocolClock }>
+    public static async Build(options: { digests?: IControlPlaneDigests; map?: MemoryRecordMap<ControlPlaneUpgradeIntent> } = {}): Promise<{ Service: ControlPlaneUpgrades; Signer: ControlPlaneIntentSigner; Store: ControlPlaneIntentStore; Clock: IProtocolClock; Map: MemoryRecordMap<ControlPlaneUpgradeIntent> }>
     {
         const pair = generateKeyPairSync(Cases.KeyType, { publicKeyEncoding: { type: 'spki', format: Cases.PemFormat }, privateKeyEncoding: { type: 'pkcs8', format: Cases.PemFormat } })
         const clock = new SystemProtocolClock()
         const signer = ControlPlaneIntentSigner.FromPrivatePem(pair.privateKey, Cases.HostId, clock)
-        const store = new ControlPlaneIntentStore(new MemoryRecordMap<ControlPlaneUpgradeIntent>())
+        // The backing record map stands in for the admin's durable Postgres table; when a test reuses it across two
+        // stores it simulates an admin restart over the same persisted rows.
+        const map = options.map ?? new MemoryRecordMap<ControlPlaneUpgradeIntent>()
+        const store = new ControlPlaneIntentStore(map)
         await store.Load()
         const digests = options.digests ?? new FakeDigests(new Map([[Cases.TargetVersion, Cases.TargetDigest]]))
         const service = new ControlPlaneUpgrades({
@@ -52,7 +58,35 @@ class Cases
             Digests: digests,
             RunningVersions: new RunningComponentVersions(new Map([[Cases.Component, Cases.Running]])),
         })
-        return { Service: service, Signer: signer, Store: store, Clock: clock }
+        return { Service: service, Signer: signer, Store: store, Clock: clock, Map: map }
+    }
+
+    /** A service that manages the hive `host-agent` (a remote component), with its hive audience configured or not, so a
+     *  test can exercise the quiet-failure guard. One key underlies both signers; only the audience host id differs. */
+    public static async HostAgentBuild(configured: boolean): Promise<{ Service: ControlPlaneUpgrades; TrustRoot: SigningPublicKey; Clock: IProtocolClock }>
+    {
+        const pair = generateKeyPairSync(Cases.KeyType, { publicKeyEncoding: { type: 'spki', format: Cases.PemFormat }, privateKeyEncoding: { type: 'pkcs8', format: Cases.PemFormat } })
+        const clock = new SystemProtocolClock()
+        const frontdoor = ControlPlaneIntentSigner.FromPrivatePem(pair.privateKey, Cases.HostId, clock)
+        const overrides = new Map<string, ControlPlaneIntentSigner>()
+        if (configured)
+        {
+            overrides.set(ControlPlaneUpgrades.HostAgentComponent, ControlPlaneIntentSigner.FromPrivatePem(pair.privateKey, Cases.HiveHostId, clock))
+        }
+        const store = new ControlPlaneIntentStore(new MemoryRecordMap<ControlPlaneUpgradeIntent>())
+        await store.Load()
+        const service = new ControlPlaneUpgrades({
+            Store: store,
+            Signers: new ControlPlaneSigners(frontdoor, overrides, new Set([ControlPlaneUpgrades.HostAgentComponent])),
+            Digests: new FakeDigests(new Map([[Cases.HostAgentVersion, Cases.HostAgentDigest]])),
+            RunningVersions: new RunningComponentVersions(new Map()),
+        })
+        return { Service: service, TrustRoot: frontdoor.PublicKey, Clock: clock }
+    }
+
+    public static HostAgentBody(): Record<string, unknown>
+    {
+        return { targetDigest: Cases.HostAgentDigest, targetVersion: Cases.HostAgentVersion, reason: 'roll the hive host agent' }
     }
 
     public static UpgradeBody(overrides: Record<string, unknown> = {}): Record<string, unknown>
@@ -382,5 +416,75 @@ describe('ControlPlaneUpgrades edge and ledger (no embedded running version)', (
         const next = await service.Upgrade(Edge, body(EdgeNextVersion, EdgeNextDigest), Cases.PublishedBy, null)
         assert.equal(next.targetDigest, EdgeNextDigest)
         assert.equal(next.status, ControlPlaneIntentStatus.Pending)
+    })
+})
+
+describe('ControlPlaneUpgrades durability across a restart', () =>
+{
+    // The admin keeps orders in its Postgres `control_plane_intents` table and reloads them at startup (server.ts
+    // ControlPlaneUpgradesOf: `new ControlPlaneIntentStore(await database.Map(...))` then `store.Load()`). These tests
+    // pin that contract by reusing one backing record map across two stores — a stand-in for an admin restart over the
+    // same persisted rows — so a swap to a non-durable map or a dropped startup load would fail here. (The Postgres
+    // backing itself is exercised by the live database tests.)
+    it('still serves a pending order after a restart', async () =>
+    {
+        const first = await Cases.Build()
+        const order = await first.Service.Upgrade(Cases.Component, Cases.UpgradeBody(), Cases.PublishedBy, 'ap-restart')
+        // Restart: a fresh service + store over the same backing map, loaded from scratch.
+        const restarted = await Cases.Build({ map: first.Map })
+        const pending = restarted.Service.PendingOrders([Cases.Component])
+        assert.deepEqual(pending.map(o => o.id), [order.id])
+        assert.deepEqual(pending[0]?.envelope, order.envelope)
+        const [reloaded] = restarted.Store.List().filter(r => r.id === order.id)
+        assert.equal(reloaded?.status, ControlPlaneIntentStatus.Pending)
+        assert.equal(reloaded?.approvalId, 'ap-restart')
+    })
+
+    it('keeps an executor lifecycle report after a restart (and does not re-serve a retired order)', async () =>
+    {
+        const first = await Cases.Build()
+        const order = await first.Service.Upgrade(Cases.Component, Cases.UpgradeBody(), Cases.PublishedBy, null)
+        const runningDigest = 'sha256:' + 'b'.repeat(64)
+        await first.Service.Report(order.id, ControlPlaneIntentStatus.Done, runningDigest)
+        const restarted = await Cases.Build({ map: first.Map })
+        assert.deepEqual(restarted.Service.PendingOrders([Cases.Component]), [])
+        const [reloaded] = restarted.Store.List().filter(r => r.id === order.id)
+        assert.equal(reloaded?.status, ControlPlaneIntentStatus.Done)
+        assert.equal(reloaded?.runningDigest, runningDigest)
+    })
+})
+
+describe('ControlPlaneUpgrades remote-component audience guard', () =>
+{
+    const HostAgent = ControlPlaneUpgrades.HostAgentComponent
+
+    it('refuses to mint a host-agent order when its hive audience is not configured (quiet-failure guard)', async () =>
+    {
+        const { Service } = await Cases.HostAgentBuild(false)
+        const code = await Cases.RefusalOf(() => Service.Upgrade(HostAgent, Cases.HostAgentBody(), Cases.PublishedBy, null))
+        assert.equal(code, ControlPlaneUpgradeRefusal.AudienceUnconfigured)
+    })
+
+    it('refuses a host-agent rollback when its hive audience is not configured', async () =>
+    {
+        const { Service } = await Cases.HostAgentBuild(false)
+        const code = await Cases.RefusalOf(() => Service.Rollback(HostAgent, Cases.HostAgentBody(), Cases.PublishedBy, null))
+        assert.equal(code, ControlPlaneUpgradeRefusal.AudienceUnconfigured)
+    })
+
+    it('mints a host-agent order addressed to the hive executor when configured', async () =>
+    {
+        const { Service, TrustRoot, Clock } = await Cases.HostAgentBuild(true)
+        const order = await Service.Upgrade(HostAgent, Cases.HostAgentBody(), Cases.PublishedBy, null)
+        assert.equal(order.component, HostAgent)
+        assert.equal(order.status, ControlPlaneIntentStatus.Pending)
+        // The order verifies for the hive executor's audience, and not the frontdoor's — the wrong default audience that
+        // left the #25/#26 host-agent order unservable.
+        const verified = await Cases.Verifier(TrustRoot, Clock, Cases.HiveHostId).Verify(SignedEnvelope.Parse(order.envelope), MessageKind.ControlPlaneUpgrade, ControlPlaneUpgrade)
+        assert.equal(verified.Body.Component, HostAgent)
+        assert.equal(verified.Body.TargetDigest, Cases.HostAgentDigest)
+        await assert.rejects(
+            Cases.Verifier(TrustRoot, Clock, Cases.HostId).Verify(SignedEnvelope.Parse(order.envelope), MessageKind.ControlPlaneUpgrade, ControlPlaneUpgrade),
+            (err: unknown) => err instanceof ProtocolVerificationError && err.Failure === VerificationFailure.WrongAudience)
     })
 })
