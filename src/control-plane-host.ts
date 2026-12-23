@@ -336,6 +336,7 @@ export class ControlPlaneHost
     private static readonly TenantGatingPath = '/api/tenants/:id/gating'
     private static readonly TenantGatingVersionPath = '/api/tenants/:id/gating/:version'
     private static readonly HiveRolloutPath = '/api/hives/:id/rollout'
+    private static readonly TenantTeardownPath = '/api/tenants/:id/teardown'
     private static readonly TenantOwnerPasswordPath = '/api/tenants/:id/owner-password'
     private static readonly OrgOperatorsPath = '/api/orgs/:clientId/operators'
     private static readonly OrgOperatorsTeardownPath = '/api/orgs/:clientId/operators/teardown'
@@ -416,6 +417,7 @@ export class ControlPlaneHost
     private static readonly ActionOrgBrokerDeregisterOrphan = 'platform.org-brokers.deregister-orphan'
     private static readonly ActionTenantCreate = 'platform.tenant.create'
     private static readonly ActionTenantDelete = 'platform.tenant.delete'
+    private static readonly ActionTenantTeardown = 'platform.tenant.teardown'
     private static readonly ActionTenantResetOwnerPassword = 'platform.tenant.reset-owner-password'
     private static readonly ActionPlacementRequest = 'platform.placement.request'
     private static readonly ActionTenantRegisterLedger = 'platform.tenant.register-ledger'
@@ -927,6 +929,12 @@ export class ControlPlaneHost
                 write(HttpMethod.Delete, collection + C.ItemSuffix, deleteId, AutomationCeiling.Autonomous, ctx => this.HandleDeletePlatform(resource, ctx), undefined, undefined, isTenant ? tenantDelete : hiveDelete)
             }
         }
+        // One-call cascading teardown of a tenant: a first-class catalogued action so an automation client (pragmatic-act)
+        // can drive it — the delete route's ?cascade=true is a query flag the catalogue can't carry, so agents could not
+        // reach it (agentic-actions gap). POST /api/tenants/:id/teardown runs the same cascade (environments → hive →
+        // tenant). Code ceiling Autonomous, TagGovernance(Delete) on the tenant: Autonomous on a teardown-tagged
+        // (disposable) tenant, Supervised on production, exactly like platform.tenant.delete.
+        write(HttpMethod.Post, C.TenantTeardownPath, C.ActionTenantTeardown, AutomationCeiling.Autonomous, ctx => this.HandleTeardownTenant(ctx), undefined, undefined, tenantDelete)
         // Tenant rollout, policy, owner and email domains.
         read(C.TenantManifestsPath, ctx => ctx.WriteJson(C.StatusOk, [...this.options.Deployments.AdoptableForTenant(ctx.Param(C.IdParam))]))
         // Tenant churn (gating) is TagGovernance(Mutate): Autonomous on a temporary tenant, Supervised on production.
@@ -2301,6 +2309,21 @@ export class ControlPlaneHost
             ctx.NoteAudit(note)
         }
         ctx.WriteJson(C.StatusOk, { ok: true, ...outcome })
+    }
+
+    /**
+     * POST /api/tenants/ID/teardown: the first-class cascading teardown of a tenant (platform.tenant.teardown) — the same
+     * cascade the delete route runs under ?cascade=true, as a catalogued action an automation client can drive (the query
+     * flag is not catalogue-reachable). Tears down the tenant's hives and their environments, then the tenant itself; the
+     * gate's TagGovernance(Delete) on the tenant makes it Autonomous on a disposable tenant and Supervised on production.
+     */
+    private async HandleTeardownTenant(ctx: RequestContext): Promise<void>
+    {
+        const C = ControlPlaneHost
+        JsonApi.Drain(ctx.Request)
+        await this.DeletePlatform(PlatformResource.Tenants, ctx.Param(C.IdParam), true)
+        ctx.NoteAudit(C.CascadedNote)
+        ctx.WriteJson(C.StatusOk, { ok: true })
     }
 
     /** Deletes a tenant. Hives are deleted by DeleteHiveEverywhere, under the per-hive operation lock. With `cascade`, the

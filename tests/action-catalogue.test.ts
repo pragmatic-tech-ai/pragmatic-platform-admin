@@ -35,6 +35,7 @@ class Fixture
     private static readonly TenantCreateEphemeralId = 'platform.tenant.create-ephemeral'
     private static readonly ProvisionEphemeralId = 'platform.provision.ephemeral'
     private static readonly TenantDeleteId = 'platform.tenant.delete'
+    private static readonly TenantTeardownId = 'platform.tenant.teardown'
     private static readonly HiveDeleteId = 'platform.hive.delete'
     private static readonly OrgOperatorsSeedId = 'platform.org-operators.seed'
     private static readonly OrgOperatorsTeardownId = 'platform.org-operators.teardown'
@@ -65,6 +66,7 @@ class Fixture
     public static get ProvisionEphemeral(): string { return Fixture.ProvisionEphemeralId }
     public static get ProvisionRun(): string { return Fixture.ProvisionRunId }
     public static get TenantDelete(): string { return Fixture.TenantDeleteId }
+    public static get TenantTeardown(): string { return Fixture.TenantTeardownId }
     public static get HiveDelete(): string { return Fixture.HiveDeleteId }
     public static get OrgOperatorsSeed(): string { return Fixture.OrgOperatorsSeedId }
     public static get OrgOperatorsTeardown(): string { return Fixture.OrgOperatorsTeardownId }
@@ -187,7 +189,7 @@ test('the object-tag-governed ops carry the Autonomous code ceiling (the tag-max
     for (const id of [
         Fixture.RegisterLedger, Fixture.TenantSetTags, Fixture.HiveSetTags, Fixture.EnvironmentSetTags,
         Fixture.TenantCreateEphemeral, Fixture.ProvisionEphemeral,
-        Fixture.TenantDelete, Fixture.HiveDelete,
+        Fixture.TenantDelete, Fixture.TenantTeardown, Fixture.HiveDelete,
     ])
     {
         assert.equal(ceilingOf(id), AutomationCeiling.Autonomous, id)
