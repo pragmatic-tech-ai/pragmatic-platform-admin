@@ -42,6 +42,9 @@ export class PlatformAdminGolden
      *  action route and handler-side logic only): no settings changed. Re-pinned at 0.1.53 for the version bump alone
      *  (carries the governed platform.environment.create action #64 — a new action route and handler only, no descriptor
      *  settings changed): no settings changed. Re-pinned at 0.1.54 for the version bump alone (the Hosted-hive
-     *  environment-intent gate — publisher and pull-handler logic only, no descriptor settings changed): no settings changed. Re-pinned at 0.1.55 for the version bump alone (shared deps bumped to 0.56.0 — the unified-intent protocol that fixes Hosted env-create; no descriptor settings changed): no settings changed. */
-    public static readonly Digest = 'sha256:0ea85156710ec0891bd22310a881249aa822b4c74a7ca5bc9fdf82946196066e'
+     *  environment-intent gate — publisher and pull-handler logic only, no descriptor settings changed): no settings changed. Re-pinned at 0.1.55 for the version bump alone (shared deps bumped to 0.56.0 — the unified-intent protocol that fixes Hosted env-create; no descriptor settings changed): no settings changed.
+     *  Re-pinned at 0.1.56 for the version bump alone (shared deps bumped to 0.57.0 — the create-graph console-intent
+     *  that fixes Hosted graph-create; a new action route and handler only, no descriptor settings changed): no settings
+     *  changed. */
+    public static readonly Digest = 'sha256:ada970e3084ccba4b669417f314e7ba341161a500a6e0aac45f89b9eeff97c2f'
 }

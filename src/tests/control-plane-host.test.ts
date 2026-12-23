@@ -1,5 +1,5 @@
 import { TestEntitlements } from './test-entitlements.js'
-import { type ILogProcess, type GraphDto, type IEnvironmentService, type IGraphService, type PromotionResultDto, HiveOrchestratorFactory, CreateFailedError, DockerUnavailableError, EnvironmentExistsError, EnvironmentNotFoundError, ImageMissingError, PortUnavailableError, InvalidEnvironmentNameError, AdminProxyError, AdminProxyErrorKind, type AdminSnapshot, EnvironmentChangeKind, EnvStatus, EnvType, Template, type EnvironmentChange, type EnvironmentRecord, HiveBackend, InfraMode, EnvironmentNotDevelopmentError, EnvironmentNotRuntimeError, GraphExistsError, GraphNotFoundError } from '../tenant-plane/index.js'
+import { type ILogProcess, type GraphDto, type IEnvironmentService, type IGraphService, type PromotionResultDto, HiveOrchestratorFactory, CreateFailedError, DockerUnavailableError, EnvironmentExistsError, EnvironmentNotFoundError, ImageMissingError, PortUnavailableError, InvalidEnvironmentNameError, AdminProxyError, AdminProxyErrorKind, type AdminSnapshot, EnvironmentChangeKind, EnvStatus, EnvType, Template, type EnvironmentChange, type EnvironmentRecord, HiveBackend, InfraMode, EnvironmentNotDevelopmentError, EnvironmentNotRuntimeError, GraphNotFoundError } from '../tenant-plane/index.js'
 import { strict as assert } from 'node:assert'
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs'
 import { request } from 'node:http'
@@ -850,19 +850,6 @@ describe('ControlPlaneHost', () =>
         assert.equal(ws.readyState, WebSocket.CLOSED)
     })
 
-    it('POST graphs with name+description returns 201 and a leak-free GraphDto', async () =>
-    {
-        const r = await Harness.Send(host, 'POST', '/api/environments/dev1/graphs', JSON.stringify({ name: 'g1', description: 'first' }))
-        assert.equal(r.status, 201)
-        const dto = JSON.parse(r.body)
-        assert.deepEqual(Object.keys(dto).sort(), Harness.GraphDtoKeys)
-        assert.equal(dto.packageCount, 0)
-        for (const f of Harness.Forbidden)
-        {
-            assert.ok(!r.body.includes(f), `body leaked ${f}`)
-        }
-    })
-
     it('GET graphs lists the environment graphs', async () =>
     {
         fakeGraph.Seed = [{ name: 'g1', description: 'd', packageCount: 1, createdAt: '2026-10-20T00:00:00.000Z' }]
@@ -881,24 +868,19 @@ describe('ControlPlaneHost', () =>
 
     it('maps graph service errors to statuses', async () =>
     {
-        const body = JSON.stringify({ name: 'g1', description: 'd' })
         fakeGraph.Throw = new EnvironmentNotDevelopmentError('dev1')
-        assert.equal((await Harness.Send(host, 'POST', '/api/environments/dev1/graphs', body)).status, 400)
+        assert.equal((await Harness.Send(host, 'GET', '/api/environments/dev1/graphs/g1')).status, 400)
         fakeGraph.Throw = new EnvironmentNotFoundError('dev1')
-        assert.equal((await Harness.Send(host, 'POST', '/api/environments/dev1/graphs', body)).status, 404)
-        fakeGraph.Throw = new GraphExistsError('g1')
-        assert.equal((await Harness.Send(host, 'POST', '/api/environments/dev1/graphs', body)).status, 409)
+        assert.equal((await Harness.Send(host, 'GET', '/api/environments/dev1/graphs/g1')).status, 404)
+        fakeGraph.Throw = new GraphNotFoundError('g1')
+        assert.equal((await Harness.Send(host, 'GET', '/api/environments/dev1/graphs/g1')).status, 404)
     })
 
-    it('a missing graph name/description is 400; an unauthenticated graphs request is 401', async () =>
+    it('an unauthenticated graphs request is 401; a bad env name is 404', async () =>
     {
-        const noName = await Harness.Send(host, 'POST', '/api/environments/dev1/graphs', JSON.stringify({ description: 'd' }))
-        assert.equal(noName.status, 400)
-        const noDesc = await Harness.Send(host, 'POST', '/api/environments/dev1/graphs', JSON.stringify({ name: 'g1' }))
-        assert.equal(noDesc.status, 400)
         assert.equal((await Harness.Send(host, 'GET', '/api/environments/%zz/graphs')).status, 404)
         assert.equal((await Harness.Anon(host, 'GET', '/api/environments/dev1/graphs')).status, 401)
-        assert.equal((await Harness.Anon(host, 'POST', '/api/environments/dev1/graphs', JSON.stringify({ name: 'g1', description: 'd' }))).status, 401)
+        assert.equal((await Harness.Anon(host, 'DELETE', '/api/environments/dev1/graphs/g1')).status, 401)
         assert.deepEqual(fakeGraph.Calls, [])
     })
 

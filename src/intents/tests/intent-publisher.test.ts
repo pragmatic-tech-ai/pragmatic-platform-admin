@@ -17,9 +17,9 @@ describe('IntentPublisher.AcceptsAction', () =>
         return { Kind: kind } as IntentAction
     }
 
-    it('an enrolled Hosted hive accepts a create/update/delete-environment action (its console owns environments)', () =>
+    it('an enrolled Hosted hive accepts a create/update/delete-environment and create-graph action (its console owns environments and their graphs)', () =>
     {
-        for (const kind of [IntentActionKind.CreateEnvironment, IntentActionKind.UpdateEnvironment, IntentActionKind.DeleteEnvironment])
+        for (const kind of [IntentActionKind.CreateEnvironment, IntentActionKind.UpdateEnvironment, IntentActionKind.DeleteEnvironment, IntentActionKind.CreateGraph])
         {
             assert.equal(IntentPublisher.AcceptsAction(Hosted, Action(kind)), true, kind)
         }

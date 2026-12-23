@@ -1,5 +1,5 @@
 import { AutomationCeiling, HttpMethod, JsonApi, RouteAuth, type RequestContext, type RouteTable } from '@pragmatic-tech-ai/pragmatic-app-host'
-import { CreateEnvironment, EnvironmentPurpose, IntentActions, ProtocolDecodeError } from '@pragmatic-tech-ai/pragmatic-hive-protocol'
+import { CreateEnvironment, CreateGraph, EnvironmentPurpose, IntentActions, ProtocolDecodeError } from '@pragmatic-tech-ai/pragmatic-hive-protocol'
 import { OperatorRoleClaims } from '../operator-sessions.js'
 import type { IntentOutbox } from './intent-outbox.js'
 import { IntentPublisher, IntentRefusal, IntentRefusedError } from './intent-publisher.js'
@@ -92,6 +92,40 @@ export class OperatorIntentRoutes
         return this.publisher.ForHive(hiveId, async () =>
             this.publisher.OpenCreateOf(hiveId, environment, resolved)
             ?? await this.publisher.PublishInTurn(hiveId, new CreateEnvironment(environment, resolved, null), publishedBy))
+    }
+
+    /**
+     * Publishes (or dedupes to) a create-graph intent on the hive, for the operator / automation graph-create action:
+     * the console the hive forwards it to creates the graph in `environment` (a development environment), as its tenant
+     * API's create does. Mirrors RequestEnvironment: a hive with an open create of the same graph in the same environment
+     * answers that same intent (one open with another description is refused ConflictingRequest). Throws
+     * IntentRefusedError on refusal; the caller maps it.
+     */
+    public RequestGraph(hiveId: string, environment: string, name: string, description: string, publishedBy: string): Promise<IntentRecord>
+    {
+        const action = OperatorIntentRoutes.GraphAction(environment, name, description)
+        return this.publisher.ForHive(hiveId, async () =>
+            this.publisher.OpenCreateGraphOf(hiveId, environment, name, description)
+            ?? await this.publisher.PublishInTurn(hiveId, action, publishedBy))
+    }
+
+    /** The create-graph action, its own closed shape validated here (name a label, description within length) so a
+     *  malformed one is refused before it is signed, never left stuck as an intent the hive cannot parse. */
+    private static GraphAction(environment: string, name: string, description: string): CreateGraph
+    {
+        try
+        {
+            IntentActions.Parse(new CreateGraph(environment, name, description).ToJson(), OperatorIntentRoutes.ActionPath)
+        }
+        catch (error)
+        {
+            if (error instanceof ProtocolDecodeError)
+            {
+                throw new IntentRefusedError(IntentRefusal.Malformed)
+            }
+            throw error
+        }
+        return new CreateGraph(environment, name, description)
     }
 
     /** The requested environment purpose: `development` when omitted, else a known EnvironmentPurpose, else Malformed. */
