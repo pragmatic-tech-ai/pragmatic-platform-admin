@@ -50,6 +50,9 @@ export class PlatformAdminGolden
      *  descriptor ToJson is unchanged, only the version-driven content digest moved): no settings changed.
      *  Re-pinned at 0.1.58 for the version bump (first-class platform.tenant.teardown catalogued action #70 — a new
      *  action route/handler and action-catalogue entry only; the descriptor ToJson is version-only on top of #69's
-     *  hiveHostId variable, so only the version-driven content digest moved): no settings changed. */
-    public static readonly Digest = 'sha256:b47931839b1244dd04729eebf837a80fbcb5de21b0072b5887a5c889e3e04819'
+     *  hiveHostId variable, so only the version-driven content digest moved): no settings changed.
+     *  Re-pinned at 0.1.59 for the version bump (the host-agent unservable-order audience guard + order-durability
+     *  regression tests #71 — a new refusal code and a signer configuration check only; the descriptor ToJson is
+     *  version-only, so only the version-driven content digest moved): no settings changed. */
+    public static readonly Digest = 'sha256:d0d799cb1b7a117fa1925f1b744d2c2563b40fd4e2b7ef5d4387e3af28234c69'
 }
