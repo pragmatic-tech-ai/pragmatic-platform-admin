@@ -273,4 +273,18 @@ describe('ControlPlaneHost hive and tenant delete decommission the placements th
         assert.equal(directory.GetTenant('t-local1'), undefined, 'then the tenant itself')
         assert.equal((await audit.Recent(10)).find(e => e.Action === 'DELETE')?.Note, 'cascaded teardown (cascade=true)')
     })
+
+    it('POST /api/tenants/ID/teardown is the first-class cascade an automation client can drive (tears down hives, then the tenant)', async () =>
+    {
+        fakeEnv.records.push(FakeEnvironments.Record('e1', 'local1', 't-local1'))
+        const id = await placed('local1', 't-local1')
+        const r = await Harness.Send(host, 'POST', '/api/tenants/t-local1/teardown')
+        assert.equal(r.status, 200)
+        assert.deepEqual(JSON.parse(r.body), { ok: true })
+        assert.deepEqual(fakeEnv.deleted, ['e1'], 'the hive\'s environment is torn down in the cascade')
+        assert.equal(directory.GetHive('local1'), undefined, 'the hive is torn down')
+        assert.equal(placements.Get(id)?.state, PlacementState.Removing, 'the hive\'s slot is freed')
+        assert.equal(directory.GetTenant('t-local1'), undefined, 'then the tenant itself')
+        assert.equal((await audit.Recent(10)).find(e => e.Action === 'POST' && e.Target.includes('teardown'))?.Note, 'cascaded teardown (cascade=true)')
+    })
 })

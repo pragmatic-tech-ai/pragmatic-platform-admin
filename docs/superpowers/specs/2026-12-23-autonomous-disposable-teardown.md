@@ -113,6 +113,23 @@ record-level counterpart that lets the single governed call succeed end to end.
 - No change to `ObjectTags`, the gate, or the ceiling model — Part 1 is entirely
   within `PlatformObjectTagSource`, Part 2 entirely within the delete handlers.
 
+## Addendum (2026-12-23, after 0.1.57 went live)
+
+The live check on 0.1.57 confirmed the tag fold: a new temporary tenant's hive
+enrolled with inherited `[temporary, teardown]`, and direct `hive.delete` then
+`tenant.delete` ran autonomously. But the `?cascade=true` **query flag is not
+reachable through the automation client** (pragmatic-act): a catalogued action
+carries path and body params, not arbitrary query flags, so an agent got
+`unknown param: cascade`. That is an agentic-actions gap — the cascade existed
+but no agent could drive it in one call.
+
+**Fix:** a first-class catalogued action `platform.tenant.teardown`
+(`POST /api/tenants/:id/teardown`) that runs the same cascade. Code ceiling
+Autonomous, TagGovernance(Delete) on the tenant — Autonomous on a disposable
+tenant, Supervised on production — identical governance to `platform.tenant.delete`.
+The `?cascade=true` flag stays for a human operator; the action is the agent path.
+(Project #1 PVTI_lADOE0Zc984Biu4ozhUX51Y.)
+
 ## Rollout
 
 platform-admin is a frontdoor control-plane component: release (4-item version bump
