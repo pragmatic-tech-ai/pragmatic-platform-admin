@@ -165,6 +165,55 @@ describe('ControlPlaneHost platform.environment.create (disposable-tenant env-cr
             const r = await Harness.Send(host, 'POST', '/api/tenants/solo/environment', { environment: EnvName })
             assert.equal(r.status, 409, r.body)
         })
+
+        it('creates a graph on the tenant hive by publishing a create-graph intent, and dedupes a repeat', async () =>
+        {
+            const r = await Harness.Send(host, 'POST', `/api/tenants/${HiveChannelWorld.TenantA}/graphs`, { environment: EnvName, name: 'sales', description: 'the sales graph' })
+            assert.equal(r.status, 201, r.body)
+            const parsed = JSON.parse(r.body) as { tenantId: string; hiveId: string; environment: string; graph: string; intentId: string }
+            assert.equal(parsed.tenantId, HiveChannelWorld.TenantA)
+            assert.equal(parsed.hiveId, hiveId)
+            assert.equal(parsed.environment, EnvName)
+            assert.equal(parsed.graph, 'sales')
+            assert.ok(parsed.intentId.length > 0, 'an intent id is returned')
+            // The hive now holds exactly one signed create-graph intent for that environment+graph, which the console applies.
+            const open = world.Intents.ForHive(hiveId)
+            assert.equal(open.length, 1)
+            assert.equal(open[0]?.action.Kind, 'create-graph')
+            assert.equal(open[0]?.action.Environment, EnvName)
+            assert.equal(open[0]?.action.Name, 'sales')
+            assert.equal(open[0]?.action.Description, 'the sales graph')
+            // A repeat with the same shape answers the same open intent (idempotent), publishing nothing new.
+            const again = await Harness.Send(host, 'POST', `/api/tenants/${HiveChannelWorld.TenantA}/graphs`, { environment: EnvName, name: 'sales', description: 'the sales graph' })
+            assert.equal(again.status, 201, again.body)
+            assert.equal((JSON.parse(again.body) as { intentId: string }).intentId, parsed.intentId)
+            assert.equal(world.Intents.ForHive(hiveId).length, 1)
+        })
+
+        it('defaults a missing graph description to empty, and refuses a conflicting repeat (409)', async () =>
+        {
+            const r = await Harness.Send(host, 'POST', `/api/tenants/${HiveChannelWorld.TenantA}/graphs`, { environment: EnvName, name: 'ops' })
+            assert.equal(r.status, 201, r.body)
+            assert.equal(world.Intents.ForHive(hiveId)[0]?.action.Description, '')
+            // Same graph, different description → conflicting-request, publishes nothing further.
+            const conflict = await Harness.Send(host, 'POST', `/api/tenants/${HiveChannelWorld.TenantA}/graphs`, { environment: EnvName, name: 'ops', description: 'changed' })
+            assert.equal(conflict.status, 409, conflict.body)
+            assert.equal(world.Intents.ForHive(hiveId).length, 1)
+        })
+
+        it('rejects a missing environment or name, and a malformed (non-label) name (400), publishing nothing', async () =>
+        {
+            for (const body of [{ name: 'g' }, { environment: EnvName }, { environment: EnvName, name: '' }, { environment: EnvName, name: 'Bad Name' }, { environment: EnvName, name: 'g', description: 42 }])
+            {
+                assert.equal((await Harness.Send(host, 'POST', `/api/tenants/${HiveChannelWorld.TenantA}/graphs`, body)).status, 400, JSON.stringify(body))
+            }
+            assert.equal(world.Intents.ForHive(hiveId).length, 0)
+        })
+
+        it('404s an unknown tenant for graph-create', async () =>
+        {
+            assert.equal((await Harness.Send(host, 'POST', '/api/tenants/ghost/graphs', { environment: EnvName, name: 'g', description: 'd' })).status, 404)
+        })
     })
 
     describe('with the intent routes NOT configured', () =>

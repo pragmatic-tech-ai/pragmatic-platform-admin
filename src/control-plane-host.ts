@@ -354,6 +354,7 @@ export class ControlPlaneHost
     private static readonly TenantBrokerClientPath = '/api/tenants/:id/broker-client'
     private static readonly TenantFederatePath = '/api/tenants/:id/federate'
     private static readonly TenantEnvironmentPath = '/api/tenants/:id/environment'
+    private static readonly TenantGraphsPath = '/api/tenants/:id/graphs'
     private static readonly TenantPlacementPath = '/api/tenants/:id/placement'
     private static readonly TenantLedgerRegisterPath = '/api/tenants/:id/ledger-register'
     private static readonly TenantEmailDomainsPath = '/api/tenants/:id/email-domains'
@@ -631,6 +632,9 @@ export class ControlPlaneHost
     private static readonly NoHiveForTenantMessage = 'tenant has no enrolled hive to create an environment on'
     private static readonly BodyFieldEnvironment = 'environment'
     private static readonly BodyFieldPurpose = 'purpose'
+    private static readonly BodyFieldName = 'name'
+    private static readonly BodyFieldDescription = 'description'
+    private static readonly GraphAuditSeparator = '/'
     private static readonly PublishedByPrefix = 'operator:'
     private static readonly BodyObjectMessage = 'Request body must be a JSON object'
     private static readonly BadJsonMessage = 'Request body must be valid JSON'
@@ -986,12 +990,19 @@ export class ControlPlaneHost
         if (envIntents !== undefined)
         {
             write(HttpMethod.Post, C.TenantEnvironmentPath, C.ActionEnvironmentCreate, AutomationCeiling.Autonomous, ctx => this.HandleCreateEnvironment(envIntents, ctx), undefined, undefined, tenantMutate)
+            // Create a graph in one of the tenant's environments, the same governed way: a hosted hive's environments and
+            // their graphs live on its own in-cluster console (the platform plane is never their Owner — a graph-create
+            // against the platform plane's own environment registry 404s), so a signed create-graph intent the hive
+            // forwards to its console creates it there (environment-intent-applier → the environment's graph store).
+            // Tenant-keyed and TagGovernance(Mutate): Autonomous on a temporary tenant, Supervised on production, so the
+            // graph's disposability follows its tenant's. Mounted only when the intent routes are configured.
+            write(HttpMethod.Post, C.TenantGraphsPath, C.ActionGraphsCreate, AutomationCeiling.Autonomous, ctx => this.HandleRequestGraph(envIntents, ctx), undefined, undefined, tenantMutate)
         }
         read(C.LoadedGraphPath, async ctx => ctx.WriteJson(C.StatusOk, await this.options.Graphs.GetLoaded(ctx.Param(C.EnvParam))))
         read(C.GraphsPath, async ctx => ctx.WriteJson(C.StatusOk, await this.options.Graphs.List(ctx.Param(C.EnvParam))))
-        // Graph churn on an environment is TagGovernance on the environment: create/promote are Mutate, delete is Delete —
-        // Autonomous on a temporary/teardown environment, Supervised on production.
-        write(HttpMethod.Post, C.GraphsPath, C.ActionGraphsCreate, AutomationCeiling.Autonomous, ctx => this.HandleCreateGraph(ctx), undefined, undefined, envMutate)
+        // Graph create is a tenant-keyed create-graph intent (above), so the hosted hive's own console creates it; the
+        // platform plane is never an environment's Owner. Delete/promote on the environment stay TagGovernance on the
+        // environment (Mutate/Delete) — Autonomous on a temporary/teardown environment, Supervised on production.
         read(C.GraphPath, async ctx => ctx.WriteJson(C.StatusOk, await this.options.Graphs.Get(ctx.Param(C.EnvParam), ctx.Param(C.GraphParam))))
         write(HttpMethod.Delete, C.GraphPath, C.ActionGraphsDelete, AutomationCeiling.Autonomous, ctx => this.HandleDeleteGraph(ctx), undefined, undefined, envDelete)
         write(HttpMethod.Post, C.PromotePath, C.ActionGraphsPromote, AutomationCeiling.Autonomous, ctx => this.HandlePromote(ctx), undefined, undefined, envMutate)
@@ -3472,26 +3483,64 @@ export class ControlPlaneHost
         ctx.WriteJson(C.StatusOk, await this.options.Graphs.Promote(ctx.Param(C.EnvParam), ctx.Param(C.GraphParam), body.targetEnv as string))
     }
 
-    private async HandleCreateGraph(ctx: RequestContext): Promise<void>
+    /** Creates a graph in one of the tenant's environments by issuing a signed create-graph intent the hive forwards to
+     *  its own console (environment-intent-applier → the environment's graph store): the platform plane is never an
+     *  environment's Owner, so it cannot create the graph itself. The governed counterpart of the tenant console's own
+     *  graph-create, routed to the hosted hive's console. */
+    private async HandleRequestGraph(intents: OperatorIntentRoutes, ctx: RequestContext): Promise<void>
     {
         const C = ControlPlaneHost
+        const tenantId = ctx.Param(C.IdParam)
+        if (this.options.Directory.GetTenant(tenantId) === undefined)
+        {
+            ctx.WriteJson(C.StatusNotFound, { error: C.NotFoundMessage })
+            return
+        }
         const body = await this.ReadJsonObject(ctx)
         if (body === undefined)
         {
             return
         }
-        if (!C.NonEmpty(body.name))
+        if (!C.NonEmpty(body[C.BodyFieldEnvironment]))
+        {
+            ctx.WriteJson(C.StatusBadRequest, { error: C.EnvironmentRequiredMessage })
+            return
+        }
+        if (!C.NonEmpty(body[C.BodyFieldName]))
         {
             ctx.WriteJson(C.StatusBadRequest, { error: C.NameRequiredMessage })
             return
         }
-        if (!C.NonEmpty(body.description))
+        const description = body[C.BodyFieldDescription]
+        if (description !== undefined && typeof description !== 'string')
         {
             ctx.WriteJson(C.StatusBadRequest, { error: C.DescriptionRequiredMessage })
             return
         }
-        const rec = await this.options.Graphs.Create(ctx.Param(C.EnvParam), body.name as string, body.description as string)
-        ctx.WriteJson(C.StatusCreated, rec)
+        const hive = this.options.Directory.ListHives(tenantId)[0]
+        if (hive === undefined)
+        {
+            ctx.WriteJson(C.StatusConflict, { error: C.NoHiveForTenantMessage })
+            return
+        }
+        const environment = body[C.BodyFieldEnvironment] as string
+        const name = body[C.BodyFieldName] as string
+        const publishedBy = C.PublishedByPrefix + OperatorRoleClaims.PrincipalOf(ctx.RequireSession()).email
+        try
+        {
+            const record = await intents.RequestGraph(hive.id, environment, name, description ?? '', publishedBy)
+            ctx.NoteAudit(environment + C.GraphAuditSeparator + name)
+            ctx.WriteJson(C.StatusCreated, { tenantId, hiveId: hive.id, environment, graph: name, intentId: record.id })
+        }
+        catch (error)
+        {
+            if (error instanceof IntentRefusedError)
+            {
+                ctx.WriteJson(error.Status, { error: error.message, code: error.Code })
+                return
+            }
+            throw error
+        }
     }
 
     private async HandleDeleteGraph(ctx: RequestContext): Promise<void>

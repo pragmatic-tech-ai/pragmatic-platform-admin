@@ -87,9 +87,12 @@ export class IntentPublisher
     private static readonly DayMs = 86_400_000
     private static readonly EnvironmentField = 'Environment'
     private static readonly PurposeField = 'Purpose'
+    private static readonly NameField = 'Name'
+    private static readonly DescriptionField = 'Description'
     private static readonly ReissuableProgress: ReadonlySet<IntentProgress> = new Set([IntentProgress.Failed, IntentProgress.Expired])
-    /** The console-owned environment actions a Hosted hive may be published and pull, though its components reach it by push. */
-    private static readonly EnvironmentKinds: ReadonlySet<IntentActionKind> = new Set([IntentActionKind.CreateEnvironment, IntentActionKind.UpdateEnvironment, IntentActionKind.DeleteEnvironment])
+    /** The console-owned actions a Hosted hive may be published and pull (its console owns its environments and their
+     *  graphs), though its components reach it by push. */
+    private static readonly EnvironmentKinds: ReadonlySet<IntentActionKind> = new Set([IntentActionKind.CreateEnvironment, IntentActionKind.UpdateEnvironment, IntentActionKind.DeleteEnvironment, IntentActionKind.CreateGraph])
     /** One queue per hive: every check-then-publish of a hive runs alone (with the sequence table's conditional write). */
     private readonly queues = new Map<string, Promise<unknown>>()
 
@@ -188,6 +191,23 @@ export class IntentPublisher
         const P = IntentPublisher
         const open = this.outbox.OpenForHive(hiveId).find(record => record.kind === IntentActionKind.CreateEnvironment && record.action[P.EnvironmentField] === environment)
         if (open !== undefined && open.action[P.PurposeField] !== purpose)
+        {
+            throw new IntentRefusedError(IntentRefusal.ConflictingRequest)
+        }
+        return open
+    }
+
+    /**
+     * The hive's open create-graph intent for `graph` in `environment`, when there is one (so a repeated request answers
+     * the open intent rather than stacking another); one asking for a different description is refused
+     * `conflicting-request` (a different graph is not hidden in it).
+     */
+    public OpenCreateGraphOf(hiveId: string, environment: string, graph: string, description: string): IntentRecord | undefined
+    {
+        const P = IntentPublisher
+        const open = this.outbox.OpenForHive(hiveId).find(record => record.kind === IntentActionKind.CreateGraph
+            && record.action[P.EnvironmentField] === environment && record.action[P.NameField] === graph)
+        if (open !== undefined && open.action[P.DescriptionField] !== description)
         {
             throw new IntentRefusedError(IntentRefusal.ConflictingRequest)
         }

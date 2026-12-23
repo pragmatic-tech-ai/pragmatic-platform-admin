@@ -34,7 +34,7 @@ class RoutePolicyFixture
         [HttpMethod.Put, '/api/hives/h1/policy/channels'], [HttpMethod.Put, '/api/hives/h1/policy/min-version'], [HttpMethod.Delete, '/api/hives/h1/policy/min-version'],
         [HttpMethod.Post, '/api/hives/h1/policy/hold'], [HttpMethod.Delete, '/api/hives/h1/policy/hold'],
         [HttpMethod.Put, '/api/hives/h1/console'], [HttpMethod.Delete, '/api/hives/h1/console'],
-        [HttpMethod.Post, '/api/environments/e1/graphs'], [HttpMethod.Delete, '/api/environments/e1/graphs/g1'], [HttpMethod.Post, '/api/environments/e1/graphs/g1/promote'],
+        [HttpMethod.Delete, '/api/environments/e1/graphs/g1'], [HttpMethod.Post, '/api/environments/e1/graphs/g1/promote'],
         [HttpMethod.Post, '/api/hosts/enrolment-code'],
     ]
     public static readonly Public: ReadonlyArray<[HttpMethod, string]> = [
