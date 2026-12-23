@@ -49,23 +49,40 @@ export class ControlPlaneIntentSigner
  */
 export interface IControlPlaneSigners
 {
-    /** The signer for `component`'s order; its audience is the host executor that component is rolled by. */
+    /** The signer for `component`'s order; its audience is the host executor that component is rolled by. The caller must
+     *  first confirm the component is configured (IsConfigured): a component whose order must be addressed to a remote
+     *  executor whose audience has not been configured has no correct signer, and For then falls back to the default
+     *  audience, which that executor would reject. */
     For(component: string): ControlPlaneIntentSigner
+    /** Whether `component` has a correctly-addressed signer: true for the co-located frontdoor components (they share the
+     *  default audience) and for a remote component whose executor audience has been configured; false for a remote
+     *  component still missing its audience, so an order for it could only be signed for the wrong one. */
+    IsConfigured(component: string): boolean
 }
 
 /**
  * A default signer (the co-located frontdoor executor's audience) with per-component overrides — `host-agent` to the
  * hive executor's audience. A component with no override is signed under the fallback, so a frontdoor component keeps
  * the frontdoor audience and only the explicitly-overridden components are addressed elsewhere.
+ *
+ * Some components MUST be addressed to a remote executor and so must not fall back to the default audience: they are
+ * listed in `requiresOverride` and are configured only once their override is present. `IsConfigured` reports this, so
+ * the service refuses to mint an order for a remote component whose audience the console has not been given — rather
+ * than signing it for the wrong (default) audience and recording an order the remote executor would silently reject.
  */
 export class ControlPlaneSigners implements IControlPlaneSigners
 {
-    public constructor(private readonly fallback: ControlPlaneIntentSigner, private readonly overrides: ReadonlyMap<string, ControlPlaneIntentSigner> = new Map())
+    public constructor(private readonly fallback: ControlPlaneIntentSigner, private readonly overrides: ReadonlyMap<string, ControlPlaneIntentSigner> = new Map(), private readonly requiresOverride: ReadonlySet<string> = new Set())
     {
     }
 
     public For(component: string): ControlPlaneIntentSigner
     {
         return this.overrides.get(component) ?? this.fallback
+    }
+
+    public IsConfigured(component: string): boolean
+    {
+        return !this.requiresOverride.has(component) || this.overrides.has(component)
     }
 }

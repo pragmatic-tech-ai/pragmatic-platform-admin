@@ -138,6 +138,7 @@ export class ControlPlaneUpgrades
     public async Upgrade(component: string, body: Record<string, unknown>, publishedBy: string, approvalId: string | null): Promise<ControlPlaneUpgradeIntent>
     {
         this.RequireSupported(component)
+        this.RequireConfiguredSigner(component)
         const target = ControlPlaneUpgrades.ParseTarget(body, component)
         this.RequireNewerTarget(component, target)
         await this.RequireRegistryDigest(component, target)
@@ -155,6 +156,7 @@ export class ControlPlaneUpgrades
     public async Rollback(component: string, body: Record<string, unknown>, publishedBy: string, approvalId: string | null): Promise<ControlPlaneUpgradeIntent>
     {
         this.RequireSupported(component)
+        this.RequireConfiguredSigner(component)
         const target = ControlPlaneUpgrades.ParseTarget(body, component)
         if (!this.PreviouslyRan(component, target.TargetDigest))
         {
@@ -189,6 +191,21 @@ export class ControlPlaneUpgrades
         if (!ControlPlaneUpgrades.SupportedComponents.has(component))
         {
             throw new ControlPlaneUpgradeRefusedError(ControlPlaneUpgradeRefusal.UnknownComponent)
+        }
+    }
+
+    /**
+     * Refuses an order for a component whose signer is not configured — a remote component (the hive host-agent) whose
+     * executor audience the console has not been given. Signing it would address the order to the wrong (default)
+     * audience and record an order the remote executor silently rejects — exactly the quiet failure the self-upgrade
+     * path must not produce. The frontdoor components always have their signer, so this only ever fires for a
+     * misconfigured remote component.
+     */
+    private RequireConfiguredSigner(component: string): void
+    {
+        if (!this.deps.Signers.IsConfigured(component))
+        {
+            throw new ControlPlaneUpgradeRefusedError(ControlPlaneUpgradeRefusal.AudienceUnconfigured)
         }
     }
 

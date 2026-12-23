@@ -86,6 +86,10 @@ export enum ControlPlaneUpgradeRefusal
     NotPreviouslyRun = 'not-previously-run',
     /** A report named an intent that is not in the registry. */
     UnknownIntent = 'unknown-intent',
+    /** The component is rolled by a remote executor whose audience the admin has not been configured with, so an order
+     *  for it could only be signed for the wrong audience (the executor would reject it). Minting is refused rather than
+     *  recording an order that can never be served — the quiet-failure guard for the hive host-agent. */
+    AudienceUnconfigured = 'audience-unconfigured',
 }
 
 /** A control-plane request refused with a code; the route answers its HTTP status. */
@@ -100,6 +104,7 @@ export class ControlPlaneUpgradeRefusedError extends Error
         [ControlPlaneUpgradeRefusal.RegistryUnavailable]: 'The registry could not be reached to resolve the target version.',
         [ControlPlaneUpgradeRefusal.NotPreviouslyRun]: 'The rollback target is not a digest this component is recorded to have run.',
         [ControlPlaneUpgradeRefusal.UnknownIntent]: 'No control-plane intent with that id is recorded.',
+        [ControlPlaneUpgradeRefusal.AudienceUnconfigured]: 'This component is rolled by a remote executor whose audience is not configured on the console; an order cannot be addressed to it.',
     }
     private static readonly Statuses: Readonly<Record<ControlPlaneUpgradeRefusal, number>> = {
         [ControlPlaneUpgradeRefusal.UnknownComponent]: 400,
@@ -109,6 +114,7 @@ export class ControlPlaneUpgradeRefusedError extends Error
         [ControlPlaneUpgradeRefusal.RegistryUnavailable]: 502,
         [ControlPlaneUpgradeRefusal.NotPreviouslyRun]: 409,
         [ControlPlaneUpgradeRefusal.UnknownIntent]: 404,
+        [ControlPlaneUpgradeRefusal.AudienceUnconfigured]: 409,
     }
 
     /** The HTTP status this refusal answers with. */
