@@ -45,6 +45,8 @@ export class PlatformAdminGolden
      *  environment-intent gate — publisher and pull-handler logic only, no descriptor settings changed): no settings changed. Re-pinned at 0.1.55 for the version bump alone (shared deps bumped to 0.56.0 — the unified-intent protocol that fixes Hosted env-create; no descriptor settings changed): no settings changed.
      *  Re-pinned at 0.1.56 for the version bump alone (shared deps bumped to 0.57.0 — the create-graph console-intent
      *  that fixes Hosted graph-create; a new action route and handler only, no descriptor settings changed): no settings
-     *  changed. */
-    public static readonly Digest = 'sha256:ada970e3084ccba4b669417f314e7ba341161a500a6e0aac45f89b9eeff97c2f'
+     *  changed. Re-pinned at 0.1.57 for the version bump (autonomous disposable-tenant teardown #68 — owning-tenant tag
+     *  fold into hive/env + a governed ?cascade=true on tenant/hive delete; gate and route/handler logic only, the
+     *  descriptor ToJson is unchanged, only the version-driven content digest moved): no settings changed. */
+    public static readonly Digest = 'sha256:936f8b0cd6f864d39ad2e99f94616f2bd18e49f877f8091b37ea14eb5840ede0'
 }
