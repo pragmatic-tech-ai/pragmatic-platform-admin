@@ -1,7 +1,7 @@
 import { HiveLevel as CustomerHiveLevel, RelayedLabels } from '@pragmatic-tech-ai/pragmatic-customer-api-contract'
 import {
     AgentExchangeRefusal, ConsoleAddress, ConsoleAddressOption, HiveEnrolmentRequest, HiveEnrolmentResponse, MessageKind,
-    type HiveLevel, type IBodyDecoder, type SigningPublicKey, type VerifiedMessage,
+    type HiveLevel, type IBodyDecoder, type SealingPublicKey, type SigningPublicKey, type VerifiedMessage,
 } from '@pragmatic-tech-ai/pragmatic-hive-protocol'
 import { EnrolmentCodeRefusal, EnrolmentCodeRefusedError, type EnrolmentCodeExpectation } from '../enrolment/enrolment-code-issuer.js'
 import { EnrolmentAgentKind, type EnrolmentCodeRecord } from '../enrolment/enrolment-code-record.js'
@@ -44,6 +44,8 @@ export interface HiveEnrolmentHandlerParts
     Reports: IHiveReportHistory
     Ids: HiveIdAllocator
     TrustRoot: SigningPublicKey
+    /** The platform's X25519 sealing key (public half): put in the answer so a Hosted hive can seal its tenant IdP-target handover. Absent when the control plane configures none. */
+    SealingKey?: SealingPublicKey
     ChannelUrl: string
     /** Hosted placements (C5.1): a hive enrolled with a placement's code is linked to it. Without it such a code is refused. */
     Placements?: IPlacementEnrolments
@@ -152,7 +154,7 @@ export class HiveEnrolmentHandler implements IAgentMessageHandler<HiveEnrolmentR
         }
         this.parts.Dns?.Changed()
         const response = HiveEnrolmentResponse.Create({
-            HiveId: hive.id, Tenant: request.Tenant, Level: request.Level, TrustRoot: this.parts.TrustRoot, ChannelUrl: this.parts.ChannelUrl, RequestNonce: message.Envelope.Nonce,
+            HiveId: hive.id, Tenant: request.Tenant, Level: request.Level, TrustRoot: this.parts.TrustRoot, SealingKey: this.parts.SealingKey, ChannelUrl: this.parts.ChannelUrl, RequestNonce: message.Envelope.Nonce,
         })
         return new AgentAnswer(MessageKind.HiveEnrolmentResponse, response)
     }
