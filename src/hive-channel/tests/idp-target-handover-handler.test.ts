@@ -9,7 +9,11 @@ import { HiveChannelWorld, WorldRefusalError } from './hive-channel-world.js'
 
 const expiresAt = new Date('2026-11-27T10:00:00.000Z')
 
-/** An in-memory IdP-target store that copies on Put (the handler zeroes the value buffer after storing it). */
+/**
+ * An in-memory IdP-target store that copies on both Put and Get, as the real sealed store does: Put seals (a copy) and
+ * Get returns freshly decrypted bytes. The handler and the reader zero the buffers they are handed (the admin token and
+ * CA are secret), so a store that returned its own retained buffer would be corrupted by that hygiene.
+ */
 class MapStore implements IIdpTargetStore
 {
     public readonly values = new Map<string, Buffer>()
@@ -17,7 +21,12 @@ class MapStore implements IIdpTargetStore
 
     public Get(ref: string): Promise<Buffer | undefined>
     {
-        return this.throwOnGet ? Promise.reject(new Error('unreadable')) : Promise.resolve(this.values.get(ref))
+        if (this.throwOnGet)
+        {
+            return Promise.reject(new Error('unreadable'))
+        }
+        const bytes = this.values.get(ref)
+        return Promise.resolve(bytes === undefined ? undefined : Buffer.from(bytes))
     }
 
     public Put(ref: string, value: Buffer): Promise<void>

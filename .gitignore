@@ -13,3 +13,5 @@ src/environments/*/realm-config.json
 src/environments/*/data/
 .superpowers/
 playwright-report/
+# Local git worktrees (e.g. frontdoor-self-upgrade); never tracked.
+.worktrees/
