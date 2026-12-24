@@ -139,7 +139,8 @@ export class InClusterIdpSeedSource implements IIdpSeedSource
     private static readonly TmpPrefix = 'idp-seed-'
     private static readonly Utf8 = 'utf8'
     private static readonly TlsFiles = ['server.crt', 'server.key', 'ca.crt']
-    private static readonly CaFile = 'ca.crt'
+    /** The CA PEM key in the IdP TLS Secret; public so a reader of the sealed Secret names the same key. */
+    public static readonly CaFile = 'ca.crt'
 
     #tenants = new Map<string, IdpTenantSeed>()
 

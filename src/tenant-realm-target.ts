@@ -1,15 +1,17 @@
-import { IdpAdminClient, type IdpAdminClientRegistration } from './tenant-plane/index.js'
+import { IdpAdminClient, type IdpAdminClientRegistration, type IdpServiceAccountRegistration, type IdpRoleMapping } from './tenant-plane/index.js'
 import { ParentTarget, ParentTargetPolicy } from './parent-idp-target.js'
 import { ParentIdpSettings } from './parent-idp-settings.js'
 
-/** The narrow tenant-realm admin surface the login-client and owner-password actions need: register / deregister a
- *  confidential OIDC client in a realm, and reset a realm account's password (realm id = the tenant id). `IdpAdminClient`
- *  satisfies it structurally. */
+/** The narrow tenant-realm admin surface the login-client, owner-password and runner-mint actions need: register /
+ *  deregister a confidential OIDC client in a realm, reset a realm account's password, register a service-account
+ *  (machine) client, and grant a realm role (realm id = the tenant id). `IdpAdminClient` satisfies it structurally. */
 export interface ITenantRealmClient
 {
     RegisterClient(realmId: string, client: IdpAdminClientRegistration): Promise<void>
     DeregisterClient(realmId: string, clientId: string): Promise<void>
     ResetPassword(realmId: string, principalId: string, password: string): Promise<void>
+    RegisterServiceAccount(realmId: string, account: IdpServiceAccountRegistration): Promise<void>
+    AddRoleMapping(realmId: string, mapping: IdpRoleMapping): Promise<void>
 }
 
 /**

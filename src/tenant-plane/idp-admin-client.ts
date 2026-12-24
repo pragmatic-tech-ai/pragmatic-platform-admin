@@ -56,6 +56,14 @@ export interface IdpAdminClientRegistration
     secret: string;
 }
 
+/** A service-account (machine) client registration: a public JWK (ES256 on P-256, or RS256) the realm trusts for the
+ *  client's `private_key_jwt` assertions. No secret — the client holds its own private key. */
+export interface IdpServiceAccountRegistration
+{
+    clientId: string;
+    jwk: Record<string, unknown>;
+}
+
 /** The kinds of realm role-mapping member the IdP admin API accepts. */
 export enum IdpRoleMemberKind
 {
@@ -84,6 +92,8 @@ export class IdpAdminClient
     private static readonly RealmsPath = '/_admin/realms/';
     private static readonly AccountsSuffix = '/accounts';
     private static readonly ClientsSuffix = '/clients';
+    private static readonly ServiceAccountsSuffix = '/service-accounts';
+    private static readonly JwkField = 'jwk';
     private static readonly GroupsSuffix = '/groups';
     private static readonly GroupMembersSuffix = '/group-members';
     private static readonly GroupField = 'group';
@@ -155,6 +165,17 @@ export class IdpAdminClient
     {
         await this.Request(IdpAdminClient.DeleteMethod,
             this.RealmPath(tenantId) + IdpAdminClient.ClientsSuffix + IdpAdminClient.PathSeparator + encodeURIComponent(clientId));
+    }
+
+    /**
+     * Registers a service-account (machine) client in a realm: a secret-less client that authenticates by `private_key_jwt`
+     * with the supplied public JWK (for the `client_credentials` grant). IdpAdminError 409 `client_exists` when the id is
+     * taken, `reserved_client` for a seeded id, 400 for a malformed id or key. The realm id is the tenant id.
+     */
+    public async RegisterServiceAccount(realmId: string, account: IdpServiceAccountRegistration): Promise<void>
+    {
+        await this.Request(IdpAdminClient.PostMethod, this.RealmPath(realmId) + IdpAdminClient.ServiceAccountsSuffix,
+            { clientId: account.clientId, [IdpAdminClient.JwkField]: account.jwk });
     }
 
     /** Creates a realm's local group (federated-parent IdP: the operator group a tenant realm maps to `admin`). Idempotent. */

@@ -46,6 +46,7 @@ import { HostChannel } from './hosts/host-channel.js'
 import { HostStore } from './hosts/host-record.js'
 import { ServiceAccountIssuers, ServiceAccountIssuerStore } from './hive-identity/service-account-issuers.js'
 import { PlacementIssuerLabels } from './hive-identity/placement-issuer-labels.js'
+import { TenantIdpTargetReader } from './tenant-plane/tenant-idp-target-reader.js'
 import { HostRegistry } from './hosts/host-registry.js'
 import { HostRoutes } from './hosts/host-routes.js'
 import { PlatformSealingKey } from './hosts/platform-sealing-key.js'
@@ -433,6 +434,14 @@ export class ControlPlaneServer
             })
         // Daily DNS re-check of verified domains (after approvals.Load; its interval timer is unref'd, so no shutdown hook).
         new DomainVerificationRechecker(approvals, domainVerifier).Start()
+        // Read-back of a disposable tenant's IdP admin target+credential from its serving hive: the serving label (placement)
+        // + the hive-IdP DNS zone give the external host, the sealed Secrets give the admin token + CA. Zone read directly
+        // (with the production default) so it works whether or not the parent-IdP seam is configured.
+        const tenantRealmTargets = new TenantIdpTargetReader(
+            orchestrators,
+            new PlacementIssuerLabels(hostedPlacements, directory),
+            process.env[ParentIdpSettings.HiveIdpZoneEnvVar] ?? ParentIdpSettings.DefaultHiveIdpZone,
+        )
         const host = new ControlPlaneHost({
             Service: service, Graphs: graphService, PortalRoot: portalRoot, Operator: operator, Sessions: sessions,
             Directory: directory, Deployments: deployments, Provisioning: provisioning, Observations: observations,
@@ -450,6 +459,7 @@ export class ControlPlaneServer
             // The per-call parent target (a throwaway parent supplied with one governed request, temporary+teardown tenants only).
             ParentTargets: ParentIdpTargets.FromEnvironment(process.env),
             TenantRealms: TenantRealmTargets.FromEnvironment(process.env),
+            TenantRealmTargets: tenantRealmTargets,
             Credentials: sealed,
             EnvironmentTags: environmentTags,
             ControlPlane: controlPlane,
