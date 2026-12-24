@@ -32,7 +32,7 @@ import {
     type RequestContext,
     type SocketContext,
 } from '@pragmatic-tech-ai/pragmatic-app-host'
-import { EnvironmentDtoMapper, type EnvironmentDto, type IIdpService, TenantEmailDomainsLimits, HiveBackend, InfraMode, type ClusterSpec, type HiveRecord, type RegistrySpec, type TenantRecord, type HiveRolloutStatus, type ManifestRecord, type IEnvironmentService, type IEnvironmentTagStore, type IGraphService, type ISealedSecrets, IdpAdminError, IdpAdminTransportError } from './tenant-plane/index.js'
+import { EnvironmentDtoMapper, type EnvironmentDto, type IIdpService, TenantEmailDomainsLimits, HiveBackend, InfraMode, type ClusterSpec, type HiveRecord, type RegistrySpec, type TenantRecord, type HiveRolloutStatus, type ManifestRecord, type IEnvironmentService, type IEnvironmentTagStore, type IGraphService, type ISealedSecrets, IdpAdminError, IdpAdminTransportError, type IdpRoleMapping, IdpRoleMemberKind } from './tenant-plane/index.js'
 import type { HiveObservationRegistry } from './hive-observation-record.js'
 import type { OwnerPasswordReset, TenantProvisioningService } from './tenant-provisioning-service.js'
 import { OperatorRole, OperatorSelfLockoutError, type IOperatorIdentity, type OperatorPrincipal } from './operator-identity.js'
@@ -353,6 +353,7 @@ export class ControlPlaneHost
     // realm (for the "no implicit admin" assertion); deregister a tenant's broker client at the org parent (teardown hygiene).
     private static readonly TenantLoginClientsPath = '/api/tenants/:id/realm/login-clients'
     private static readonly TenantLoginClientPath = '/api/tenants/:id/realm/login-clients/:clientId'
+    private static readonly TenantRealmServiceAccountsPath = '/api/tenants/:id/realm/service-accounts'
     private static readonly TenantRealmOwnerPasswordPath = '/api/tenants/:id/realm/owner-password'
     private static readonly TenantOrgPrincipalPath = '/api/tenants/:id/org-principal'
     private static readonly TenantOrgPrincipalItemPath = '/api/tenants/:id/org-principal/:principalId'
@@ -412,6 +413,7 @@ export class ControlPlaneHost
     // (untagged) tenant by the Min clamp. The handlers additionally refuse outright (403) a tenant that is not both
     // temporary and teardown, so an autonomous call can only ever touch a provably-disposable test tenant — never staff.
     private static readonly ActionRealmRegisterLoginClient = 'platform.tenant-realm.register-login-client'
+    private static readonly ActionRealmRegisterServiceAccount = 'platform.tenant-realm.register-service-account'
     private static readonly ActionRealmDeregisterLoginClient = 'platform.tenant-realm.deregister-login-client'
     private static readonly ActionRealmResetOwnerPassword = 'platform.tenant-realm.reset-owner-password'
     private static readonly ActionOrgPrincipalSeed = 'platform.org-operators.seed-principal'
@@ -516,6 +518,18 @@ export class ControlPlaneHost
     private static readonly IdpTargetKey = 'idpTarget'
     private static readonly IdpTargetCredentialKey = 'idpTargetCredential'
     private static readonly RedirectUrisKey = 'redirectUris'
+    // Runner service-account mint: the harness supplies its own public JWK and the realm roles to grant; the control plane
+    // mints no secret (the runner holds its own private key).
+    private static readonly JwkKey = 'jwk'
+    private static readonly RoleMappingsKey = 'roleMappings'
+    private static readonly RoleKey = 'role'
+    private static readonly MemberKey = 'member'
+    private static readonly MemberKindKey = 'kind'
+    private static readonly MemberSourceKey = 'source'
+    private static readonly MemberValueKey = 'value'
+    private static readonly MaxRoleMappings = 16
+    private static readonly MaxRoleFieldLength = 128
+    private static readonly ServiceAccountClientIdPattern = /^[a-z][a-z0-9-]{2,62}$/
     private static readonly LoginClientSecretBytes = 32
     private static readonly OwnerPasswordBytes = 24
     // A hosted engine seeds its Owner at `owner@<console host>`; the realm reset returns that address (recovered from the
@@ -605,6 +619,7 @@ export class ControlPlaneHost
     private static readonly OrgOperatorSeedFieldsMessage = 'email (valid), principalId (non-empty), displayName (non-empty) and group (a /-rooted path) are required; password, when given, must be at least ' + ControlPlaneHost.MinOperatorPasswordLength + ' characters'
     private static readonly OrgOperatorTeardownFieldsMessage = 'at least one of group (a /-rooted path) or principals (a non-empty array of principal ids) is required'
     private static readonly OrgOperatorGroupMessage = 'group must be a /-rooted path (e.g. /tenant-admins/acme)'
+    private static readonly ServiceAccountFieldsMessage = 'clientId (lowercase, 3-63 chars of [a-z0-9-] starting with a letter, not broker-* and not _*), jwk (a public JWK object: ES256 on P-256, or RS256) and roleMappings (0-' + ControlPlaneHost.MaxRoleMappings + ' { role, member: { kind: account | source-user | source-group, source?, value } }) are required'
     private static readonly TenantRealmUnavailableMessage = 'Tenant-realm admin is not available on this control plane.'
     private static readonly LoginClientFieldsMessage = 'clientId (a safe id, not broker-* and not _*) and redirectUris (1-' + ControlPlaneHost.MaxRedirectUris + ' https or loopback URLs, no fragment) are required'
     private static readonly IdpTargetInvalidMessage = 'idpTarget (adminUrl and publicIssuerBase, https URLs without credentials, query or fragment) and idpTargetCredential (adminToken, and ca as a PEM certificate) must be given together'
@@ -889,6 +904,12 @@ export class ControlPlaneHost
         // broker client at the org parent (teardown hygiene). The handlers also refuse (403) any tenant not both
         // temporary and teardown, so an autonomous call can only ever act for a disposable test tenant, never staff.
         write(HttpMethod.Post, C.TenantLoginClientsPath, C.ActionRealmRegisterLoginClient, AutomationCeiling.Autonomous, ctx => this.HandleRegisterLoginClient(ctx), C.ParentTargetBodyBytes, [C.IdpTargetCredentialKey], tenantMutate)
+        // Mint the e2e RUNNER's service account in the tenant's own hive realm: register a private_key_jwt/JWKS machine
+        // client (the harness supplies its own public key — no secret is minted) and grant it the realm roles it needs, so
+        // a hands-free nightly run re-provisions the runner identity on each freshly-provisioned disposable hive. Carries
+        // the per-call tenant IdP target exactly like register-login-client (the frontdoor holds no tenant realm admin
+        // token); only for a disposable tenant tagged `temporary` (minting a client is churn).
+        write(HttpMethod.Post, C.TenantRealmServiceAccountsPath, C.ActionRealmRegisterServiceAccount, AutomationCeiling.Autonomous, ctx => this.HandleRegisterServiceAccount(ctx), C.ParentTargetBodyBytes, [C.IdpTargetCredentialKey], tenantMutate)
         write(HttpMethod.Delete, C.TenantLoginClientPath, C.ActionRealmDeregisterLoginClient, AutomationCeiling.Autonomous, ctx => this.HandleDeregisterLoginClient(ctx), C.ParentTargetBodyBytes, [C.IdpTargetCredentialKey], tenantDelete)
         // Reset the tenant realm's Owner (break-glass) password against the tenant's own hive IdP (the per-call target the
         // on-hive harness supplies, masked in the preview), revealing the fresh password once (NoStore), never stored. The
@@ -2917,6 +2938,131 @@ export class ControlPlaneHost
             CacheControl.NoStore(ctx.Response)
             ctx.WriteJson(C.StatusCreated, { tenantId, clientId, redirectUris, secret })
         })
+    }
+
+    /** POST /api/tenants/:id/realm/service-accounts — mint the e2e runner's service account in the tenant's own hive realm:
+     *  register a `private_key_jwt`/JWKS machine client (`clientId` + the harness-supplied public `jwk`, ES256/RS256) and
+     *  grant it the realm roles in `roleMappings`, so a hands-free run re-provisions the runner identity on each fresh
+     *  disposable hive. Carries the per-call tenant IdP target (the frontdoor holds no tenant realm admin token); only for a
+     *  disposable tenant tagged `temporary` (minting a client is churn). No secret is minted — the runner holds its own key. */
+    private async HandleRegisterServiceAccount(ctx: RequestContext): Promise<void>
+    {
+        const C = ControlPlaneHost
+        const body = await this.ReadJsonObject(ctx)
+        if (body === undefined)
+        {
+            return
+        }
+        const tenantId = ctx.Param(C.IdParam)
+        const clientId = typeof body.clientId === 'string' ? body.clientId : undefined
+        const jwk = C.AsJwkObject(body[C.JwkKey])
+        const mappings = C.ParseServiceAccountRoleMappings(body[C.RoleMappingsKey])
+        if (clientId === undefined || !C.IsServiceAccountClientId(clientId) || jwk === undefined || mappings === undefined)
+        {
+            ctx.WriteJson(C.StatusBadRequest, { error: C.ServiceAccountFieldsMessage })
+            return
+        }
+        // Minting a service account is churn: a temporary tenant.
+        const client = this.ResolveTenantRealmClient(ctx, tenantId, body, ObjectTag.Temporary)
+        if (client === undefined)
+        {
+            return
+        }
+        await this.WithParentIdp(ctx, async () =>
+        {
+            await client.RegisterServiceAccount(tenantId, { clientId, jwk })
+            // Grants are idempotent at the IdP; a mapping the realm already holds is accepted and left as it is.
+            for (const mapping of mappings)
+            {
+                await client.AddRoleMapping(tenantId, mapping)
+            }
+            ctx.WriteJson(C.StatusCreated, { tenantId, clientId, roles: mappings.map(m => m.role) })
+        })
+    }
+
+    /** A service-account client id the mint accepts: lowercase, 3-63 chars of `[a-z0-9-]` starting with a letter (the
+     *  tenant IdP's own `service-accounts` rule), and neither a broker client (`broker-`) nor an IdP-reserved id (`_`). */
+    private static IsServiceAccountClientId(value: string): boolean
+    {
+        const C = ControlPlaneHost
+        return C.ServiceAccountClientIdPattern.test(value)
+            && !value.startsWith(C.BrokerClientPrefix) && !value.startsWith(C.ReservedIdPrefix)
+    }
+
+    /** A request's `jwk` as a plain JSON object (a public JWK); undefined when absent, null, an array, or not an object.
+     *  The tenant IdP validates the real key shape (ES256 on P-256, or RS256); this is a clean 400 for obvious garbage. */
+    private static AsJwkObject(value: unknown): Record<string, unknown> | undefined
+    {
+        return typeof value === 'object' && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : undefined
+    }
+
+    /** A request's optional `roleMappings` as 0-16 realm role mappings; undefined (a 400) when the field is present but not
+     *  such an array or any entry is malformed. Absent or an empty array grants nothing (a registration without a grant is
+     *  valid). The tenant IdP validates the role and member again at the grant. */
+    private static ParseServiceAccountRoleMappings(value: unknown): readonly IdpRoleMapping[] | undefined
+    {
+        const C = ControlPlaneHost
+        if (value === undefined)
+        {
+            return []
+        }
+        if (!Array.isArray(value) || value.length > C.MaxRoleMappings)
+        {
+            return undefined
+        }
+        const out: IdpRoleMapping[] = []
+        for (const entry of value)
+        {
+            const mapping = C.ParseRoleMapping(entry)
+            if (mapping === undefined)
+            {
+                return undefined
+            }
+            out.push(mapping)
+        }
+        return out
+    }
+
+    /** One `{ role, member: { kind, source?, value } }` role mapping; undefined when a field is missing, over length, or the
+     *  member kind is not one the IdP admin API accepts. `source` is required for the federated kinds, omitted for `account`. */
+    private static ParseRoleMapping(entry: unknown): IdpRoleMapping | undefined
+    {
+        const C = ControlPlaneHost
+        if (typeof entry !== 'object' || entry === null || Array.isArray(entry))
+        {
+            return undefined
+        }
+        const record = entry as Record<string, unknown>
+        const role = record[C.RoleKey]
+        const member = record[C.MemberKey]
+        if (typeof role !== 'string' || role.length === 0 || role.length > C.MaxRoleFieldLength
+            || typeof member !== 'object' || member === null || Array.isArray(member))
+        {
+            return undefined
+        }
+        const memberRecord = member as Record<string, unknown>
+        const kind = C.AsRoleMemberKind(memberRecord[C.MemberKindKey])
+        const source = memberRecord[C.MemberSourceKey]
+        const memberValue = memberRecord[C.MemberValueKey]
+        if (kind === undefined || typeof memberValue !== 'string' || memberValue.length === 0 || memberValue.length > C.MaxRoleFieldLength)
+        {
+            return undefined
+        }
+        if (kind === IdpRoleMemberKind.Account)
+        {
+            return { role, member: { kind, value: memberValue } }
+        }
+        if (typeof source !== 'string' || source.length === 0 || source.length > C.MaxRoleFieldLength)
+        {
+            return undefined
+        }
+        return { role, member: { kind, source, value: memberValue } }
+    }
+
+    /** The `member.kind` of a role mapping as its enum member, or undefined when it is not a value the IdP admin API accepts. */
+    private static AsRoleMemberKind(value: unknown): IdpRoleMemberKind | undefined
+    {
+        return typeof value === 'string' && (Object.values(IdpRoleMemberKind) as string[]).includes(value) ? value as IdpRoleMemberKind : undefined
     }
 
     /** DELETE /api/tenants/:id/realm/login-clients/:clientId — remove a login client from the tenant's realm. Idempotent.

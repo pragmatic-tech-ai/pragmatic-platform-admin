@@ -15,7 +15,7 @@ import { TenantRegistry } from '../tenant-registry.js'
 import { HiveRegistry } from '../hive-registry.js'
 import { PlatformDirectory } from '../platform-directory.js'
 import { OperatorRole, type IOperatorIdentity, type OperatorPrincipal, type OperatorSummary } from '../operator-identity.js'
-import { HiveOrchestratorFactory, IdpAdminError, IdpAdminTransportError, type IEnvironmentService, type IGraphService, type ISealedSecrets, type IdpAdminClientRegistration } from '../tenant-plane/index.js'
+import { HiveOrchestratorFactory, IdpAdminError, IdpAdminTransportError, IdpRoleMemberKind, type IEnvironmentService, type IGraphService, type ISealedSecrets, type IdpAdminClientRegistration, type IdpServiceAccountRegistration, type IdpRoleMapping } from '../tenant-plane/index.js'
 import { ParentTargetPolicy, ParentTarget } from '../parent-idp-target.js'
 import { TenantRealmTargets, type ITenantRealmClient } from '../tenant-realm-target.js'
 import type { ParentOperatorSeed } from '../parent-idp-provisioner.js'
@@ -74,6 +74,18 @@ class RecordingRealmClient implements ITenantRealmClient
     }
     public async DeregisterClient(realmId: string, clientId: string): Promise<void> { this.calls.push('deregister:' + realmId + ':' + clientId) }
     public async ResetPassword(realmId: string, principalId: string, password: string): Promise<void> { this.calls.push('reset:' + realmId + ':' + principalId + ':pw[' + password.length + ']') }
+    public async RegisterServiceAccount(realmId: string, account: IdpServiceAccountRegistration): Promise<void>
+    {
+        if (this.failWith !== undefined)
+        {
+            throw this.failWith
+        }
+        this.calls.push('register-sa:' + realmId + ':' + account.clientId + ':jwk[' + Object.keys(account.jwk).sort().join(',') + ']')
+    }
+    public async AddRoleMapping(realmId: string, mapping: IdpRoleMapping): Promise<void>
+    {
+        this.calls.push('grant:' + realmId + ':' + mapping.role + ':' + mapping.member.kind + ':' + (mapping.member.source ?? '') + ':' + mapping.member.value)
+    }
 }
 
 class Samples
@@ -142,6 +154,19 @@ yS1NJpOnhjdrbaH4OR+2gpDekSE82Cyj7w==
     public static SeedBody(over: Record<string, unknown> = {}): Record<string, unknown>
     {
         return { email: 'checkb@t1.e2e.test', displayName: 'Check B', ...over }
+    }
+
+    // A public JWK (shape only — the tenant IdP validates the real ES256/P-256 key) and the runner's admin grant.
+    public static readonly Jwk = { kty: 'EC', crv: 'P-256', alg: 'ES256', kid: 'runner-1', x: 'abc', y: 'def' }
+
+    public static ServiceAccountBody(over: Record<string, unknown> = {}): Record<string, unknown>
+    {
+        return {
+            clientId: 'e2e-runner-t1',
+            jwk: Samples.Jwk,
+            roleMappings: [{ role: 'admin', member: { kind: IdpRoleMemberKind.Account, value: 'service:e2e-runner-t1' } }],
+            idpTarget: Samples.Target(), idpTargetCredential: Samples.Credential(), ...over,
+        }
     }
 }
 
@@ -246,6 +271,84 @@ describe('federated-login test-setup actions (login client, group-less principal
             const r = await Harness.Send(host, 'DELETE', '/api/tenants/t1/realm/login-clients/e2e-login-t1', { idpTarget: Samples.Target(), idpTargetCredential: Samples.Credential() })
             assert.equal(r.status, 200, r.body)
             assert.deepEqual(realmClient.calls, ['deregister:t1:e2e-login-t1'])
+        })
+
+        it('mints the runner service account (register + grant its realm roles), minting no secret, never echoing the target credential', async () =>
+        {
+            const r = await Harness.Send(host, 'POST', '/api/tenants/t1/realm/service-accounts', Samples.ServiceAccountBody())
+            assert.equal(r.status, 201, r.body)
+            assert.deepEqual(realmClient.calls, ['register-sa:t1:e2e-runner-t1:jwk[alg,crv,kid,kty,x,y]', 'grant:t1:admin:account::service:e2e-runner-t1'])
+            const parsed = JSON.parse(r.body) as { tenantId: string; clientId: string; roles: string[]; secret?: string }
+            assert.equal(parsed.clientId, 'e2e-runner-t1')
+            assert.deepEqual(parsed.roles, ['admin'])
+            assert.equal(parsed.secret, undefined, 'no secret is minted — the runner holds its own private key')
+            assert.ok(!r.body.includes(Samples.Token), 'the admin token is never echoed')
+            assert.ok(!r.body.includes(Samples.Pem.slice(0, 20)), 'the CA is never echoed')
+        })
+
+        it('mints a runner service account with NO grant (empty / absent roleMappings), registering only', async () =>
+        {
+            const absent = Samples.ServiceAccountBody()
+            delete absent.roleMappings
+            for (const body of [Samples.ServiceAccountBody({ roleMappings: [] }), absent])
+            {
+                realmClient.calls.length = 0
+                const r = await Harness.Send(host, 'POST', '/api/tenants/t1/realm/service-accounts', body)
+                assert.equal(r.status, 201, r.body)
+                assert.deepEqual(realmClient.calls, ['register-sa:t1:e2e-runner-t1:jwk[alg,crv,kid,kty,x,y]'])
+            }
+        })
+
+        it('refuses a bad service-account client id, jwk, or roleMappings (400), registering nothing', async () =>
+        {
+            for (const clientId of ['Runner', 'broker-x', '_x', 'ab', 'has space', '', 'UPPER'])
+            {
+                assert.equal((await Harness.Send(host, 'POST', '/api/tenants/t1/realm/service-accounts', Samples.ServiceAccountBody({ clientId }))).status, 400, 'clientId ' + clientId)
+            }
+            for (const jwk of [undefined, null, 'not-an-object', 42, ['arr']])
+            {
+                assert.equal((await Harness.Send(host, 'POST', '/api/tenants/t1/realm/service-accounts', Samples.ServiceAccountBody({ jwk }))).status, 400, 'jwk ' + JSON.stringify(jwk))
+            }
+            for (const roleMappings of [
+                'not-an-array',
+                [{ role: 'admin' }],
+                [{ member: { kind: IdpRoleMemberKind.Account, value: 'x' } }],
+                [{ role: 'admin', member: { kind: 'bogus', value: 'x' } }],
+                [{ role: 'admin', member: { kind: IdpRoleMemberKind.SourceGroup, value: 'x' } }],
+                [{ role: '', member: { kind: IdpRoleMemberKind.Account, value: 'x' } }],
+                Array.from({ length: 17 }, () => ({ role: 'admin', member: { kind: IdpRoleMemberKind.Account, value: 'x' } })),
+            ])
+            {
+                assert.equal((await Harness.Send(host, 'POST', '/api/tenants/t1/realm/service-accounts', Samples.ServiceAccountBody({ roleMappings }))).status, 400, 'roleMappings ' + JSON.stringify(roleMappings))
+            }
+            assert.deepEqual(realmClient.calls, [])
+        })
+
+        it('surfaces the upstream status and code when the tenant IdP rejects the service-account register', async () =>
+        {
+            realmClient.failWith = new IdpAdminError(409, 'client_exists')
+            const r = await Harness.Send(host, 'POST', '/api/tenants/t1/realm/service-accounts', Samples.ServiceAccountBody())
+            assert.equal(r.status, 502, r.body)
+            const parsed = JSON.parse(r.body) as { upstreamStatus: number; upstreamCode: string }
+            assert.equal(parsed.upstreamStatus, 409)
+            assert.equal(parsed.upstreamCode, 'client_exists')
+        })
+
+        it('service-account mint refuses a production-parent target (403), registering nothing', async () =>
+        {
+            const r = await Harness.Send(host, 'POST', '/api/tenants/t1/realm/service-accounts', Samples.ServiceAccountBody({ idpTarget: Samples.Target({ adminUrl: Samples.ProductionAdmin }) }))
+            assert.equal(r.status, 403, r.body)
+            assert.deepEqual(realmClient.calls, [])
+        })
+
+        it('accepts a federated source-group grant (source required for a federated kind)', async () =>
+        {
+            const r = await Harness.Send(host, 'POST', '/api/tenants/t1/realm/service-accounts', Samples.ServiceAccountBody({
+                clientId: 'e2e-runner-t1',
+                roleMappings: [{ role: 'admin', member: { kind: IdpRoleMemberKind.SourceGroup, source: 'parent', value: '/e2e-operators' } }],
+            }))
+            assert.equal(r.status, 201, r.body)
+            assert.ok(realmClient.calls.includes('grant:t1:admin:source-group:parent:/e2e-operators'), realmClient.calls.join(','))
         })
 
         it('rejects a login-client register whose pinned CA is a served chain with no self-signed root (clear 400, never reaches the IdP)', async () =>
@@ -442,6 +545,7 @@ describe('federated-login test-setup actions (login client, group-less principal
             for (const id of ['prod', 'tear-only'])
             {
                 assert.equal((await Harness.Send(host, 'POST', `/api/tenants/${id}/realm/login-clients`, Samples.RegisterBody())).status, 403, 'register ' + id)
+                assert.equal((await Harness.Send(host, 'POST', `/api/tenants/${id}/realm/service-accounts`, Samples.ServiceAccountBody())).status, 403, 'mint ' + id)
                 assert.equal((await Harness.Send(host, 'POST', `/api/tenants/${id}/org-principal`, Samples.SeedBody())).status, 403, 'seed ' + id)
                 assert.equal((await Harness.Send(host, 'POST', `/api/tenants/${id}/realm/owner-password`, { idpTarget: Samples.Target(), idpTargetCredential: Samples.Credential() })).status, 403, 'reset ' + id)
                 assert.equal((await Harness.Send(host, 'POST', `/api/tenants/${id}/federate`)).status, 403, 'federate ' + id)
@@ -472,6 +576,7 @@ describe('federated-login test-setup actions (login client, group-less principal
             // A tenant with an Owner recorded, so owner-password reset reaches (and is refused by) the missing tenant-realm seam.
             await directory.CreateTenant({ id: 't2', clientId: 'acme', displayName: 'T2', ownerEmail: 'owner@t2.test', ownerPrincipalId: 'owner', tags: Samples.TestTags })
             assert.equal((await Harness.Send(host, 'POST', '/api/tenants/t1/realm/login-clients', Samples.RegisterBody())).status, 409)
+            assert.equal((await Harness.Send(host, 'POST', '/api/tenants/t1/realm/service-accounts', Samples.ServiceAccountBody())).status, 409)
             assert.equal((await Harness.Send(host, 'POST', '/api/tenants/t2/realm/owner-password', { idpTarget: Samples.Target(), idpTargetCredential: Samples.Credential() })).status, 409)
             assert.equal((await Harness.Send(host, 'POST', '/api/tenants/t1/org-principal', Samples.SeedBody())).status, 409)
             assert.equal((await Harness.Send(host, 'POST', '/api/tenants/t1/federate')).status, 409)
