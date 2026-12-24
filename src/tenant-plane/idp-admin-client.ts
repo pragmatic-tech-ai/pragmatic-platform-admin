@@ -1,4 +1,5 @@
 import * as https from 'node:https';
+import * as tls from 'node:tls';
 
 /** Non-2xx reply from the IdP admin API. Carries only status + server error code, never request data. */
 export class IdpAdminError extends Error
@@ -86,7 +87,7 @@ export interface IdpAdminClientOptions
     ca: string | Buffer;
 }
 
-/** Typed HTTPS client for the IdP `/_admin/` provisioning API; trusts only the supplied CA. */
+/** Typed HTTPS client for the IdP `/_admin/` provisioning API; trusts the public roots plus the supplied CA (see TrustBundle). */
 export class IdpAdminClient
 {
     private static readonly RealmsPath = '/_admin/realms/';
@@ -132,8 +133,19 @@ export class IdpAdminClient
 
     public constructor(private readonly opts: IdpAdminClientOptions)
     {
-        this.agent = new https.Agent({ ca: opts.ca });
+        this.agent = new https.Agent({ ca: IdpAdminClient.TrustBundle(opts.ca) });
         this.base = new URL(opts.baseUrl);
+    }
+
+    /** TLS trust for admin calls: the public roots — so a Let's Encrypt-fronted host (a hosted hive's
+     *  `<label>-idp.<zone>`, which the edge fronts with a public cert) validates — plus the supplied private CA,
+     *  so an internal engine-CA host still validates. Hostname verification always applies, so adding the public
+     *  roots does not weaken trust of either host; it only lets the client reach a publicly-fronted admin URL. */
+    private static TrustBundle(ca: string | Buffer): ReadonlyArray<string | Buffer>
+    {
+        const roots = tls.rootCertificates;
+        const supplied = typeof ca === 'string' ? ca.length > 0 : ca.byteLength > 0;
+        return supplied ? [...roots, ca] : [...roots];
     }
 
     public async EnsureRealm(tenantId: string, displayName: string): Promise<void>
