@@ -420,6 +420,10 @@ export class ControlPlaneServer
             Session: database.Session, Hives: directory, Intents: intents, Sequences: intentSequences, Codes: codes, Observations: observations, Keys: keys, KeyRef: signing.PlatformSigner.KeyRef, ChannelUrl: agentChannelUrl,
             Hosts: hostChannel, Issuers: issuers, Names: hiveNames, ...(hiveDns === undefined ? {} : { Dns: hiveDns }), ...(dnsChallenges === undefined ? {} : { Challenges: dnsChallenges }), RegistryGrants: true, ParentLinks: new PlatformParentLinks(directory, sealed),
             Adverts: new ConsoleAdvertReceiver(directory, adverts, undefined, undefined, emailDomains),
+            // The tenant IdP-target handover (read-target fix B): a serving hive hands its tenant's IdP admin token + CA
+            // sealed to the platform key; it lands in the sealed store for read-target to read. The platform's sealing key
+            // also goes in the hive enrolment answer so a Hosted hive can seal. Absent when no sealing key is configured.
+            ...(sealingKey === undefined ? {} : { SealingKey: sealingKey }), IdpTargets: sealed, ServingLabels: new PlacementIssuerLabels(hostedPlacements, directory),
         })
         // The frontdoor control-plane self-upgrade action (Option A, in-process half): composed over the GHCR read
         // credential + the platform signing key. Undefined when no release credential is configured (its routes are
@@ -434,11 +438,12 @@ export class ControlPlaneServer
             })
         // Daily DNS re-check of verified domains (after approvals.Load; its interval timer is unref'd, so no shutdown hook).
         new DomainVerificationRechecker(approvals, domainVerifier).Start()
-        // Read-back of a disposable tenant's IdP admin target+credential from its serving hive: the serving label (placement)
-        // + the hive-IdP DNS zone give the external host, the sealed Secrets give the admin token + CA. Zone read directly
-        // (with the production default) so it works whether or not the parent-IdP seam is configured.
+        // Read-back of a disposable tenant's IdP admin target+credential: the serving label (placement) + the hive-IdP DNS
+        // zone give the external host, and the sealed store gives the admin token + CA that the serving hive handed over
+        // (no cluster-admin kube call over the hive mesh). Zone read directly (with the production default) so it works
+        // whether or not the parent-IdP seam is configured.
         const tenantRealmTargets = new TenantIdpTargetReader(
-            orchestrators,
+            sealed,
             new PlacementIssuerLabels(hostedPlacements, directory),
             process.env[ParentIdpSettings.HiveIdpZoneEnvVar] ?? ParentIdpSettings.DefaultHiveIdpZone,
         )

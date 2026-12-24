@@ -1,6 +1,6 @@
 import type { ISqlSession } from '@pragmatic-tech-ai/todl'
 import type { IKeyStore } from '@pragmatic-tech-ai/pragmatic-release-toolkit'
-import { EnvelopeSigner, EnvelopeVerifier, Participant, ProtocolNames, SigningKeyPair, SystemProtocolClock, type IProtocolClock, type SigningPublicKey } from '@pragmatic-tech-ai/pragmatic-hive-protocol'
+import { EnvelopeSigner, EnvelopeVerifier, Participant, ProtocolNames, SigningKeyPair, SystemProtocolClock, type IProtocolClock, type SealingKeyPair, type SigningPublicKey } from '@pragmatic-tech-ai/pragmatic-hive-protocol'
 import type { HostChannel } from '../hosts/host-channel.js'
 import { HiveEnrolmentHandler, type IEnrolledHives, type IEnrolmentCodes, type IHiveReportHistory } from './hive-enrolment-handler.js'
 import { HiveIdAllocator } from './hive-id-allocator.js'
@@ -22,6 +22,8 @@ import type { ServiceAccountIssuers } from '../hive-identity/service-account-iss
 import type { HiveNameBook } from '../hive-names/hive-names.js'
 import { DnsChallengeClearHandler, DnsChallengeHandler, type DnsChallenges } from '../dns/dns-challenge-handler.js'
 import { IngressAddressHandler, type IIngressReportingHives } from './ingress-address-handler.js'
+import { IdpTargetHandoverHandler, type IIdpTargetStore } from './idp-target-handover-handler.js'
+import type { IServingLabels } from '../tenant-plane/tenant-idp-target-reader.js'
 import { RegistryGrantHandler } from '../registry/registry-grant-handler.js'
 import { ParentLinkGrantHandler } from '../parent-link/parent-link-grant-handler.js'
 import type { IParentLinks } from '../parent-link/parent-links.js'
@@ -63,6 +65,12 @@ export interface HiveChannelParts
     ParentLinks?: IParentLinks
     /** A Hosted hive's console advert (signed, keyed on the verified hive id): absent, the advert kinds are not taken. */
     Adverts?: ConsoleAdvertReceiver
+    /** The platform's X25519 sealing key: its public half goes in the enrolment answer, and the pair opens a sealed IdP-target handover. */
+    SealingKey?: SealingKeyPair
+    /** The sealed store a tenant IdP-target handover lands in (and `platform.tenant-realm.read-target` reads from). */
+    IdpTargets?: IIdpTargetStore
+    /** Which hosted hive currently serves a tenant: the IdP-target handover is taken only from the tenant's serving hive. */
+    ServingLabels?: IServingLabels
 }
 
 /**
@@ -92,7 +100,7 @@ export class HiveChannel
         const grace = new PreviousKeyGrace(parts.Hives, () => clock.Now())
         const graceVerifier = new PreviousKeyGraceVerifier(grace, new EnvelopeVerifier({ Self: Participant.Platform, Keys: grace, Nonces: nonces, Clock: clock }))
         return new PlatformAgentExchange(verifier, signer, [
-            new HiveEnrolmentHandler({ Codes: parts.Codes, Hives: parts.Hives, Reports: parts.Observations, Ids: ids, TrustRoot: signer.PublicKey, ChannelUrl: parts.ChannelUrl, ...placements, ...(parts.Names === undefined ? {} : { Names: parts.Names }), ...(parts.Dns === undefined ? {} : { Dns: parts.Dns }) }),
+            new HiveEnrolmentHandler({ Codes: parts.Codes, Hives: parts.Hives, Reports: parts.Observations, Ids: ids, TrustRoot: signer.PublicKey, ChannelUrl: parts.ChannelUrl, ...placements, ...(parts.Names === undefined ? {} : { Names: parts.Names }), ...(parts.Dns === undefined ? {} : { Dns: parts.Dns }), ...(parts.SealingKey === undefined ? {} : { SealingKey: parts.SealingKey.PublicKey }) }),
             new HiveReportHandler(parts.Hives, parts.Observations, parts.Intents),
             ...(parts.Adverts === undefined ? [] : [new ConsoleAdvertHandler(parts.Hives, parts.Adverts), new ConsoleDomainVerifyHandler(parts.Hives, parts.Adverts)]),
             new PullHandler([new HiveIntentPulls(parts.Hives, parts.Intents, parts.Sequences), ...(parts.PullSources ?? [])]),
@@ -100,6 +108,7 @@ export class HiveChannel
             new HiveKeyRotationHandler(parts.Hives),
             ...(parts.Issuers === undefined ? [] : [new ServiceAccountKeysHandler(parts.Hives, parts.Issuers)]),
             ...(parts.Dns === undefined ? [] : [new IngressAddressHandler(parts.Hives, parts.Dns)]),
+            ...(parts.SealingKey === undefined || parts.IdpTargets === undefined || parts.ServingLabels === undefined ? [] : [new IdpTargetHandoverHandler(parts.Hives, parts.ServingLabels, parts.IdpTargets, parts.SealingKey)]),
             ...(parts.Challenges === undefined ? [] : [new DnsChallengeHandler(parts.Challenges), new DnsChallengeClearHandler(parts.Challenges)]),
             ...(parts.RegistryGrants === true ? [new RegistryGrantHandler(parts.Hives, clock)] : []),
             ...(parts.ParentLinks === undefined ? [] : [new ParentLinkGrantHandler(parts.Hives, parts.ParentLinks, clock)]),

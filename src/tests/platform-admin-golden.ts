@@ -57,5 +57,5 @@ export class PlatformAdminGolden
      *  Re-pinned at 0.1.60 for the version bump (the governed e2e-runner mint action — a new action route/handler only,
      *  not part of the signed descriptor, which stays ports/health; the descriptor ToJson is version-only, so only the
      *  version-driven content digest moved): no settings changed. */
-    public static readonly Digest = 'sha256:85a9e291e675fff816156b4e33186ea17e1066a9c18e4594a8b044cd6a793308'
+    public static readonly Digest = 'sha256:db28a528b394dec1b53cc41aacd5b79f3de6906b83ea8aeca8175e2a9583b468'
 }
