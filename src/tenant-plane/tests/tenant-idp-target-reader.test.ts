@@ -73,7 +73,8 @@ describe('TenantIdpTargetReader', () =>
 
     it('refuses when the hive-IdP zone is not configured', async () =>
     {
-        const r = reader(new FakeKubectl({}), serving, undefined)
+        // Construct directly: passing `undefined` through the `reader` helper would hit its default zone.
+        const r = new TenantIdpTargetReader(factoryOf(new FakeKubectl({})), serving, undefined)
         await assert.rejects(r.Read(tenantId, hive), TenantIdpUnreachableError)
     })
 
