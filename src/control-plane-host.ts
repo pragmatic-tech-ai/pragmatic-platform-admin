@@ -2204,6 +2204,10 @@ export class ControlPlaneHost
         return {
             id: record.id, tenantId: record.tenantId, clientId: record.clientId, state: record.state, requestedAt: record.requestedAt,
             ...(record.hiveId === undefined ? {} : { hiveId: record.hiveId }),
+            // The serving label (`<tenant>-<suffix>`) IS the hive's host handle; emit it so a dependent pinned to a prior
+            // handle (an MCP/connector endpoint) can be repointed programmatically after a re-placement (#58c). A re-placement
+            // cannot reuse the old label (one-name-one-holder), so emitting the new one is how continuity is restored.
+            ...(record.label === undefined ? {} : { label: record.label }),
         }
     }
 

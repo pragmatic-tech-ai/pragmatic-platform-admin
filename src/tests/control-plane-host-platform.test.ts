@@ -169,6 +169,7 @@ describe('ControlPlaneHost platform routes', () =>
     let deployments: PlatformDeploymentRegistry
     let statements: TestEntitlements
     let placements: PlacementRegistry
+    let placementStore: PlacementStore
 
     beforeEach(async () =>
     {
@@ -185,7 +186,7 @@ describe('ControlPlaneHost platform routes', () =>
         await directory.RecordClient({ id: 'acme', displayName: 'Acme' })
         deployments = await RolloutFixture.Create(parent, directory, new HiveOrchestratorFactory())
         const sessions = await HostSessions.With(FakeOperator.Token, FakeOperator.Principal())
-        const placementStore = new PlacementStore(new MemoryRecordMap<PlacementRecord>())
+        placementStore = new PlacementStore(new MemoryRecordMap<PlacementRecord>())
         await placementStore.Load()
         placements = new PlacementRegistry(placementStore)
         host = new ControlPlaneHost({ Service: {} as IEnvironmentService, Graphs: {} as IGraphService, PortalRoot: root, Operator: new FakeOperator(), Sessions: sessions.Sessions,
@@ -292,6 +293,16 @@ describe('ControlPlaneHost platform routes', () =>
         assert.equal(again.status, 200)
         assert.equal(JSON.parse(again.body).id, first.id)
         assert.equal(placements.List().length, 1)
+    })
+
+    it('a placed placement emits its serving label (host handle) so a dependent can be repointed after a re-placement (#58c)', async () =>
+    {
+        await Harness.Send(host, 'POST', '/api/tenants', { id: 'tenant-1', clientId: 'acme', displayName: 'T', ownerEmail: 'o@x.test' })
+        // A placement that has been placed on a hive carries the serving label (`<tenant>-<suffix>`).
+        await placementStore.Put({ id: 'pl-seeded', clientId: 'acme', tenantId: 'tenant-1', state: PlacementState.Placed, requestedBy: 'operator:o@x.test', requestedAt: new Date().toISOString(), label: 'tenant-1-ab12' })
+        const r = await Harness.Send(host, 'POST', '/api/tenants/tenant-1/placement')
+        assert.equal(r.status, 200)
+        assert.equal(JSON.parse(r.body).label, 'tenant-1-ab12')
     })
 
     it('a placement request for an unknown tenant is 404, and one the tenant plan forbids is 403 not-entitled', async () =>
