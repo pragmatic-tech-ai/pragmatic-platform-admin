@@ -53,6 +53,9 @@ export class PlatformAdminGolden
      *  hiveHostId variable, so only the version-driven content digest moved): no settings changed.
      *  Re-pinned at 0.1.59 for the version bump (the host-agent unservable-order audience guard + order-durability
      *  regression tests #71 — a new refusal code and a signer configuration check only; the descriptor ToJson is
-     *  version-only, so only the version-driven content digest moved): no settings changed. */
-    public static readonly Digest = 'sha256:d0d799cb1b7a117fa1925f1b744d2c2563b40fd4e2b7ef5d4387e3af28234c69'
+     *  version-only, so only the version-driven content digest moved): no settings changed.
+     *  Re-pinned at 0.1.60 for the version bump (the governed e2e-runner mint action — a new action route/handler only,
+     *  not part of the signed descriptor, which stays ports/health; the descriptor ToJson is version-only, so only the
+     *  version-driven content digest moved): no settings changed. */
+    public static readonly Digest = 'sha256:85a9e291e675fff816156b4e33186ea17e1066a9c18e4594a8b044cd6a793308'
 }
