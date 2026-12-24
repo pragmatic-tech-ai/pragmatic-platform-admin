@@ -56,6 +56,8 @@ export class PlatformAdminGolden
      *  version-only, so only the version-driven content digest moved): no settings changed.
      *  Re-pinned at 0.1.60 for the version bump (the governed e2e-runner mint action — a new action route/handler only,
      *  not part of the signed descriptor, which stays ports/health; the descriptor ToJson is version-only, so only the
-     *  version-driven content digest moved): no settings changed. */
-    public static readonly Digest = 'sha256:db28a528b394dec1b53cc41aacd5b79f3de6906b83ea8aeca8175e2a9583b468'
+     *  version-driven content digest moved): no settings changed.
+     *  Re-pinned at 0.1.62 for the version bump alone (the IdP admin client trusts public roots + the supplied CA,
+     *  fixing the reset-owner-password 502; a TLS-trust change only, no descriptor settings changed): no settings changed. */
+    public static readonly Digest = 'sha256:f427b7cffa23a21a620d2351a966466ed6621a828c3453a06378a0b57272107b'
 }
