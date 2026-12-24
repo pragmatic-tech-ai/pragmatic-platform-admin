@@ -141,7 +141,7 @@ export class IdpAdminClient
      *  `<label>-idp.<zone>`, which the edge fronts with a public cert) validates — plus the supplied private CA,
      *  so an internal engine-CA host still validates. Hostname verification always applies, so adding the public
      *  roots does not weaken trust of either host; it only lets the client reach a publicly-fronted admin URL. */
-    private static TrustBundle(ca: string | Buffer): ReadonlyArray<string | Buffer>
+    private static TrustBundle(ca: string | Buffer): (string | Buffer)[]
     {
         const roots = tls.rootCertificates;
         const supplied = typeof ca === 'string' ? ca.length > 0 : ca.byteLength > 0;
