@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { TenantIdpTargetReader, TenantIdpUnreachableError, TenantIdpCredentialUnreadableError, type IServingLabels } from '../tenant-idp-target-reader.js'
 import type { HiveOrchestratorFactory } from '../hive-orchestrator-factory.js'
 import type { HiveRecord } from '../platform-records.js'
+import { KubeApiError, KubeMethod } from '@pragmatic-tech-ai/pragmatic-kube'
 
 const tenantId = 'tenant-x'
 const hive = { id: 'hive-1' } as HiveRecord
@@ -37,6 +38,18 @@ class FakeKubectl
 function factoryOf(kubectl: unknown): HiveOrchestratorFactory
 {
     return { For: () => ({ Kubectl: kubectl }) } as unknown as HiveOrchestratorFactory
+}
+
+/** A factory whose `For` throws — the hive cannot be reached (unsupported backend, not pushable, no cluster credential). */
+function throwingFactoryOf(err: unknown): HiveOrchestratorFactory
+{
+    return { For: () => { throw err } } as unknown as HiveOrchestratorFactory
+}
+
+/** A kubectl double whose `Get` rejects with the supplied error (a kube status error, or a transport failure). */
+function failingKubectl(err: unknown): { Get: () => Promise<string> }
+{
+    return { Get: () => Promise.reject(err) }
 }
 
 const serving: IServingLabels = { LabelOfHive: () => 'tenant-x-ab12' }
@@ -97,5 +110,28 @@ describe('TenantIdpTargetReader', () =>
     {
         const kubectl = { Get: async () => 'not json' }
         await assert.rejects(reader(kubectl).Read(tenantId, hive), TenantIdpCredentialUnreadableError)
+    })
+
+    it('surfaces a kube 404 (the IdP Secret is not present yet on a fresh placement) as not reachable, never a raw 500', async () =>
+    {
+        const notFound = new KubeApiError(404, KubeMethod.Get, '/api/v1/namespaces/pragmatic-idp-tenant-x/secrets/pragmatic-idp-tenant-x-admin', undefined)
+        await assert.rejects(reader(failingKubectl(notFound)).Read(tenantId, hive), TenantIdpUnreachableError)
+    })
+
+    it('surfaces a kube 403 (the cluster credential may not read the Secret) as an unreadable credential', async () =>
+    {
+        const forbidden = new KubeApiError(403, KubeMethod.Get, '/api/v1/namespaces/pragmatic-idp-tenant-x/secrets/pragmatic-idp-tenant-x-admin', undefined)
+        await assert.rejects(reader(failingKubectl(forbidden)).Read(tenantId, hive), TenantIdpCredentialUnreadableError)
+    })
+
+    it('surfaces a transport failure reaching the cluster API as not reachable', async () =>
+    {
+        await assert.rejects(reader(failingKubectl(new Error('kubernetes API request failed'))).Read(tenantId, hive), TenantIdpUnreachableError)
+    })
+
+    it('surfaces an orchestrator that cannot reach the hive (For throws) as not reachable', async () =>
+    {
+        const r = new TenantIdpTargetReader(throwingFactoryOf(new Error('this hive is managed by pulled intents')), serving, 'hives.test')
+        await assert.rejects(r.Read(tenantId, hive), TenantIdpUnreachableError)
     })
 })
