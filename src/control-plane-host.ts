@@ -57,6 +57,7 @@ import { HiveConsoleSpecs } from './hive-console-spec.js'
 import { ProvisioningOrchestrator, ProvisionFailedError } from './provisioning-orchestrator.js'
 import { ReservedOperatorGroupError, type IParentIdpProvisioner, type ParentOperatorSeed } from './parent-idp-provisioner.js'
 import { ParentTarget, ParentTargetPolicy, type ParentIdpTargets } from './parent-idp-target.js'
+import { TenantIdpTargetReader, TenantIdpUnreachableError, TenantIdpCredentialUnreadableError } from './tenant-plane/tenant-idp-target-reader.js'
 import { HiveNames } from './hive-names/hive-names.js'
 import type { TenantRealmTargets, ITenantRealmClient } from './tenant-realm-target.js'
 import type { PlatformDeploymentRegistry } from './platform-deployment-registry.js'
@@ -191,6 +192,9 @@ export interface ControlPlaneHostOptions
     /** How often live event sockets are re-checked against their sessions. */
     RevalidateIntervalMs?: number
     Idp?: IIdpService
+    /** Reads back a disposable tenant's IdP admin target + credential from its serving hive (platform.tenant-realm.read-target);
+     *  undefined leaves that route returning 409 (no hosted orchestrator / parent-IdP zone configured). */
+    TenantRealmTargets?: TenantIdpTargetReader
     /** Public desktop email discovery (POST /api/desktop/discover); undefined leaves the route unmounted. */
     Discovery?: DesktopDiscoveryEndpoint
     /** The console adverts in-hive consoles reported; forgotten with the console, the hive or the tenant. */
@@ -353,6 +357,9 @@ export class ControlPlaneHost
     private static readonly TenantOrgPrincipalPath = '/api/tenants/:id/org-principal'
     private static readonly TenantOrgPrincipalItemPath = '/api/tenants/:id/org-principal/:principalId'
     private static readonly TenantBrokerClientPath = '/api/tenants/:id/broker-client'
+    // Read-back of a disposable tenant's own IdP admin target + credential from its serving hive (the inverse of the
+    // setup routes above, which take the target from the caller) — closes the last host-side step for hands-free fed-login.
+    private static readonly TenantRealmTargetPath = '/api/tenants/:id/realm/target'
     private static readonly TenantFederatePath = '/api/tenants/:id/federate'
     private static readonly TenantEnvironmentPath = '/api/tenants/:id/environment'
     private static readonly TenantGraphsPath = '/api/tenants/:id/graphs'
@@ -410,6 +417,9 @@ export class ControlPlaneHost
     private static readonly ActionOrgPrincipalSeed = 'platform.org-operators.seed-principal'
     private static readonly ActionOrgPrincipalTeardown = 'platform.org-operators.teardown-principal'
     private static readonly ActionTenantDeregisterBroker = 'platform.tenant.deregister-broker'
+    // Read-back is a MUTATING-method (POST) action so the catalogue governs it; it reveals the sealed admin credential once
+    // (NoStore) for a provably-disposable tenant only. Code ceiling Autonomous, folded by tenantMutate; DisposableTenant guards it.
+    private static readonly ActionRealmReadTarget = 'platform.tenant-realm.read-target'
     private static readonly ActionTenantFederate = 'platform.tenant.federate'
     // Orphan-broker cleanup (Tz29k). Autonomous and NOT tag-governed: the tenant is already gone, so there is no object
     // whose tags could fold the ceiling. Two independent handler-side guards make it provably unable to touch a live
@@ -886,6 +896,11 @@ export class ControlPlaneHost
         // so it is the hosted-realm counterpart of platform.tenant.reset-owner-password (which resets a control-plane-managed
         // IdP). TagGovernance(Mutate) + the DisposableTenant handler check confine it to a temporary+teardown test tenant.
         write(HttpMethod.Post, C.TenantRealmOwnerPasswordPath, C.ActionRealmResetOwnerPassword, AutomationCeiling.Autonomous, ctx => this.HandleResetTenantRealmOwnerPassword(ctx), C.ParentTargetBodyBytes, [C.IdpTargetCredentialKey], tenantMutate)
+        // Read back the tenant's own IdP admin target + credential from its serving hive (sealed Secrets over ApiKubectl),
+        // so the hands-free fed-login runner can assemble the FederationPlan it otherwise reconstructs host-side. Reveals the
+        // credential once (NoStore), audit note masked. TagGovernance(Mutate) + DisposableTenant(Temporary) confine it to a
+        // disposable test tenant, so an autonomous call can never read a production tenant's IdP admin credential.
+        write(HttpMethod.Post, C.TenantRealmTargetPath, C.ActionRealmReadTarget, AutomationCeiling.Autonomous, ctx => this.HandleReadTenantRealmTarget(ctx), undefined, undefined, tenantMutate)
         // Federate a hosted tenant against the control plane's CONFIGURED org parent — the governed path for a tenant created
         // hosted (create + placement), whose realm the new-tenant provision federation never reached. It registers a broker
         // client at the REAL org parent (the configured seam, not a per-call target that policy blocks from production), so it
@@ -3009,6 +3024,48 @@ export class ControlPlaneHost
      * customer API's RequestEnvironment. DisposableTenant(Temporary) confines it to a temporary test tenant; a repeated
      * create of the same environment answers the same open intent, and an intent refusal maps to its wire status.
      */
+    /** POST /api/tenants/:id/realm/target — read back a disposable tenant's IdP admin target + credential from its serving
+     *  hive, so the hands-free fed-login runner need not capture the sealed admin token + CA host-side. */
+    private async HandleReadTenantRealmTarget(ctx: RequestContext): Promise<void>
+    {
+        const C = ControlPlaneHost
+        const reader = this.options.TenantRealmTargets
+        if (reader === undefined)
+        {
+            ctx.WriteJson(C.StatusConflict, { error: C.TenantRealmUnavailableMessage })
+            return
+        }
+        const tenantId = ctx.Param(C.IdParam)
+        // Reading the realm admin credential is churn for a disposable test tenant (temporary, and never production).
+        const tenant = this.DisposableTenant(ctx, tenantId, ObjectTag.Temporary)
+        if (tenant === undefined)
+        {
+            return
+        }
+        const hive = this.options.Directory.ListHives(tenantId)[0]
+        if (hive === undefined)
+        {
+            ctx.WriteJson(C.StatusConflict, { error: C.NoHiveForTenantMessage })
+            return
+        }
+        try
+        {
+            const target = await reader.Read(tenantId, hive)
+            // The admin token + CA are revealed exactly once here (NoStore); never logged, and never added to the audit note.
+            CacheControl.NoStore(ctx.Response)
+            ctx.WriteJson(C.StatusOk, target)
+        }
+        catch (error)
+        {
+            if (error instanceof TenantIdpUnreachableError || error instanceof TenantIdpCredentialUnreadableError)
+            {
+                ctx.WriteJson(C.StatusConflict, { error: error.message })
+                return
+            }
+            throw error
+        }
+    }
+
     private async HandleCreateEnvironment(intents: OperatorIntentRoutes, ctx: RequestContext): Promise<void>
     {
         const C = ControlPlaneHost
