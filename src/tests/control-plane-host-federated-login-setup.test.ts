@@ -324,11 +324,11 @@ describe('federated-login test-setup actions (login client, group-less principal
             assert.deepEqual(realmClient.calls, [])
         })
 
-        it('surfaces the upstream status and code when the tenant IdP rejects the service-account register', async () =>
+        it('maps an upstream conflict to 409 and carries the upstream status and code when the tenant IdP rejects the service-account register', async () =>
         {
             realmClient.failWith = new IdpAdminError(409, 'client_exists')
             const r = await Harness.Send(host, 'POST', '/api/tenants/t1/realm/service-accounts', Samples.ServiceAccountBody())
-            assert.equal(r.status, 502, r.body)
+            assert.equal(r.status, 409, r.body)
             const parsed = JSON.parse(r.body) as { upstreamStatus: number; upstreamCode: string }
             assert.equal(parsed.upstreamStatus, 409)
             assert.equal(parsed.upstreamCode, 'client_exists')
@@ -376,6 +376,43 @@ describe('federated-login test-setup actions (login client, group-less principal
             const r = await Harness.Send(host, 'POST', '/api/tenants/t1/realm/login-clients', Samples.RegisterBody())
             assert.equal(r.status, 502, r.body)
             assert.equal((JSON.parse(r.body) as { transportCode: string }).transportCode, 'UNABLE_TO_GET_ISSUER_CERT')
+        })
+
+        it('maps an upstream not-found to 404 (the realm/account/client the caller referenced is absent)', async () =>
+        {
+            realmClient.failWith = new IdpAdminError(404, 'unknown_realm')
+            const r = await Harness.Send(host, 'POST', '/api/tenants/t1/realm/login-clients', Samples.RegisterBody())
+            assert.equal(r.status, 404, r.body)
+            const parsed = JSON.parse(r.body) as { upstreamStatus: number; upstreamCode: string }
+            assert.equal(parsed.upstreamStatus, 404)
+            assert.equal(parsed.upstreamCode, 'unknown_realm')
+        })
+
+        it('maps an upstream conflict to 409 (a resource state the caller can act on)', async () =>
+        {
+            realmClient.failWith = new IdpAdminError(409, 'client_exists')
+            const r = await Harness.Send(host, 'POST', '/api/tenants/t1/realm/login-clients', Samples.RegisterBody())
+            assert.equal(r.status, 409, r.body)
+            assert.equal((JSON.parse(r.body) as { upstreamCode: string }).upstreamCode, 'client_exists')
+        })
+
+        it('keeps a gateway-side upstream failure (401 admin token, 500) as 502, still carrying the real upstream status', async () =>
+        {
+            for (const upstream of [401, 403, 500, 400])
+            {
+                realmClient.failWith = new IdpAdminError(upstream, 'x')
+                const r = await Harness.Send(host, 'POST', '/api/tenants/t1/realm/login-clients', Samples.RegisterBody())
+                assert.equal(r.status, 502, 'upstream ' + upstream + ': ' + r.body)
+                assert.equal((JSON.parse(r.body) as { upstreamStatus: number }).upstreamStatus, upstream)
+            }
+        })
+
+        it('maps a transport timeout to 504 (the gateway waited and gave up), carrying the transport code', async () =>
+        {
+            realmClient.failWith = new IdpAdminTransportError('ETIMEDOUT')
+            const r = await Harness.Send(host, 'POST', '/api/tenants/t1/realm/login-clients', Samples.RegisterBody())
+            assert.equal(r.status, 504, r.body)
+            assert.equal((JSON.parse(r.body) as { transportCode: string }).transportCode, 'ETIMEDOUT')
         })
 
         it('refuses a bad client id (broker-*, _*, bad charset) or bad redirect URIs (400)', async () =>

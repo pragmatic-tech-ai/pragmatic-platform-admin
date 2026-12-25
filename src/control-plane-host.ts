@@ -687,6 +687,8 @@ export class ControlPlaneHost
     private static readonly StatusTooManyRequests = 429
     private static readonly StatusInternal = 500
     private static readonly StatusBadGateway = 502
+    private static readonly StatusGatewayTimeout = 504
+    private static readonly TransportTimeoutCode = 'ETIMEDOUT'
     private static readonly NotFoundMessage = 'Not found'
 
     private appHost: AppHost | undefined
@@ -3647,8 +3649,12 @@ export class ControlPlaneHost
         return targets.Provisioner(target)
     }
 
-    /** Runs a parent-IdP operation, mapping its failures: the reserved-group guard to 403, any parent IdP admin/transport
-     *  failure to 502 with a fixed safe message (never the parent's own text). Other errors propagate to the pipeline. */
+    /** Runs a parent-IdP operation, mapping its failures to a meaningful status with a fixed safe message (never the
+     *  parent's own text): the reserved-group guard to 403; an upstream admin rejection to 404 / 409 when it names the
+     *  resource state the caller referenced (an absent realm/account/client, or a conflict the caller can act on),
+     *  otherwise 502 — the upstream's own status and sanitized code ride in the body in every case; a transport timeout
+     *  to 504, any other transport failure (TLS, refused, reset) to 502, with the Node transport code in the body.
+     *  Other errors propagate to the pipeline. */
     private async WithParentIdp(ctx: RequestContext, work: () => Promise<void>): Promise<void>
     {
         const C = ControlPlaneHost
@@ -3666,19 +3672,32 @@ export class ControlPlaneHost
             if (e instanceof IdpAdminError)
             {
                 // The upstream status and (already-sanitized) error code carry no request data or secret, so surfacing
-                // them is safe — and it distinguishes a 401 / 404 / conflict that the fixed message alone hid.
-                ctx.WriteJson(C.StatusBadGateway, { error: C.ParentIdpFailedMessage, upstreamStatus: e.Status, ...(e.Code === undefined ? {} : { upstreamCode: e.Code }) })
+                // them is safe. A 404 (absent realm/account/client) and a 409 (conflict) name the resource state the
+                // caller referenced, so they pass through as themselves; every other upstream status (a 400/401/403 that
+                // reflects the FRONTDOOR's own request or admin credential, a 5xx, anything else) is a gateway failure the
+                // caller did not cause, mapped to 502 — but the real upstreamStatus/upstreamCode still ride in the body.
+                ctx.WriteJson(C.UpstreamFailureStatus(e.Status), { error: C.ParentIdpFailedMessage, upstreamStatus: e.Status, ...(e.Code === undefined ? {} : { upstreamCode: e.Code }) })
                 return
             }
             if (e instanceof IdpAdminTransportError)
             {
-                // The Node transport code (e.g. UNABLE_TO_GET_ISSUER_CERT for a mis-supplied CA, ETIMEDOUT) names the real
-                // cause of an otherwise opaque 502.
-                ctx.WriteJson(C.StatusBadGateway, { error: C.ParentIdpFailedMessage, transportCode: e.Code })
+                // The Node transport code (e.g. UNABLE_TO_GET_ISSUER_CERT for a mis-supplied CA, ETIMEDOUT for a hung
+                // upstream) names the real cause. A timeout maps to 504 (the gateway waited and gave up); every other
+                // transport failure (TLS, refused, reset) is a 502.
+                const status = e.Code === C.TransportTimeoutCode ? C.StatusGatewayTimeout : C.StatusBadGateway
+                ctx.WriteJson(status, { error: C.ParentIdpFailedMessage, transportCode: e.Code })
                 return
             }
             throw e
         }
+    }
+
+    /** The response status for an upstream IdP admin rejection: a 404 or 409 passes through (it names the resource state
+     *  the caller referenced); every other upstream status is a 502 (a gateway failure the caller did not cause). */
+    private static UpstreamFailureStatus(upstreamStatus: number): number
+    {
+        const C = ControlPlaneHost
+        return upstreamStatus === C.StatusNotFound || upstreamStatus === C.StatusConflict ? upstreamStatus : C.StatusBadGateway
     }
 
     /** A realm group path: a leading `/`, then `/`-separated segments of letters, digits, `.`, `_`, `-` (as the IdP validates). */
