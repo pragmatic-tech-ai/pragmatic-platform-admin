@@ -73,6 +73,7 @@ import { GroupApprovalEndpoint } from './automation/group-approval-endpoint.js'
 import { RouteGroupDispatcher } from './automation/route-group-dispatcher.js'
 import { InMemoryGroupApprovalRepository, type IGroupApprovalRepository } from './automation/group-approval-repository.js'
 import { ControlPlaneUpgrades } from './control-plane/control-plane-upgrades.js'
+import type { IEdgeRelayDiagnosticsReader } from './edge-relay-diagnostics-client.js'
 import { ControlPlaneUpgradeRefusedError, type ControlPlaneUpgradeIntent } from './control-plane/control-plane-upgrade-intent.js'
 
 export type { EnvironmentDto }
@@ -272,6 +273,10 @@ export interface ControlPlaneHostOptions
      *  .../rollback are mounted (both Supervised); without it those routes are absent. Gated off: with no executor
      *  enrolled the intent simply sits pending and nothing acts on it. */
     ControlPlane?: ControlPlaneUpgrades
+    /** Reads the co-located edge's relay flight recorder (route-table snapshot + the kept record ring). With it,
+     *  GET /api/control-plane/edge-relay-diagnostics (operator read) and the governed, agent-callable
+     *  platform.control-plane.edge-relay-diagnostics (Autonomous) are mounted; without it both are absent. Read-only. */
+    EdgeRelayDiagnostics?: IEdgeRelayDiagnosticsReader
 }
 
 /**
@@ -330,6 +335,7 @@ export class ControlPlaneHost
     private static readonly ControlPlaneUpgradePath = '/api/control-plane/components/:component/upgrade'
     private static readonly ControlPlaneRollbackPath = '/api/control-plane/components/:component/rollback'
     private static readonly ControlPlaneOrderStatusPath = '/api/control-plane/order-status'
+    private static readonly EdgeRelayDiagnosticsPath = '/api/control-plane/edge-relay-diagnostics'
     private static readonly PoliciesPath = '/api/policies'
     private static readonly GatingAllPath = '/api/gating'
     private static readonly SelectionsPath = '/api/selections'
@@ -467,6 +473,10 @@ export class ControlPlaneHost
     // outcome (terminal status, running digest, intent history) without the executor's bearer or the admin database —
     // closing the diagnostic gap where a failed or rolled-back roll was confirmable only from container state.
     private static readonly ActionControlPlaneOrderStatus = 'platform.control-plane.order-status'
+    // Governed, agent-callable read of the co-located edge's relay flight recorder (route-table snapshot + the kept
+    // record ring). Autonomous: read-only, payload-free (hive subdomain names, counts, short reason codes, never a
+    // secret), so a least-privilege agent diagnoses a relay wedge without a SIGUSR2 on the box or any raw internal bearer.
+    private static readonly ActionControlPlaneEdgeRelayDiagnostics = 'platform.control-plane.edge-relay-diagnostics'
     private static readonly TenantPolicyArea = 'platform.tenant-policy.'
     private static readonly HivePolicyArea = 'platform.hive-policy.'
     private static readonly PolicyVerbSetChannels = 'set-channels'
@@ -879,6 +889,15 @@ export class ControlPlaneHost
             // Governed, agent-callable status read (Autonomous): the same per-component status the console read serves, over
             // the automation catalogue so a least-privilege agent can diagnose a roll without any raw secret or internal API.
             write(HttpMethod.Post, C.ControlPlaneOrderStatusPath, C.ActionControlPlaneOrderStatus, AutomationCeiling.Autonomous, ctx => ctx.WriteJson(C.StatusOk, controlPlane.ComponentStatuses()))
+        }
+        // The governed read of the edge's relay flight recorder: mounted only when the edge-diagnostics reader is
+        // configured (PRAGMATIC_ADMIN_EDGE_URL set). An operator GET for the console, and the agent-callable Autonomous
+        // action, both relay the edge's own payload-free reading; an unreachable edge is a bad gateway (502).
+        const edgeRelayDiagnostics = this.options.EdgeRelayDiagnostics
+        if (edgeRelayDiagnostics !== undefined)
+        {
+            read(C.EdgeRelayDiagnosticsPath, async ctx => ctx.WriteJson(C.StatusOk, await edgeRelayDiagnostics.Read()))
+            write(HttpMethod.Post, C.EdgeRelayDiagnosticsPath, C.ActionControlPlaneEdgeRelayDiagnostics, AutomationCeiling.Autonomous, async ctx => ctx.WriteJson(C.StatusOk, await edgeRelayDiagnostics.Read()))
         }
         read(C.PoliciesPath, ctx => ctx.WriteJson(C.StatusOk, [...this.options.Deployments.AllPolicies()]))
         read(C.GatingAllPath, ctx => ctx.WriteJson(C.StatusOk, [...this.options.Deployments.AllGating()]))

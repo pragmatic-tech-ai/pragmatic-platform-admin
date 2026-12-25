@@ -13,6 +13,7 @@ import { HostedClusterRefMissingError } from './hosted-hive-orchestrator-factory
 import { KubectlError, PortForwardError } from '@pragmatic-tech-ai/pragmatic-kube'
 import { BodyTooLargeError, ChannelNotSubscribedError, HiveNotRegisteredError, ManifestExistsError, ManifestNotGatedError, ManifestWithdrawnError, PolicyStoreUnavailableError, ReleaseNotRunnableYetError, ReleaseRegistryUnavailableError, ReleaseRejectedError, TenantOnHoldError, UnknownHiveError, UnknownManifestError, VersionBelowFloorError } from '@pragmatic-tech-ai/pragmatic-platform-link'
 import { HiveNotPushableError } from './hive-reach.js'
+import { EdgeRelayDiagnosticsUnavailableError } from './edge-relay-diagnostics-client.js'
 import { IntentRefusedError } from './intents/intent-publisher.js'
 import { IntentSequenceContendedError } from './intents/sql-intent-sequences.js'
 
@@ -96,6 +97,9 @@ export class ControlPlaneProblems extends ProblemMapper
             .Register(ReleaseRejectedError, P.CodeConflict)
             .Register(ReleaseNotRunnableYetError, P.CodeConflict)
             .RegisterUnmasked(ReleaseRegistryUnavailableError, P.CodeBadGateway)
+            // The co-located edge could not be read for the relay-diagnostics action: a bad gateway with its fixed,
+            // token-free sentence (it carries none of the edge's response text).
+            .RegisterUnmasked(EdgeRelayDiagnosticsUnavailableError, P.CodeBadGateway)
             .Register(HiveNotRegisteredError, P.CodeNotFound)
             .Register(UnknownHiveError, P.CodeNotFound)
             .Register(InvalidHiveConsoleError, P.CodeBadRequest)

@@ -104,6 +104,7 @@ import { ReleaseCatalogConfig, type IReleaseServices } from './release/release-c
 import { ControlPlaneUpgrades } from './control-plane/control-plane-upgrades.js'
 import { ControlPlaneIntentStore } from './control-plane/control-plane-upgrade-intent.js'
 import { ControlPlaneIntentSigner, ControlPlaneSigners } from './control-plane/control-plane-intent-signer.js'
+import { EdgeRelayDiagnosticsClient } from './edge-relay-diagnostics-client.js'
 import { RunningComponentVersions } from './control-plane/control-plane-component-sources.js'
 import { PlatformAdminComponent } from './platform-admin-component.js'
 import { PlatformReleaseCountersigner, type IReleaseCountersigner } from './release/release-countersigner.js'
@@ -180,6 +181,8 @@ export class ControlPlaneServer
     /** The frontdoor host executor the control-plane upgrade order addresses; the action is absent until it is set. */
     private static readonly ControlPlaneHostIdEnvVar = 'PRAGMATIC_ADMIN_CONTROL_PLANE_HOST_ID'
     private static readonly ControlPlaneHiveHostIdEnvVar = 'PRAGMATIC_ADMIN_CONTROL_PLANE_HIVE_HOST_ID'
+    private static readonly EdgeUrlEnvVar = 'PRAGMATIC_ADMIN_EDGE_URL'
+    private static readonly BadEdgeUrl = 'PRAGMATIC_ADMIN_EDGE_URL must be the http(s) URL of the co-located edge\'s listener'
     private static readonly TempSuffix = '.tmp'
     private static readonly PublicKeyMode = 0o644
     private static readonly SignaturesFileName = PlatformHiveOrchestratorFactory.SignaturesFileName
@@ -430,6 +433,9 @@ export class ControlPlaneServer
         // then absent, exactly as the release-refresh route is). Gated off: nothing pulls or acts on the signed intent
         // until a host executor is enrolled. Composed before the internal listener so it can hand the executor its link.
         const controlPlane = await ControlPlaneServer.ControlPlaneUpgradesOf(process.env, database, keys, signing.PlatformSigner.KeyRef)
+        // The governed read of the co-located edge's relay flight recorder: a client over the same shared internal-API
+        // secret (the default link bearer). Undefined when no edge URL is configured (its routes are then absent).
+        const edgeRelayDiagnostics = ControlPlaneServer.EdgeRelayDiagnosticsOf(process.env, internalSettings)
         const internalStart = internalSettings === undefined ? undefined
             : new InternalHost(internalSettings, {
                 Discovery: discoveryBackend, Sink: entitlements, Customer: customerApi, Exchange: exchange, Issuers: issuers, ...(exchange === undefined ? {} : { Tunnels: new TunnelAdmission(exchange, hiveNames) }), Registry: new RegistryAuthorizer(directory, deployments, observations),
@@ -468,6 +474,7 @@ export class ControlPlaneServer
             Credentials: sealed,
             EnvironmentTags: environmentTags,
             ControlPlane: controlPlane,
+            EdgeRelayDiagnostics: edgeRelayDiagnostics,
         })
         const port = ControlPlaneServer.ResolvePort(process.env[ControlPlaneServer.PortEnvVar])
         // The channel URL derived above points hive bundles at the edge; the console answers the edge over the internal API.
@@ -567,6 +574,35 @@ export class ControlPlaneServer
     public static ReleasesOf(env: NodeJS.ProcessEnv, repoRoot: string, deployments: PlatformDeploymentRegistry, countersigner?: IReleaseCountersigner): IReleaseServices | undefined
     {
         return ReleaseCatalogConfig.Compose(env, repoRoot, deployments, undefined, countersigner)
+    }
+
+    /**
+     * The governed edge-relay-diagnostics reader: a client to the co-located edge's one HTTP listener (loopback),
+     * authenticated with the same shared internal-API secret the edge uses toward the console (the default link bearer,
+     * from the internal settings). Undefined when no edge URL is configured, or the internal listener is off (no
+     * credential) — the edge-relay-diagnostics routes are then absent. A non-URL value refuses the start, naming the setting.
+     */
+    public static EdgeRelayDiagnosticsOf(env: NodeJS.ProcessEnv, internalSettings: InternalSettings | undefined): EdgeRelayDiagnosticsClient | undefined
+    {
+        const raw = env[ControlPlaneServer.EdgeUrlEnvVar]?.trim()
+        if (raw === undefined || raw.length === 0 || internalSettings === undefined)
+        {
+            return undefined
+        }
+        let url: URL
+        try
+        {
+            url = new URL(raw)
+        }
+        catch
+        {
+            throw new Error(ControlPlaneServer.BadEdgeUrl)
+        }
+        if (url.protocol !== 'http:' && url.protocol !== 'https:')
+        {
+            throw new Error(ControlPlaneServer.BadEdgeUrl)
+        }
+        return new EdgeRelayDiagnosticsClient(raw, internalSettings.InternalCredential())
     }
 
     /**
