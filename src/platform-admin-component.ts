@@ -144,6 +144,7 @@ export class PlatformAdminComponent
                     { name: 'hostId', type: SettingType.String, source: 'PRAGMATIC_ADMIN_CONTROL_PLANE_HOST_ID', description: 'The frontdoor host executor the signed upgrade order is addressed to (its envelope audience). Unset, the self-upgrade action is absent.' },
                     { name: 'hiveHostId', type: SettingType.String, source: 'PRAGMATIC_ADMIN_CONTROL_PLANE_HIVE_HOST_ID', description: 'The hive-laptop host executor the host-agent upgrade order is addressed to (its own envelope audience, distinct from the frontdoor hostId). Unset, a host-agent order falls back to the frontdoor audience and sits pending until the hive executor is enrolled.' },
                     { name: 'executorSecret', type: SettingType.String, source: 'PRAGMATIC_ADMIN_CONTROL_PLANE_EXECUTOR_SECRET_FILE', secret: true, description: 'The shared secret the co-located host executor authenticates its pull/report link with (a mounted secret file, its own HMAC label). Unset, the executor routes are absent and the signed orders sit pending.' },
+                    { name: 'edgeUrl', type: SettingType.Url, source: 'PRAGMATIC_ADMIN_EDGE_URL', description: 'The co-located edge\'s HTTP listener (loopback), where the console reads the relay flight recorder over the shared internal-API secret for the governed edge-relay-diagnostics read. Unset, that read (operator GET and the agent-callable action) is absent.' },
                 ],
             },
             {

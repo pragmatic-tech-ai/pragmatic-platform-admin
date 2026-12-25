@@ -61,6 +61,9 @@ export class PlatformAdminGolden
      *  fixing the reset-owner-password 502; a TLS-trust change only, no descriptor settings changed): no settings changed.
      *  Re-pinned at 0.1.63 for the version bump alone (parent-IdP admin failures now map to meaningful statuses — an
      *  upstream 404/409 passes through, a transport timeout is 504, everything else stays 502 — carrying the upstream
-     *  status/code; a handler-side error-mapping change only, no descriptor settings changed): no settings changed. */
-    public static readonly Digest = 'sha256:03e2fb312a5aa74b080950d0c7ec8fe0c81ce73e4eb3fd64c8c247a81cf2a902'
+     *  status/code; a handler-side error-mapping change only, no descriptor settings changed): no settings changed.
+     *  Re-pinned for the controlPlane group's new `edgeUrl` setting (PRAGMATIC_ADMIN_EDGE_URL): the co-located edge's
+     *  listener the console reads the relay flight recorder from for the governed edge-relay-diagnostics read. A settings
+     *  change, so the descriptor ToJson (and its content digest) moved. */
+    public static readonly Digest = 'sha256:afd6537ffd0b98d917cf8fc2854fb1f0789479733a579ebfb1989c26c49390f1'
 }
