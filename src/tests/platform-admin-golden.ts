@@ -65,5 +65,5 @@ export class PlatformAdminGolden
      *  Re-pinned for the controlPlane group's new `edgeUrl` setting (PRAGMATIC_ADMIN_EDGE_URL): the co-located edge's
      *  listener the console reads the relay flight recorder from for the governed edge-relay-diagnostics read. A settings
      *  change, so the descriptor ToJson (and its content digest) moved. */
-    public static readonly Digest = 'sha256:afd6537ffd0b98d917cf8fc2854fb1f0789479733a579ebfb1989c26c49390f1'
+    public static readonly Digest = 'sha256:843fc48bb327611e621930e1961298f5ed762d648171a5c4b322a1e28d2cc473'
 }
