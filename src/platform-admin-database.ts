@@ -52,6 +52,10 @@ export enum PlatformAdminRegistry
      *  tenant, keyed by tenant id: the tenant's plan, state and `hives`/`verified-domains` budget), written the same
      *  version-conditional way as the client-scope store. */
     TenantEntitlements = 'tenant_entitlements',
+    /** The org's local catalog of authored hive templates (HiveTemplateCatalog). */
+    HiveTemplates = 'hive_templates',
+    /** The org's admin-configured template sources (TemplateSourceRegistry). */
+    TemplateSources = 'template_sources',
 }
 
 /** The database URL setting is missing or blank (the console stores everything in its own Postgres). */

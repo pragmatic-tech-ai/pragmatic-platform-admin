@@ -74,6 +74,7 @@ import { RouteGroupDispatcher } from './automation/route-group-dispatcher.js'
 import { InMemoryGroupApprovalRepository, type IGroupApprovalRepository } from './automation/group-approval-repository.js'
 import { ControlPlaneUpgrades } from './control-plane/control-plane-upgrades.js'
 import type { IEdgeRelayDiagnosticsReader } from './edge-relay-diagnostics-client.js'
+import { HiveTemplateLibrary, TemplateLibraryConflictError, TemplateCapability, GovernanceTier, TemplatePayloadKind, TemplateParameterType, TemplateSourceKind, type HiveTemplateRecord, type TemplateComponent, type TemplateParameter, type TemplatePlacement, type TemplateSourceRecord } from './hive-template-library.js'
 import { ControlPlaneUpgradeRefusedError, type ControlPlaneUpgradeIntent } from './control-plane/control-plane-upgrade-intent.js'
 
 export type { EnvironmentDto }
@@ -277,6 +278,11 @@ export interface ControlPlaneHostOptions
      *  GET /api/control-plane/edge-relay-diagnostics (operator read) and the governed, agent-callable
      *  platform.control-plane.edge-relay-diagnostics (Autonomous) are mounted; without it both are absent. Read-only. */
     EdgeRelayDiagnostics?: IEdgeRelayDiagnosticsReader
+    /** The hive template library: the catalog of deployable templates and their sources. With it, GET/POST/DELETE
+     *  /api/templates and /api/template-sources are mounted (reads open to any operator, every mutation operator.full —
+     *  the platform-admins-only rule); without it those routes are absent. Needs no external config (its stores are the
+     *  console's own database), so it is always provided in production. */
+    Templates?: HiveTemplateLibrary
 }
 
 /**
@@ -381,6 +387,11 @@ export class ControlPlaneHost
     private static readonly ResourcePrefix = '/api/'
     private static readonly ItemSuffix = '/:id'
     private static readonly PathSeparator = '/'
+    // Hive template library (templatized hives): the catalog and its sources.
+    private static readonly TemplatesPath = '/api/templates'
+    private static readonly TemplateSourcesPath = '/api/template-sources'
+    private static readonly TemplateSourceEnabledSuffix = '/enabled'
+    private static readonly EnabledField = 'enabled'
     private static readonly HiveHealthPath = '/api/hives/:id/health'
     private static readonly HiveObservationsPath = '/api/hives/:id/observations'
     private static readonly HiveLedgerPath = '/api/hives/:id/ledger'
@@ -477,6 +488,15 @@ export class ControlPlaneHost
     // record ring). Autonomous: read-only, payload-free (hive subdomain names, counts, short reason codes, never a
     // secret), so a least-privilege agent diagnoses a relay wedge without a SIGUSR2 on the box or any raw internal bearer.
     private static readonly ActionControlPlaneEdgeRelayDiagnostics = 'platform.control-plane.edge-relay-diagnostics'
+    // Hive template library (templatized hives). Authoring and source configuration are platform-admin-only (operator.full)
+    // and non-delegable (None): templates are created by platform admins, not by agents, in v1. Listing/reading a template
+    // or source is an ordinary operator read (any role), so those carry no action id. Deploying an INSTANCE of a template
+    // onto a hive is a separate, object-tag-governed action and is not part of this library.
+    private static readonly ActionTemplatesPublish = 'platform.templates.publish'
+    private static readonly ActionTemplatesDelete = 'platform.templates.delete'
+    private static readonly ActionTemplateSourcesAdd = 'platform.template-sources.add'
+    private static readonly ActionTemplateSourcesRemove = 'platform.template-sources.remove'
+    private static readonly ActionTemplateSourcesSetEnabled = 'platform.template-sources.set-enabled'
     private static readonly TenantPolicyArea = 'platform.tenant-policy.'
     private static readonly HivePolicyArea = 'platform.hive-policy.'
     private static readonly PolicyVerbSetChannels = 'set-channels'
@@ -683,6 +703,15 @@ export class ControlPlaneHost
     private static readonly PublishedByPrefix = 'operator:'
     private static readonly BodyObjectMessage = 'Request body must be a JSON object'
     private static readonly BadJsonMessage = 'Request body must be valid JSON'
+    // Hive template library validation messages.
+    private static readonly TemplateVersionRequiredMessage = 'version (non-empty string) is required'
+    private static readonly TemplatePayloadRequiredMessage = 'payload.components must be a non-empty array of { name, chart }'
+    private static readonly TemplateParametersInvalidMessage = 'parameters must be an array of { name, type, required }'
+    private static readonly TemplateCapabilitiesInvalidMessage = 'capabilities must be an array of known capabilities'
+    private static readonly TemplateTierInvalidMessage = 'governance.defaultTier must be a known tier'
+    private static readonly TemplatePlacementInvalidMessage = 'placement.slots must be a non-negative number'
+    private static readonly SourceEndpointRequiredMessage = 'endpoint (non-empty string) is required'
+    private static readonly SourceEnabledRequiredMessage = 'enabled (boolean) is required'
     private static readonly Utf8: BufferEncoding = 'utf8'
     // Statuses.
     private static readonly StatusOk = 200
@@ -898,6 +927,21 @@ export class ControlPlaneHost
         {
             read(C.EdgeRelayDiagnosticsPath, async ctx => ctx.WriteJson(C.StatusOk, await edgeRelayDiagnostics.Read()))
             write(HttpMethod.Post, C.EdgeRelayDiagnosticsPath, C.ActionControlPlaneEdgeRelayDiagnostics, AutomationCeiling.Autonomous, async ctx => ctx.WriteJson(C.StatusOk, await edgeRelayDiagnostics.Read()))
+        }
+        // Hive template library (templatized hives): the catalog of deployable templates and their sources. Reads are open
+        // to any operator; every mutation is operator.full (write) and non-delegable (None) — platform admins author
+        // templates and configure sources, agents do not (v1). Mounted only when the library is wired.
+        const templates = this.options.Templates
+        if (templates !== undefined)
+        {
+            read(C.TemplatesPath, ctx => ctx.WriteJson(C.StatusOk, templates.ListTemplates()))
+            read(C.TemplatesPath + C.ItemSuffix, ctx => this.HandleGetTemplate(templates, ctx))
+            write(HttpMethod.Post, C.TemplatesPath, C.ActionTemplatesPublish, AutomationCeiling.None, ctx => this.HandlePublishTemplate(templates, ctx))
+            write(HttpMethod.Delete, C.TemplatesPath + C.ItemSuffix, C.ActionTemplatesDelete, AutomationCeiling.None, ctx => this.HandleDeleteTemplate(templates, ctx))
+            read(C.TemplateSourcesPath, ctx => ctx.WriteJson(C.StatusOk, templates.ListSources()))
+            write(HttpMethod.Post, C.TemplateSourcesPath, C.ActionTemplateSourcesAdd, AutomationCeiling.None, ctx => this.HandleAddTemplateSource(templates, ctx))
+            write(HttpMethod.Delete, C.TemplateSourcesPath + C.ItemSuffix, C.ActionTemplateSourcesRemove, AutomationCeiling.None, ctx => this.HandleRemoveTemplateSource(templates, ctx))
+            write(HttpMethod.Post, C.TemplateSourcesPath + C.ItemSuffix + C.TemplateSourceEnabledSuffix, C.ActionTemplateSourcesSetEnabled, AutomationCeiling.None, ctx => this.HandleSetTemplateSourceEnabled(templates, ctx))
         }
         read(C.PoliciesPath, ctx => ctx.WriteJson(C.StatusOk, [...this.options.Deployments.AllPolicies()]))
         read(C.GatingAllPath, ctx => ctx.WriteJson(C.StatusOk, [...this.options.Deployments.AllGating()]))
@@ -2309,6 +2353,380 @@ export class ControlPlaneHost
             default:
                 return directory.GetHive(id)
         }
+    }
+
+    // --- Hive template library (templatized hives) ---
+
+    /** GET /api/templates/:id — one template, from the global source or the org catalog. */
+    private HandleGetTemplate(library: HiveTemplateLibrary, ctx: RequestContext): void
+    {
+        const C = ControlPlaneHost
+        const template = library.GetTemplate(ctx.Param(C.IdParam))
+        if (template === undefined)
+        {
+            ctx.WriteJson(C.StatusNotFound, { error: C.NotFoundMessage })
+            return
+        }
+        ctx.WriteJson(C.StatusOk, template)
+    }
+
+    /** POST /api/templates — publish (create or replace) a template in the org's local catalog (operator.full). */
+    private async HandlePublishTemplate(library: HiveTemplateLibrary, ctx: RequestContext): Promise<void>
+    {
+        const C = ControlPlaneHost
+        const body = await this.ReadJsonObject(ctx)
+        if (body === undefined)
+        {
+            return
+        }
+        const record = this.TemplateFromBody(ctx, body)
+        if (record === undefined)
+        {
+            return
+        }
+        const dto = await library.PublishTemplate(record)
+        ctx.WriteJson(C.StatusCreated, dto)
+    }
+
+    /** DELETE /api/templates/:id — remove an org-catalog template; a read-only (global) template is refused (409). */
+    private async HandleDeleteTemplate(library: HiveTemplateLibrary, ctx: RequestContext): Promise<void>
+    {
+        const C = ControlPlaneHost
+        JsonApi.Drain(ctx.Request)
+        try
+        {
+            await library.DeleteTemplate(ctx.Param(C.IdParam))
+        }
+        catch (error)
+        {
+            if (error instanceof TemplateLibraryConflictError)
+            {
+                ctx.WriteJson(C.StatusConflict, { error: error.message })
+                return
+            }
+            throw error
+        }
+        ctx.WriteJson(C.StatusOk, { ok: true })
+    }
+
+    /** POST /api/template-sources — add an admin-configured source (operator.full). */
+    private async HandleAddTemplateSource(library: HiveTemplateLibrary, ctx: RequestContext): Promise<void>
+    {
+        const C = ControlPlaneHost
+        const body = await this.ReadJsonObject(ctx)
+        if (body === undefined)
+        {
+            return
+        }
+        const record = this.SourceFromBody(ctx, body)
+        if (record === undefined)
+        {
+            return
+        }
+        try
+        {
+            const dto = await library.AddSource(record)
+            ctx.WriteJson(C.StatusCreated, dto)
+        }
+        catch (error)
+        {
+            if (error instanceof TemplateLibraryConflictError)
+            {
+                ctx.WriteJson(C.StatusConflict, { error: error.message })
+                return
+            }
+            throw error
+        }
+    }
+
+    /** DELETE /api/template-sources/:id — remove an admin-configured source; a built-in source is refused (409). */
+    private async HandleRemoveTemplateSource(library: HiveTemplateLibrary, ctx: RequestContext): Promise<void>
+    {
+        const C = ControlPlaneHost
+        JsonApi.Drain(ctx.Request)
+        try
+        {
+            await library.RemoveSource(ctx.Param(C.IdParam))
+        }
+        catch (error)
+        {
+            if (error instanceof TemplateLibraryConflictError)
+            {
+                ctx.WriteJson(C.StatusConflict, { error: error.message })
+                return
+            }
+            throw error
+        }
+        ctx.WriteJson(C.StatusOk, { ok: true })
+    }
+
+    /** POST /api/template-sources/:id/enabled — enable/disable an admin-configured source (operator.full). */
+    private async HandleSetTemplateSourceEnabled(library: HiveTemplateLibrary, ctx: RequestContext): Promise<void>
+    {
+        const C = ControlPlaneHost
+        const body = await this.ReadJsonObject(ctx)
+        if (body === undefined)
+        {
+            return
+        }
+        const enabled = body[C.EnabledField]
+        if (typeof enabled !== 'boolean')
+        {
+            ctx.WriteJson(C.StatusBadRequest, { error: C.SourceEnabledRequiredMessage })
+            return
+        }
+        try
+        {
+            const dto = await library.SetSourceEnabled(ctx.Param(C.IdParam), enabled)
+            if (dto === undefined)
+            {
+                ctx.WriteJson(C.StatusNotFound, { error: C.NotFoundMessage })
+                return
+            }
+            ctx.WriteJson(C.StatusOk, dto)
+        }
+        catch (error)
+        {
+            if (error instanceof TemplateLibraryConflictError)
+            {
+                ctx.WriteJson(C.StatusConflict, { error: error.message })
+                return
+            }
+            throw error
+        }
+    }
+
+    /** Validates a publish body into a template record, writing a 400 and returning undefined on any malformed field. */
+    private TemplateFromBody(ctx: RequestContext, body: Record<string, unknown>): HiveTemplateRecord | undefined
+    {
+        const C = ControlPlaneHost
+        if (!C.NonEmpty(body.id))
+        {
+            ctx.WriteJson(C.StatusBadRequest, { error: C.IdRequiredMessage })
+            return undefined
+        }
+        if (!C.NonEmpty(body.version))
+        {
+            ctx.WriteJson(C.StatusBadRequest, { error: C.TemplateVersionRequiredMessage })
+            return undefined
+        }
+        if (typeof body.displayName !== 'string')
+        {
+            ctx.WriteJson(C.StatusBadRequest, { error: C.DisplayNameRequiredMessage })
+            return undefined
+        }
+        const components = C.ParseComponents(body.payload)
+        if (components === undefined)
+        {
+            ctx.WriteJson(C.StatusBadRequest, { error: C.TemplatePayloadRequiredMessage })
+            return undefined
+        }
+        const parameters = C.ParseParameters(body.parameters)
+        if (parameters === undefined)
+        {
+            ctx.WriteJson(C.StatusBadRequest, { error: C.TemplateParametersInvalidMessage })
+            return undefined
+        }
+        const capabilities = C.ParseCapabilities(body.capabilities)
+        if (capabilities === undefined)
+        {
+            ctx.WriteJson(C.StatusBadRequest, { error: C.TemplateCapabilitiesInvalidMessage })
+            return undefined
+        }
+        const tier = C.ParseTier(body.governance)
+        if (tier === undefined)
+        {
+            ctx.WriteJson(C.StatusBadRequest, { error: C.TemplateTierInvalidMessage })
+            return undefined
+        }
+        const placement = C.ParsePlacement(body.placement)
+        if (placement === undefined)
+        {
+            ctx.WriteJson(C.StatusBadRequest, { error: C.TemplatePlacementInvalidMessage })
+            return undefined
+        }
+        const description = typeof body.description === 'string' ? body.description : undefined
+        return {
+            id: body.id as string,
+            version: body.version as string,
+            displayName: body.displayName,
+            ...(description === undefined ? {} : { description }),
+            payload: { kind: TemplatePayloadKind.Helm, components },
+            parameters,
+            placement,
+            capabilities,
+            governance: { defaultTier: tier },
+            updatedAt: new Date().toISOString(),
+        }
+    }
+
+    /** Validates an add-source body into a source record, writing a 400 and returning undefined on a malformed field. */
+    private SourceFromBody(ctx: RequestContext, body: Record<string, unknown>): TemplateSourceRecord | undefined
+    {
+        const C = ControlPlaneHost
+        if (!C.NonEmpty(body.id))
+        {
+            ctx.WriteJson(C.StatusBadRequest, { error: C.IdRequiredMessage })
+            return undefined
+        }
+        if (typeof body.displayName !== 'string')
+        {
+            ctx.WriteJson(C.StatusBadRequest, { error: C.DisplayNameRequiredMessage })
+            return undefined
+        }
+        if (!C.NonEmpty(body.endpoint))
+        {
+            ctx.WriteJson(C.StatusBadRequest, { error: C.SourceEndpointRequiredMessage })
+            return undefined
+        }
+        const enabled = body.enabled === undefined ? true : body.enabled
+        if (typeof enabled !== 'boolean')
+        {
+            ctx.WriteJson(C.StatusBadRequest, { error: C.SourceEnabledRequiredMessage })
+            return undefined
+        }
+        const credentialRef = typeof body.credentialRef === 'string' && body.credentialRef.length > 0 ? body.credentialRef : undefined
+        return {
+            id: body.id as string,
+            displayName: body.displayName,
+            kind: TemplateSourceKind.Oci,
+            endpoint: body.endpoint as string,
+            enabled,
+            ...(credentialRef === undefined ? {} : { credentialRef }),
+        }
+    }
+
+    private static ParseComponents(payload: unknown): TemplateComponent[] | undefined
+    {
+        if (!ControlPlaneHost.IsObject(payload))
+        {
+            return undefined
+        }
+        const raw = (payload as Record<string, unknown>).components
+        if (!Array.isArray(raw) || raw.length === 0)
+        {
+            return undefined
+        }
+        const components: TemplateComponent[] = []
+        for (const entry of raw)
+        {
+            if (!ControlPlaneHost.IsObject(entry))
+            {
+                return undefined
+            }
+            const record = entry as Record<string, unknown>
+            if (!ControlPlaneHost.NonEmpty(record.name) || !ControlPlaneHost.NonEmpty(record.chart))
+            {
+                return undefined
+            }
+            const digest = typeof record.digest === 'string' ? record.digest : undefined
+            components.push({ name: record.name as string, chart: record.chart as string, ...(digest === undefined ? {} : { digest }) })
+        }
+        return components
+    }
+
+    private static ParseParameters(raw: unknown): TemplateParameter[] | undefined
+    {
+        if (raw === undefined)
+        {
+            return []
+        }
+        if (!Array.isArray(raw))
+        {
+            return undefined
+        }
+        const types = new Set<string>(Object.values(TemplateParameterType))
+        const parameters: TemplateParameter[] = []
+        for (const entry of raw)
+        {
+            if (!ControlPlaneHost.IsObject(entry))
+            {
+                return undefined
+            }
+            const record = entry as Record<string, unknown>
+            if (!ControlPlaneHost.NonEmpty(record.name) || typeof record.type !== 'string' || !types.has(record.type) || typeof record.required !== 'boolean')
+            {
+                return undefined
+            }
+            const values = Array.isArray(record.values) && record.values.every(v => typeof v === 'string') ? record.values as string[] : undefined
+            parameters.push({
+                name: record.name as string,
+                type: record.type as TemplateParameterType,
+                required: record.required,
+                ...(typeof record.default === 'string' ? { default: record.default } : {}),
+                ...(values === undefined ? {} : { values }),
+                ...(typeof record.help === 'string' ? { help: record.help } : {}),
+            })
+        }
+        return parameters
+    }
+
+    private static ParseCapabilities(raw: unknown): TemplateCapability[] | undefined
+    {
+        if (raw === undefined)
+        {
+            return []
+        }
+        if (!Array.isArray(raw))
+        {
+            return undefined
+        }
+        const known = new Set<string>(Object.values(TemplateCapability))
+        const capabilities: TemplateCapability[] = []
+        for (const entry of raw)
+        {
+            if (typeof entry !== 'string' || !known.has(entry))
+            {
+                return undefined
+            }
+            capabilities.push(entry as TemplateCapability)
+        }
+        return capabilities
+    }
+
+    private static ParseTier(governance: unknown): GovernanceTier | undefined
+    {
+        if (governance === undefined)
+        {
+            return GovernanceTier.Supervised
+        }
+        if (!ControlPlaneHost.IsObject(governance))
+        {
+            return undefined
+        }
+        const tier = (governance as Record<string, unknown>).defaultTier
+        if (tier === undefined)
+        {
+            return GovernanceTier.Supervised
+        }
+        const known = new Set<string>(Object.values(GovernanceTier))
+        return typeof tier === 'string' && known.has(tier) ? tier as GovernanceTier : undefined
+    }
+
+    private static ParsePlacement(placement: unknown): TemplatePlacement | undefined
+    {
+        if (placement === undefined)
+        {
+            return { slots: 1, singleton: false }
+        }
+        if (!ControlPlaneHost.IsObject(placement))
+        {
+            return undefined
+        }
+        const record = placement as Record<string, unknown>
+        const slots = record.slots === undefined ? 1 : record.slots
+        if (typeof slots !== 'number' || !Number.isFinite(slots) || slots < 0)
+        {
+            return undefined
+        }
+        const singleton = record.singleton === undefined ? false : record.singleton
+        if (typeof singleton !== 'boolean')
+        {
+            return undefined
+        }
+        const cpu = typeof record.cpu === 'string' ? record.cpu : undefined
+        const memory = typeof record.memory === 'string' ? record.memory : undefined
+        return { slots, singleton, ...(cpu === undefined ? {} : { cpu }), ...(memory === undefined ? {} : { memory }) }
     }
 
     /**

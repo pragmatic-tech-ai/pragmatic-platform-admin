@@ -70,6 +70,7 @@ import { RolloutRegistrationRegistry } from './rollout-registration-record.js'
 import { ReleasePolicyRegistry } from './release-policy-record.js'
 import { PlatformDeploymentRegistry } from './platform-deployment-registry.js'
 import { ClientRegistry } from './client-registry.js'
+import { HiveTemplateCatalog, TemplateSourceRegistry, HiveTemplateLibrary } from './hive-template-library.js'
 import { HiveRegistry } from './hive-registry.js'
 import { PlatformDirectory } from './platform-directory.js'
 import { PlatformObjectTagSource } from './platform-object-tag-source.js'
@@ -328,6 +329,12 @@ export class ControlPlaneServer
         const approvals = new ConsoleDomainApprovals(await database.Map(PlatformAdminRegistry.ConsoleDomainApprovals))
         await Promise.all([manifests.Load(), gating.Load(), selections.Load(), observations.Load(), registrations.Load(), policies.Load(), ledger.Load(), accountIndex.Load(), adverts.Load(), approvals.Load()])
         await accountIndex.BackfillFrom(directory)
+        // The hive template library (templatized hives): the org's local template catalog and its configured sources,
+        // both the console's own database tables. Always wired (no external config), so its routes are always mounted.
+        const templateLibrary = new HiveTemplateLibrary(
+            new HiveTemplateCatalog(await database.Map(PlatformAdminRegistry.HiveTemplates)),
+            new TemplateSourceRegistry(await database.Map(PlatformAdminRegistry.TemplateSources)))
+        await templateLibrary.Load()
         // Each pulling hive's signed intents (C3.4), signed under the platform signing key (the trust root hives adopted).
         const intentStore = new IntentStore(await database.Map(PlatformAdminRegistry.HiveIntents))
         await intentStore.Load()
@@ -475,6 +482,7 @@ export class ControlPlaneServer
             EnvironmentTags: environmentTags,
             ControlPlane: controlPlane,
             EdgeRelayDiagnostics: edgeRelayDiagnostics,
+            Templates: templateLibrary,
         })
         const port = ControlPlaneServer.ResolvePort(process.env[ControlPlaneServer.PortEnvVar])
         // The channel URL derived above points hive bundles at the edge; the console answers the edge over the internal API.

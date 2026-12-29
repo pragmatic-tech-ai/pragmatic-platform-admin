@@ -10,6 +10,8 @@ import { OperatorIntentRoutes } from '../src/intents/operator-intent-routes.js'
 import { RegistryOperatorRoutes } from '../src/registry/registry-operator-routes.js'
 import { OperatorRoleClaims } from '../src/operator-sessions.js'
 import { TwoTokenOperator } from '../src/tests/two-operator-fixture.js'
+import { MemoryRecordMap } from '../src/tenant-plane/index.js'
+import { HiveTemplateCatalog, HiveTemplateLibrary, TemplateSourceRegistry, type HiveTemplateRecord, type TemplateSourceRecord } from '../src/hive-template-library.js'
 
 /**
  * Builds the platform-admin console's live route table and the action catalogue over it. The host is composed with all
@@ -150,6 +152,11 @@ class Fixture
             // The environment tag store present, so PUT /api/environments/:env/tags (platform.environment.set-tags) joins the
             // table and the catalogue includes it (object-tag ceilings, B-tag-2).
             EnvironmentTags: { Get: () => undefined, SetTags: async () => ({} as never) },
+            // The hive template library present, so its routes (templates + sources, platform.templates.* /
+            // platform.template-sources.*) join the table and the completeness/role-reachability checks run over them.
+            Templates: new HiveTemplateLibrary(
+                new HiveTemplateCatalog(new MemoryRecordMap<HiveTemplateRecord>()),
+                new TemplateSourceRegistry(new MemoryRecordMap<TemplateSourceRecord>())),
         }
         return new ControlPlaneHost(options)
     }

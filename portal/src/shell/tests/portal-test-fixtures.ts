@@ -12,7 +12,7 @@ import { PlatformShell } from '../platform-shell.js'
 import { OperatorContext } from '../../operator-context.js'
 import { AgentInstallState, AgentInstallStep, ConsoleInstallState, ConsoleInstallStep, DomainApprovalState, EmailDomainSource, type AgentInstallStatusDto, type ConsoleInstallStatusDto, type TenantEmailDomainsDto, type ClientEntitlementDto, type TenantEntitlementDto } from '../../portal-types.js'
 import type { IntentDto, ConsoleRemovalDto, HiveConsoleSpecDto, HiveDeleteOutcomeDto, InHiveOwnerPasswordDto, OwnerPasswordResetDto } from '../../portal-types.js'
-import type { ActivityDto, HostCodeDto, HostDto, ClientDto, CreatedTenantDto, FleetHiveDto, GatingDto, HiveBootstrapDto, HiveDto, HiveRolloutDto, LedgerDto, ManifestDto, ObservationDto, OperatorSummaryDto, StaffOperatorDto, PolicyDto, ProvisionInputDto, ProvisionResultDto, ReleaseRefreshDto, SelectionDto, TenantDto, ApprovalDto, GroupApprovalDto, AutomationActionDto, AutomationPolicyDto } from '../../portal-types.js'
+import type { ActivityDto, HostCodeDto, HostDto, ClientDto, CreatedTenantDto, FleetHiveDto, GatingDto, HiveBootstrapDto, HiveDto, HiveRolloutDto, LedgerDto, ManifestDto, ObservationDto, OperatorSummaryDto, StaffOperatorDto, PolicyDto, ProvisionInputDto, ProvisionResultDto, ReleaseRefreshDto, SelectionDto, TenantDto, ApprovalDto, GroupApprovalDto, AutomationActionDto, AutomationPolicyDto, TemplateDto, TemplateSourceDto, PublishTemplateInput, AddTemplateSourceInput } from '../../portal-types.js'
 import { DownloadService } from '../download-service.js'
 import { PollScheduling, type IPollScheduler } from '../poll-scheduler.js'
 import { PortalSessionService } from '../portal-session-service.js'
@@ -229,6 +229,9 @@ export class FakeControlPlane
     public HostCodesIssued = 0
     public Operators: OperatorSummaryDto[] = []
     public StaffOperators: StaffOperatorDto[] = []
+    public Templates: TemplateDto[] = []
+    public TemplateSources: TemplateSourceDto[] = []
+    public readonly TemplateCalls: string[] = []
     // Holds SetStaffOperatorDisabled until ReleaseStaffToggle (a mutation still in flight).
     public HoldStaffToggle = false
     private releaseStaffToggle: (() => void) | undefined
@@ -587,6 +590,89 @@ export class FakeControlPlane
     public async ListSelections(): Promise<SelectionDto[]>
     {
         return [...this.Selections]
+    }
+
+    // --- Hive template library ---
+
+    public async ListTemplates(): Promise<TemplateDto[]>
+    {
+        this.ThrowIfFailing()
+        return this.Templates.map(t => ({ ...t }))
+    }
+
+    public async GetTemplate(id: string): Promise<TemplateDto>
+    {
+        this.ThrowIfFailing()
+        const template = this.Templates.find(t => t.id === id)
+        if (template === undefined)
+        {
+            throw new ApiError(ApiError.NotFoundStatus, 'not found')
+        }
+        return { ...template }
+    }
+
+    public async PublishTemplate(input: PublishTemplateInput): Promise<TemplateDto>
+    {
+        this.ThrowIfFailing()
+        this.TemplateCalls.push('PublishTemplate ' + input.id)
+        const dto: TemplateDto = { ...input, updatedAt: '2026-12-29T00:00:00.000Z', sourceId: 'org-catalog', scope: 'org-catalog', readOnly: false }
+        const at = this.Templates.findIndex(t => t.id === input.id)
+        if (at >= 0)
+        {
+            this.Templates[at] = dto
+        }
+        else
+        {
+            this.Templates.push(dto)
+        }
+        return { ...dto }
+    }
+
+    public async DeleteTemplate(id: string): Promise<void>
+    {
+        this.ThrowIfFailing()
+        this.TemplateCalls.push('DeleteTemplate ' + id)
+        const template = this.Templates.find(t => t.id === id)
+        if (template !== undefined && template.readOnly)
+        {
+            throw new ApiError(409, 'read-only template')
+        }
+        this.Templates = this.Templates.filter(t => t.id !== id)
+    }
+
+    public async ListTemplateSources(): Promise<TemplateSourceDto[]>
+    {
+        this.ThrowIfFailing()
+        return this.TemplateSources.map(s => ({ ...s }))
+    }
+
+    public async AddTemplateSource(input: AddTemplateSourceInput): Promise<TemplateSourceDto>
+    {
+        this.ThrowIfFailing()
+        this.TemplateCalls.push('AddTemplateSource ' + input.id)
+        const dto: TemplateSourceDto = { id: input.id, displayName: input.displayName, kind: 'oci', endpoint: input.endpoint, credentialRef: input.credentialRef, enabled: input.enabled ?? true, scope: 'configured', builtIn: false, templateCount: 0 }
+        this.TemplateSources.push(dto)
+        return { ...dto }
+    }
+
+    public async RemoveTemplateSource(id: string): Promise<void>
+    {
+        this.ThrowIfFailing()
+        this.TemplateCalls.push('RemoveTemplateSource ' + id)
+        this.TemplateSources = this.TemplateSources.filter(s => s.id !== id)
+    }
+
+    public async SetTemplateSourceEnabled(id: string, enabled: boolean): Promise<TemplateSourceDto>
+    {
+        this.ThrowIfFailing()
+        this.TemplateCalls.push('SetTemplateSourceEnabled ' + id + ' ' + String(enabled))
+        const source = this.TemplateSources.find(s => s.id === id)
+        if (source === undefined)
+        {
+            throw new ApiError(ApiError.NotFoundStatus, 'not found')
+        }
+        source.enabled = enabled
+        return { ...source }
     }
 
     private Operator(email: string): OperatorSummaryDto
