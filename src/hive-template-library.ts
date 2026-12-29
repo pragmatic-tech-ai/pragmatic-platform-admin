@@ -46,18 +46,23 @@ export enum TemplateParameterType
     Enum = 'enum',
 }
 
-/** The kind of a template source. */
+/** The kind of a template source: an OCI registry that carries template charts, or an image catalog (Docker Hub). */
 export enum TemplateSourceKind
 {
     Oci = 'oci',
+    DockerHub = 'docker-hub',
 }
 
-/** Where a template (or source) sits: the shipped global source, the org's local catalog, or an admin-configured source. */
+/**
+ * Where a template (or source) sits: the shipped global source, the org's local catalog, an admin-configured source,
+ * or a shipped predefined source (built in but not the pragmatic global catalog — e.g. the Docker Hub image catalog).
+ */
 export enum TemplateSourceScope
 {
     Global = 'global',
     OrgCatalog = 'org-catalog',
     Configured = 'configured',
+    Predefined = 'predefined',
 }
 
 /** One component of a template's payload (a chart, pinned by digest). A multi-component template has several. */
@@ -182,12 +187,16 @@ export class HiveTemplateLibrary
     public static readonly GlobalSourceId = 'pragmatic'
     /** The built-in local source: the org's own authored catalog. */
     public static readonly OrgCatalogSourceId = 'org-catalog'
+    /** A predefined source: the Docker Hub public image catalog (built in, always on, not removable). */
+    public static readonly DockerHubSourceId = 'docker-hub'
     private static readonly GlobalSourceName = 'Pragmatic (global)'
     private static readonly OrgCatalogSourceName = 'Org catalog'
     private static readonly OrgCatalogEndpoint = 'local'
+    private static readonly DockerHubSourceName = 'Docker Hub'
+    private static readonly DockerHubEndpoint = 'docker.io'
     private static readonly ReadOnlyTemplateMessage = 'This template comes from a read-only source and cannot be removed here.'
     private static readonly ReservedSourceMessage = 'A built-in source cannot be removed.'
-    private static readonly BuiltInSourceIds: readonly string[] = [HiveTemplateLibrary.GlobalSourceId, HiveTemplateLibrary.OrgCatalogSourceId]
+    private static readonly BuiltInSourceIds: readonly string[] = [HiveTemplateLibrary.GlobalSourceId, HiveTemplateLibrary.OrgCatalogSourceId, HiveTemplateLibrary.DockerHubSourceId]
 
     public constructor(private readonly catalog: HiveTemplateCatalog, private readonly sources: TemplateSourceRegistry)
     {
@@ -242,7 +251,28 @@ export class HiveTemplateLibrary
             { id: HiveTemplateLibrary.OrgCatalogSourceId, displayName: HiveTemplateLibrary.OrgCatalogSourceName, kind: TemplateSourceKind.Oci, endpoint: HiveTemplateLibrary.OrgCatalogEndpoint, enabled: true, scope: TemplateSourceScope.OrgCatalog, builtIn: true, templateCount: localCount },
         ]
         const configured = this.sources.List().map(source => this.SourceDto(source))
-        return [...builtIns, ...configured]
+        return [...builtIns, ...HiveTemplateLibrary.PredefinedSources(), ...configured]
+    }
+
+    /**
+     * The shipped predefined sources beyond the pragmatic global catalog: built in and always on, but image catalogs
+     * rather than template registries. For now the single Docker Hub entry — a source an admin picks a component's
+     * image from; its images are not enumerated as templates (its count is 0). Growing this list adds a predefined source.
+     */
+    public static PredefinedSources(): readonly TemplateSourceDto[]
+    {
+        return [
+            {
+                id: HiveTemplateLibrary.DockerHubSourceId,
+                displayName: HiveTemplateLibrary.DockerHubSourceName,
+                kind: TemplateSourceKind.DockerHub,
+                endpoint: HiveTemplateLibrary.DockerHubEndpoint,
+                enabled: true,
+                scope: TemplateSourceScope.Predefined,
+                builtIn: true,
+                templateCount: 0,
+            },
+        ]
     }
 
     /** Adds (or replaces) an admin-configured source. Refuses a built-in id with a conflict. */

@@ -236,9 +236,10 @@ resources TemplatesResources {
                 DataGrid [ HorizontalAlignment = Stretch, ItemsSource = $Sources ] {
                     Columns {
                         DataGridTextColumn     [ Header = "Source",     MinWidth = 150, BindingPath = "DisplayName" ]
-                        DataGridTextColumn     [ Header = "Endpoint",   MinWidth = 220, BindingPath = "Endpoint" ]
+                        DataGridTextColumn     [ Header = "Kind",       MinWidth = 150, BindingPath = "KindLabel" ]
+                        DataGridTextColumn     [ Header = "Endpoint",   MinWidth = 200, BindingPath = "Endpoint" ]
                         DataGridTextColumn     [ Header = "Credential", MinWidth = 150, BindingPath = "CredentialLabel" ]
-                        DataGridTextColumn     [ Header = "Templates",  MinWidth = 100, BindingPath = "TemplateCountLabel" ]
+                        DataGridTextColumn     [ Header = "Templates",  MinWidth = 110, BindingPath = "TemplateCountLabel" ]
                         DataGridTextColumn     [ Header = "Status",     MinWidth = 90,  BindingPath = "StatusLabel" ]
                         DataGridTemplateColumn [ Header = "",           MinWidth = 160, CellTemplate = @TemplateSourceActionsCell ]
                     }
@@ -356,7 +357,8 @@ resources TemplatesResources {
         }
     }
 
-    // One editable payload component. The cell's DataContext is the EditableComponentRowViewModel.
+    // One editable payload component. The cell's DataContext is the EditableComponentRowViewModel. The chart comes
+    // from a Source (combobox) plus an image/chart reference within it; Custom passes a full reference through.
     DataTemplate x:key="TemplateEditorComponentRow" [ DataType = EditableComponentRowViewModel ] {
         Border [ Fill = @Bg1, Stroke = Pen [ Brush = @Border ], Padding = (12,10,12,10), Margin = (0,0,0,8) ] {
             DockPanel {
@@ -367,13 +369,15 @@ resources TemplatesResources {
                     StackPanel [ Orientation = Horizontal, Margin = (0,0,0,8) ] {
                         StackPanel [ Orientation = Vertical, Margin = (0,0,16,0) ] {
                             TextBlock [ Text = "Name", Style = @UiCaption, Foreground = @Fg2, Margin = (0,0,0,4) ]
-                            TextBox [ UsesNativeInput = true, Text = $Name, Placeholder = "e.g. web", Width = 200 ]
+                            TextBox [ UsesNativeInput = true, Text = $Name, Placeholder = "e.g. web", Width = 180 ]
                         }
                         StackPanel [ Orientation = Vertical ] {
-                            TextBlock [ Text = "Chart", Style = @UiCaption, Foreground = @Fg2, Margin = (0,0,0,4) ]
-                            TextBox [ UsesNativeInput = true, Text = $Chart, Placeholder = "e.g. oci://ghcr.io/acme/charts/web", Width = 320 ]
+                            TextBlock [ Text = "Source", Style = @UiCaption, Foreground = @Fg2, Margin = (0,0,0,4) ]
+                            ComboBox [ ItemsSource = $Sources, SelectedItem = $SelectedSource, Width = 220 ]
                         }
                     }
+                    TextBlock [ Text = "Image / chart reference", Style = @UiCaption, Foreground = @Fg2, Margin = (0,0,0,4) ]
+                    TextBox [ UsesNativeInput = true, Text = $Reference, Placeholder = $ReferencePlaceholder, Margin = (0,0,0,8) ]
                     TextBlock [ Text = "Digest (optional)", Style = @UiCaption, Foreground = @Fg2, Margin = (0,0,0,4) ]
                     TextBox [ UsesNativeInput = true, Text = $Digest, Placeholder = "sha256:..." ]
                 }

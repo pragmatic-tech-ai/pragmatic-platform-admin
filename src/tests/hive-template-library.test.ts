@@ -75,7 +75,7 @@ test('deleting an org-catalog template removes it; deleting a global template is
     await assert.rejects(() => lib.DeleteTemplate('pragmatic-env'), TemplateLibraryConflictError)
 })
 
-test('sources list the two built-ins plus configured sources; counts resolve', async () =>
+test('sources list the built-ins and the Docker Hub predefined source plus configured sources; counts resolve', async () =>
 {
     const lib = library()
     await lib.Load()
@@ -83,10 +83,25 @@ test('sources list the two built-ins plus configured sources; counts resolve', a
     await lib.AddSource(source('mirror'))
     const sources = lib.ListSources()
     const ids = sources.map(s => s.id)
-    assert.deepEqual(ids, ['pragmatic', 'org-catalog', 'mirror'])
+    assert.deepEqual(ids, ['pragmatic', 'org-catalog', 'docker-hub', 'mirror'])
     assert.equal(sources.find(s => s.id === 'org-catalog')?.templateCount, 1)
     assert.equal(sources.find(s => s.id === 'pragmatic')?.builtIn, true)
     assert.equal(sources.find(s => s.id === 'mirror')?.builtIn, false)
+    // The predefined Docker Hub source: a built-in image catalog (kind docker-hub), always on, no templates enumerated.
+    const dockerHub = sources.find(s => s.id === 'docker-hub')
+    assert.equal(dockerHub?.kind, 'docker-hub')
+    assert.equal(dockerHub?.scope, 'predefined')
+    assert.equal(dockerHub?.builtIn, true)
+    assert.equal(dockerHub?.enabled, true)
+    assert.equal(dockerHub?.endpoint, 'docker.io')
+})
+
+test('the Docker Hub predefined source cannot be removed or added over', async () =>
+{
+    const lib = library()
+    await lib.Load()
+    await assert.rejects(() => lib.RemoveSource('docker-hub'), TemplateLibraryConflictError)
+    await assert.rejects(() => lib.AddSource(source('docker-hub')), TemplateLibraryConflictError)
 })
 
 test('a configured source can be disabled; a built-in source cannot be removed or added over', async () =>

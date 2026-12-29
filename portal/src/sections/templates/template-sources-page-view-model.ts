@@ -19,6 +19,7 @@ export class TemplateSourceRowViewModel extends Observable
     private static readonly DisableText = 'Disable'
     private static readonly NoCredentialLabel = 'None (anonymous)'
     private static readonly OneTemplateLabel = '1 template'
+    private static readonly ImageCatalogCountLabel = 'Image catalog'
 
     private readonly toggleCommand: RelayCommand
     private readonly removeCommand: RelayCommand
@@ -63,14 +64,24 @@ export class TemplateSourceRowViewModel extends Observable
         return this.Record.endpoint
     }
 
+    public get KindLabel(): string
+    {
+        return TemplateLabels.SourceKindLabel(this.Record.kind)
+    }
+
     // The credential's reference name only — the stored secret value is never sent to the console or shown here.
     public get CredentialLabel(): string
     {
         return this.Record.credentialRef !== undefined && this.Record.credentialRef.length > 0 ? this.Record.credentialRef : TemplateSourceRowViewModel.NoCredentialLabel
     }
 
+    // An image catalog (Docker Hub) carries images, not enumerated templates, so it shows its kind here instead of a count.
     public get TemplateCountLabel(): string
     {
+        if (this.Record.kind === 'docker-hub')
+        {
+            return TemplateSourceRowViewModel.ImageCatalogCountLabel
+        }
         return this.Record.templateCount === 1 ? TemplateSourceRowViewModel.OneTemplateLabel : `${this.Record.templateCount} templates`
     }
 

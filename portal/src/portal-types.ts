@@ -511,8 +511,11 @@ export type GroupApprovalDto = {
 
 // --- Hive template library (templatized hives) ---
 
-/** Where a template or source sits: the shipped global source, the org's local catalog, or an admin-configured source. */
-export type TemplateSourceScope = 'global' | 'org-catalog' | 'configured'
+/** Where a template or source sits: the shipped global source, the org's local catalog, an admin-configured source, or a shipped predefined source (e.g. the Docker Hub image catalog). */
+export type TemplateSourceScope = 'global' | 'org-catalog' | 'configured' | 'predefined'
+
+/** The kind of a template source: an OCI registry carrying template charts, or an image catalog (Docker Hub). */
+export type TemplateSourceKind = 'oci' | 'docker-hub'
 
 /** A template's default governance tier (folded with the target's object tags when an instance is deployed). */
 export type GovernanceTier = 'autonomous' | 'supervised'
@@ -574,7 +577,7 @@ export interface TemplateSourceDto
 {
     id: string
     displayName: string
-    kind: 'oci'
+    kind: TemplateSourceKind
     endpoint: string
     credentialRef?: string
     enabled: boolean
