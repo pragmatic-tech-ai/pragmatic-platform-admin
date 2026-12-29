@@ -64,6 +64,9 @@ export class PlatformAdminGolden
      *  status/code; a handler-side error-mapping change only, no descriptor settings changed): no settings changed.
      *  Re-pinned for the controlPlane group's new `edgeUrl` setting (PRAGMATIC_ADMIN_EDGE_URL): the co-located edge's
      *  listener the console reads the relay flight recorder from for the governed edge-relay-diagnostics read. A settings
-     *  change, so the descriptor ToJson (and its content digest) moved. */
-    public static readonly Digest = 'sha256:843fc48bb327611e621930e1961298f5ed762d648171a5c4b322a1e28d2cc473'
+     *  change, so the descriptor ToJson (and its content digest) moved.
+     *  Re-pinned at 0.1.65 for the version bump alone (the Hive Templates Library: new internal catalog/source routes and
+     *  a DB-backed library option, no descriptor settings; the descriptor ToJson is version-only, so only the
+     *  version-driven content digest moved): no settings changed. */
+    public static readonly Digest = 'sha256:cad476242aafd896f726d2da1cb8aa513cc62dc65e3033912e7766e4dced840f'
 }
