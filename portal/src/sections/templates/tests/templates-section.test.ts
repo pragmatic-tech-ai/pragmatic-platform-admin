@@ -6,7 +6,7 @@ import { FakeControlPlane, PortalTestHost, Tick, type FakeDialogService } from '
 import { PortalNameConfirmDialogViewModel } from '../../../shell/portal-name-confirm-dialog-view-model.js'
 import type { TemplateDto, TemplateSourceDto } from '../../../portal-types.js'
 import { AddSourceDialogViewModel } from '../add-source-dialog-view-model.js'
-import { NewTemplateDialogViewModel } from '../new-template-dialog-view-model.js'
+import { TemplateEditorPageViewModel } from '../template-editor-page-view-model.js'
 import { TemplateDetailPageViewModel } from '../template-detail-page-view-model.js'
 import { TemplateSourcesPageViewModel } from '../template-sources-page-view-model.js'
 import { TemplatesPageViewModel } from '../templates-page-view-model.js'
@@ -91,6 +91,26 @@ class TemplatesFixture
         assert.ok(this.Content instanceof TemplateDetailPageViewModel)
         return this.Content
     }
+
+    // The editor opened from the library's New template.
+    public async NewEditor(): Promise<TemplateEditorPageViewModel>
+    {
+        const page = await this.Page()
+        page.NewCommand.Execute()
+        await Tick.Settle()
+        assert.ok(this.Content instanceof TemplateEditorPageViewModel)
+        return this.Content
+    }
+
+    // The editor opened from a template's detail Edit.
+    public async EditEditor(id: string): Promise<TemplateEditorPageViewModel>
+    {
+        const detail = await this.Detail(id)
+        detail.EditCommand.Execute()
+        await Tick.Settle()
+        assert.ok(this.Content instanceof TemplateEditorPageViewModel)
+        return this.Content
+    }
 }
 
 describe('Templates section', () =>
@@ -151,7 +171,7 @@ describe('Templates section', () =>
         assert.deepEqual(page.Templates.ToArray().map(r => r.Id), ['pragmatic-env'])
     })
 
-    it('Observer: New template is disabled and opens no dialog; a delete is disabled', async () =>
+    it('Observer: New template is disabled and opens no editor; a delete is disabled', async () =>
     {
         const fx = new TemplatesFixture(OperatorContext.ReadOnlyWireRole)
         const page = await fx.Page()
@@ -159,28 +179,119 @@ describe('Templates section', () =>
         assert.notEqual(page.DeniedReason, '')
         page.NewCommand.Execute()
         await Tick.Settle()
-        assert.equal(fx.Dialogs.Shown.length, 0)
+        assert.ok(fx.Content instanceof TemplatesPageViewModel)
         assert.equal(page.Templates.ToArray().find(r => r.Id === 'acme-web')?.DeleteCommand.CanExecute(), false)
     })
 
-    it('New template publishes a single-component template into the org catalog', async () =>
+    it('New template opens the editor with one empty component and an editable id', async () =>
     {
         const fx = new TemplatesFixture()
-        const page = await fx.Page()
-        page.NewCommand.Execute()
+        const editor = await fx.NewEditor()
+        assert.equal(editor.IsEdit, false)
+        assert.equal(editor.IsIdEditable, true)
+        assert.equal(editor.Header, 'New template')
+        assert.equal(editor.Components.Count, 1)
+        assert.equal(editor.Parameters.Count, 0)
+        // Every capability starts off.
+        assert.deepEqual(editor.Capabilities.ToArray().map(c => c.IsOn), [false, false, false, false, false])
+    })
+
+    it('the editor publishes a new multi-component template with parameters, capabilities and placement', async () =>
+    {
+        const fx = new TemplatesFixture()
+        const editor = await fx.NewEditor()
+        editor.Id = 'acme-stack'
+        editor.DisplayName = 'Acme Stack'
+        editor.Version = '0.1.0'
+        editor.Description = 'An app and its database.'
+        const first = editor.Components.ToArray()[0]
+        first.Name = 'web'
+        first.Chart = 'oci://ghcr.io/acme/charts/web'
+        first.Digest = 'sha256:web'
+        editor.AddComponentCommand.Execute()
+        const second = editor.Components.ToArray()[1]
+        second.Name = 'db'
+        second.Chart = 'oci://ghcr.io/acme/charts/db'
+        editor.AddParameterCommand.Execute()
+        const param = editor.Parameters.ToArray()[0]
+        param.Name = 'size'
+        param.SelectedType = param.Types.ToArray().find(t => t.Value === 'enum')!
+        param.Required = true
+        param.Values = 'small, large'
+        editor.Capabilities.ToArray().find(c => c.Capability === 'ingress')!.IsOn = true
+        editor.Capabilities.ToArray().find(c => c.Capability === 'persistence')!.IsOn = true
+        editor.Slots = '2'
+        editor.Memory = '512Mi'
+        editor.Singleton = true
+        editor.SaveCommand.Execute()
         await Tick.Settle()
-        const dialog = fx.Dialogs.Last
-        assert.ok(dialog instanceof NewTemplateDialogViewModel)
-        assert.equal(dialog.ConfirmCommand.CanExecute(), false)
-        dialog.Id = 'widget'
-        dialog.DisplayName = 'Widget'
-        dialog.Version = '0.1.0'
-        dialog.Chart = 'oci://ghcr.io/acme/charts/widget'
-        assert.equal(dialog.ConfirmCommand.CanExecute(), true)
-        dialog.ConfirmCommand.Execute()
+        assert.ok(fx.Api.TemplateCalls.includes('PublishTemplate acme-stack'))
+        const published = fx.Api.Templates.find(t => t.id === 'acme-stack')
+        assert.ok(published !== undefined)
+        assert.deepEqual(published.payload.components.map(c => [c.name, c.chart, c.digest]), [
+            ['web', 'oci://ghcr.io/acme/charts/web', 'sha256:web'],
+            ['db', 'oci://ghcr.io/acme/charts/db', undefined],
+        ])
+        assert.deepEqual(published.parameters, [{ name: 'size', type: 'enum', required: true, values: ['small', 'large'] }])
+        assert.deepEqual(published.capabilities, ['ingress', 'persistence'])
+        assert.deepEqual(published.placement, { slots: 2, memory: '512Mi', singleton: true })
+        assert.equal(published.governance.defaultTier, 'supervised')
+        // Saving returns to the library, reloaded with the new template.
+        assert.ok(fx.Content instanceof TemplatesPageViewModel)
+        assert.ok(fx.Content.Templates.ToArray().some(r => r.Id === 'acme-stack'))
+    })
+
+    it('the editor reports the first validation problem and publishes nothing', async () =>
+    {
+        const fx = new TemplatesFixture()
+        const editor = await fx.NewEditor()
+        // No id, version, display name or component chart yet.
+        editor.SaveCommand.Execute()
         await Tick.Settle()
-        assert.ok(fx.Api.TemplateCalls.includes('PublishTemplate widget'))
-        assert.ok(page.Templates.ToArray().some(r => r.Id === 'widget'))
+        assert.notEqual(editor.CommandErrorText, '')
+        assert.equal(fx.Api.TemplateCalls.some(c => c.startsWith('PublishTemplate')), false)
+        // An enum parameter with no values is rejected too.
+        editor.Id = 'x'
+        editor.DisplayName = 'X'
+        editor.Version = '1'
+        const component = editor.Components.ToArray()[0]
+        component.Name = 'x'
+        component.Chart = 'oci://ghcr.io/acme/charts/x'
+        editor.AddParameterCommand.Execute()
+        const param = editor.Parameters.ToArray()[0]
+        param.Name = 'mode'
+        param.SelectedType = param.Types.ToArray().find(t => t.Value === 'enum')!
+        editor.SaveCommand.Execute()
+        await Tick.Settle()
+        assert.notEqual(editor.CommandErrorText, '')
+        assert.equal(fx.Api.TemplateCalls.some(c => c.startsWith('PublishTemplate')), false)
+    })
+
+    it('editing an org-catalog template prefills the editor and republishes under the same id', async () =>
+    {
+        const fx = new TemplatesFixture()
+        const editor = await fx.EditEditor('acme-web')
+        assert.equal(editor.IsEdit, true)
+        assert.equal(editor.IsIdEditable, false)
+        assert.equal(editor.Id, 'acme-web')
+        assert.equal(editor.Components.ToArray()[0].Chart, 'oci://ghcr.io/acme/charts/web')
+        assert.deepEqual(editor.Capabilities.ToArray().filter(c => c.IsOn).map(c => c.Capability), ['ingress'])
+        editor.DisplayName = 'Acme Web 2'
+        editor.Version = '1.1.0'
+        editor.SaveCommand.Execute()
+        await Tick.Settle()
+        assert.ok(fx.Api.TemplateCalls.includes('PublishTemplate acme-web'))
+        const published = fx.Api.Templates.find(t => t.id === 'acme-web')
+        assert.equal(published?.displayName, 'Acme Web 2')
+        assert.equal(published?.version, '1.1.0')
+    })
+
+    it('a read-only global template offers no Edit', async () =>
+    {
+        const fx = new TemplatesFixture()
+        const detail = await fx.Detail('pragmatic-env')
+        assert.equal(detail.ShowsEdit, false)
+        assert.equal(detail.EditCommand.CanExecute(), false)
     })
 
     it('Manage sources opens the sources page; built-in sources show no actions, a configured one does', async () =>

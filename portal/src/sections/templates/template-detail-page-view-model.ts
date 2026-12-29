@@ -74,8 +74,8 @@ export class TemplateParameterRowViewModel extends Observable
 }
 
 // One template's read-only detail: the manifest (source, version, kind, tier, capabilities), the payload components
-// pinned by digest, and the parameter schema. Delete removes an org-catalog template (confirm by name); a read-only
-// global/configured template shows no Delete. Editing a multi-component template is the phase-4 editor, not here.
+// pinned by digest, and the parameter schema. Edit opens the editor on an org-catalog template, and Delete removes
+// one (confirm by name); a read-only global/configured template shows neither.
 export class TemplateDetailPageViewModel extends PortalPageViewModel
 {
     private static readonly DeleteTitle = 'Delete template'
@@ -89,12 +89,14 @@ export class TemplateDetailPageViewModel extends PortalPageViewModel
     private static readonly CapabilitiesLabelProperty = 'CapabilitiesLabel'
     private static readonly UpdatedLabelProperty = 'UpdatedLabel'
     private static readonly ShowsDeleteProperty = 'ShowsDelete'
+    private static readonly ShowsEditProperty = 'ShowsEdit'
     private static readonly HasParametersProperty = 'HasParameters'
     private static readonly HasNoParametersProperty = 'HasNoParameters'
 
     private readonly components = new ObservableCollection<TemplateComponentRowViewModel>()
     private readonly parameters = new ObservableCollection<TemplateParameterRowViewModel>()
     private readonly backCommand: RelayCommand
+    private readonly editCommand: RelayCommand
     private readonly deleteCommand: RelayCommand
     private template: TemplateDto | undefined
 
@@ -102,6 +104,7 @@ export class TemplateDetailPageViewModel extends PortalPageViewModel
     {
         super(session)
         this.backCommand = new RelayCommand(() => this.section.Back())
+        this.editCommand = this.MutatingCommand(() => this.Edit(), () => this.template !== undefined && !this.template.readOnly)
         this.deleteCommand = this.MutatingCommand(() => this.Delete(), () => this.template !== undefined && !this.template.readOnly)
     }
 
@@ -171,8 +174,14 @@ export class TemplateDetailPageViewModel extends PortalPageViewModel
         return this.template !== undefined && this.parameters.Count === 0
     }
 
-    // A read-only template (global or a configured source) shows no Delete.
+    // A read-only template (global or a configured source) shows no Edit or Delete; only an org-catalog template can
+    // be changed here.
     public get ShowsDelete(): boolean
+    {
+        return this.template !== undefined && !this.template.readOnly
+    }
+
+    public get ShowsEdit(): boolean
     {
         return this.template !== undefined && !this.template.readOnly
     }
@@ -180,6 +189,11 @@ export class TemplateDetailPageViewModel extends PortalPageViewModel
     public get BackCommand(): RelayCommand
     {
         return this.backCommand
+    }
+
+    public get EditCommand(): RelayCommand
+    {
+        return this.editCommand
     }
 
     public get DeleteCommand(): RelayCommand
@@ -221,9 +235,22 @@ export class TemplateDetailPageViewModel extends PortalPageViewModel
         this.RaisePropertyChanged(TemplateDetailPageViewModel.CapabilitiesLabelProperty, undefined, this.CapabilitiesLabel)
         this.RaisePropertyChanged(TemplateDetailPageViewModel.UpdatedLabelProperty, undefined, this.UpdatedLabel)
         this.RaisePropertyChanged(TemplateDetailPageViewModel.ShowsDeleteProperty, undefined, this.ShowsDelete)
+        this.RaisePropertyChanged(TemplateDetailPageViewModel.ShowsEditProperty, undefined, this.ShowsEdit)
         this.RaisePropertyChanged(TemplateDetailPageViewModel.HasParametersProperty, undefined, this.HasParameters)
         this.RaisePropertyChanged(TemplateDetailPageViewModel.HasNoParametersProperty, undefined, this.HasNoParameters)
+        this.editCommand.RaiseCanExecuteChanged()
         this.deleteCommand.RaiseCanExecuteChanged()
+    }
+
+    // Opens the editor on this template (the MutatingCommand greys this for a read-only operator or template).
+    private Edit(): Promise<void>
+    {
+        if (this.template === undefined || this.template.readOnly)
+        {
+            return Promise.resolve()
+        }
+        this.section.OpenEditTemplate(this.id)
+        return Promise.resolve()
     }
 
     private async Delete(): Promise<void>

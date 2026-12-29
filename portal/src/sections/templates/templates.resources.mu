@@ -4,10 +4,10 @@
 // matched implicitly by type: the template library across the org's enabled
 // sources, filtered by source and free text. A row opens
 // TemplateDetailPageViewModel (the read-only manifest, payload components and
-// parameter schema); New template and the sources surface
-// (TemplateSourcesPageViewModel) are platform-admin only. NewTemplateDialogViewModel
-// and AddSourceDialogViewModel render inside the shell's DialogService surface
-// with their own Cancel / Confirm buttons.
+// parameter schema); New template and Edit open TemplateEditorPageViewModel, and
+// the sources surface (TemplateSourcesPageViewModel) is platform-admin only.
+// AddSourceDialogViewModel renders inside the shell's DialogService surface with
+// its own Cancel / Confirm buttons.
 //
 // The tables are DataGrids: one column model drives header and rows. Cells that
 // are more than plain text (the name link, the row actions) render through keyed
@@ -20,10 +20,19 @@ import TemplateComponentRowViewModel from "./template-detail-page-view-model.js"
 import TemplateParameterRowViewModel from "./template-detail-page-view-model.js"
 import TemplateSourcesPageViewModel from "./template-sources-page-view-model.js"
 import TemplateSourceRowViewModel from "./template-sources-page-view-model.js"
-import NewTemplateDialogViewModel from "./new-template-dialog-view-model.js"
+import TemplateEditorPageViewModel from "./template-editor-page-view-model.js"
+import EditableComponentRowViewModel from "./template-editor-page-view-model.js"
+import EditableParameterRowViewModel from "./template-editor-page-view-model.js"
+import CapabilityToggleViewModel from "./template-editor-page-view-model.js"
 import AddSourceDialogViewModel from "./add-source-dialog-view-model.js"
 
 resources TemplatesResources {
+    // The vertical panel the editor's component, parameter and capability lists stack their rows in (an ItemsControl
+    // with no explicit panel renders nothing in this Mural).
+    ItemsPanelTemplate x:key="TemplateEditorListPanel" {
+        StackPanel [ Orientation = Vertical ]
+    }
+
     // The library: toolbar, filters, then the templates table.
     DataTemplate [ DataType = TemplatesPageViewModel ] {
         DockPanel [ Margin = (24,20,24,20) ] {
@@ -100,9 +109,15 @@ resources TemplatesResources {
                     TextBlock [ Text = "Back" ]
                 }
                 DockPanel {
-                    Button [ DockPanel.Dock = Right, Variant = Danger, Command = $DeleteCommand, VerticalAlignment = Top,
-                             Visibility = $ShowsDelete << ToVisibility ] {
-                        TextBlock [ Text = "Delete template" ]
+                    StackPanel [ DockPanel.Dock = Right, Orientation = Horizontal, VerticalAlignment = Top ] {
+                        Button [ Variant = Secondary, Command = $EditCommand, Margin = (0,0,8,0),
+                                 Visibility = $ShowsEdit << ToVisibility ] {
+                            TextBlock [ Text = "Edit" ]
+                        }
+                        Button [ Variant = Danger, Command = $DeleteCommand,
+                                 Visibility = $ShowsDelete << ToVisibility ] {
+                            TextBlock [ Text = "Delete template" ]
+                        }
                     }
                     StackPanel [ Orientation = Vertical ] {
                         TextBlock [ Text = $DisplayName, Style = @H3, Foreground = @Fg0 ]
@@ -245,34 +260,173 @@ resources TemplatesResources {
         }
     }
 
-    // New template (single-component publish into the org catalog).
-    DataTemplate [ DataType = NewTemplateDialogViewModel ] {
-        StackPanel [ Orientation = Vertical, Margin = (0,4,0,0) ] {
-            TextBlock [ Text = "Publishes a single-component template into your org catalog. Use the template editor for a multi-component template with parameters and declared capabilities.",
-                        TextWrapping = Wrap, Foreground = @Fg2, Margin = (0,0,0,12) ]
-            TextBlock [ Text = "Template id", Style = @UiCaption, Foreground = @Fg2, Margin = (0,0,0,4) ]
-            TextBox [ UsesNativeInput = true, Text = $Id, Placeholder = "e.g. acme-web", Margin = (0,0,0,12) ]
-            TextBlock [ Text = "Display name", Style = @UiCaption, Foreground = @Fg2, Margin = (0,0,0,4) ]
-            TextBox [ UsesNativeInput = true, Text = $DisplayName, Placeholder = "e.g. Acme Web App", Margin = (0,0,0,12) ]
-            TextBlock [ Text = "Version", Style = @UiCaption, Foreground = @Fg2, Margin = (0,0,0,4) ]
-            TextBox [ UsesNativeInput = true, Text = $Version, Placeholder = "e.g. 1.0.0", Margin = (0,0,0,12) ]
-            TextBlock [ Text = "Chart", Style = @UiCaption, Foreground = @Fg2, Margin = (0,0,0,4) ]
-            TextBox [ UsesNativeInput = true, Text = $Chart, Placeholder = "e.g. oci://ghcr.io/acme/charts/web", Margin = (0,0,0,12) ]
-            TextBlock [ Text = "Digest (optional)", Style = @UiCaption, Foreground = @Fg2, Margin = (0,0,0,4) ]
-            TextBox [ UsesNativeInput = true, Text = $Digest, Placeholder = "sha256:...", Margin = (0,0,0,12) ]
-            TextBlock [ Text = "Description (optional)", Style = @UiCaption, Foreground = @Fg2, Margin = (0,0,0,4) ]
-            TextBox [ UsesNativeInput = true, Text = $Description, Margin = (0,0,0,12) ]
-            TextBlock [ Text = "Governance tier", Style = @UiCaption, Foreground = @Fg2, Margin = (0,0,0,4) ]
-            ComboBox [ ItemsSource = $Tiers, SelectedItem = $SelectedTier, HorizontalAlignment = Stretch, Margin = (0,0,0,12) ]
-            TextBlock [ Text = $ErrorText, Foreground = @StateDangerInk, TextWrapping = Wrap, Margin = (0,0,0,12),
-                        Visibility = $ErrorText << ToVisibility ]
-            StackPanel [ Orientation = Horizontal, HorizontalAlignment = Right ] {
-                Button [ Variant = Secondary, Command = $CancelCommand, Margin = (0,0,8,0) ] {
-                    TextBlock [ Text = "Cancel" ]
+    // The template editor: compose payload components, the parameter schema, declared capabilities, placement and
+    // the governance tier, then publish into the org catalog. Used for a new template and for editing an org-catalog
+    // one (the id is read-only when editing). Save validates on submit and reports the first problem inline.
+    DataTemplate [ DataType = TemplateEditorPageViewModel ] {
+        DockPanel [ Margin = (24,20,24,20) ] {
+            StackPanel [ DockPanel.Dock = Top, Orientation = Vertical, Margin = (0,0,0,16) ] {
+                Button [ Variant = Ghost, Command = $CancelCommand, HorizontalAlignment = Left, Margin = (0,0,0,8) ] {
+                    TextBlock [ Text = "Back" ]
                 }
-                Button [ Variant = Primary, Command = $ConfirmCommand ] {
-                    TextBlock [ Text = "Publish template" ]
+                TextBlock [ Text = $Header, Style = @H3, Foreground = @Fg0 ]
+                TextBlock [ Text = "A template deploys a workload into the hive. Compose its payload charts, the parameters an instance fills, the platform capabilities it needs, placement and the default governance tier. Publishing adds it to your org catalog.",
+                            Style = @UiCaption, Foreground = @Fg2, TextWrapping = Wrap, Margin = (0,2,0,0) ]
+            }
+
+            // Save / Cancel pinned at the bottom, with the command's error above them.
+            StackPanel [ DockPanel.Dock = Bottom, Orientation = Vertical, Margin = (0,12,0,0) ] {
+                TextBlock [ Text = $CommandErrorText, Foreground = @StateDangerInk, TextWrapping = Wrap, Margin = (0,0,0,8),
+                            Visibility = $CommandErrorText << ToVisibility ]
+                TextBlock [ Text = $DeniedReason, Style = @UiCaption, Foreground = @StateWarningInk, Margin = (0,0,0,8),
+                            Visibility = $DeniedReason << ToVisibility ]
+                StackPanel [ Orientation = Horizontal, HorizontalAlignment = Right ] {
+                    Button [ Variant = Secondary, Command = $CancelCommand, Margin = (0,0,8,0) ] {
+                        TextBlock [ Text = "Cancel" ]
+                    }
+                    Button [ Variant = Primary, Command = $SaveCommand ] {
+                        TextBlock [ Text = "Publish template" ]
+                    }
                 }
+            }
+
+            ScrollViewer [ HorizontalScrollEnabled = false ] {
+                StackPanel [ Orientation = Vertical ] {
+                    // Identity.
+                    TextBlock [ Text = "Template id", Style = @UiCaption, Foreground = @Fg2, Margin = (0,0,0,4) ]
+                    TextBox [ UsesNativeInput = true, Text = $Id, Placeholder = "e.g. acme-web", Margin = (0,0,0,12),
+                              Visibility = $IsIdEditable << ToVisibility ]
+                    TextBlock [ Text = $Id, Style = @Code, Foreground = @Fg1, Margin = (0,0,0,12),
+                                Visibility = $IsEdit << ToVisibility ]
+                    TextBlock [ Text = "Display name", Style = @UiCaption, Foreground = @Fg2, Margin = (0,0,0,4) ]
+                    TextBox [ UsesNativeInput = true, Text = $DisplayName, Placeholder = "e.g. Acme Web App", Margin = (0,0,0,12) ]
+                    TextBlock [ Text = "Version", Style = @UiCaption, Foreground = @Fg2, Margin = (0,0,0,4) ]
+                    TextBox [ UsesNativeInput = true, Text = $Version, Placeholder = "e.g. 1.0.0", Margin = (0,0,0,12) ]
+                    TextBlock [ Text = "Description (optional)", Style = @UiCaption, Foreground = @Fg2, Margin = (0,0,0,4) ]
+                    TextBox [ UsesNativeInput = true, Text = $Description, Margin = (0,0,0,16) ]
+
+                    // Payload components.
+                    DockPanel [ Margin = (0,0,0,6) ] {
+                        Button [ DockPanel.Dock = Right, Variant = Secondary, Command = $AddComponentCommand, VerticalAlignment = Center ] {
+                            TextBlock [ Text = "Add component" ]
+                        }
+                        TextBlock [ Text = "Payload components", Style = @UiLabel, Foreground = @Fg1, VerticalAlignment = Center ]
+                    }
+                    ItemsControl [ ItemsSource = $Components, ItemsPanel = @TemplateEditorListPanel, ItemTemplate = @TemplateEditorComponentRow, Margin = (0,0,0,16) ]
+
+                    // Parameters.
+                    DockPanel [ Margin = (0,0,0,6) ] {
+                        Button [ DockPanel.Dock = Right, Variant = Secondary, Command = $AddParameterCommand, VerticalAlignment = Center ] {
+                            TextBlock [ Text = "Add parameter" ]
+                        }
+                        TextBlock [ Text = "Parameters", Style = @UiLabel, Foreground = @Fg1, VerticalAlignment = Center ]
+                    }
+                    ItemsControl [ ItemsSource = $Parameters, ItemsPanel = @TemplateEditorListPanel, ItemTemplate = @TemplateEditorParameterRow, Margin = (0,0,0,16) ]
+
+                    // Declared capabilities.
+                    TextBlock [ Text = "Capabilities", Style = @UiLabel, Foreground = @Fg1, Margin = (0,0,0,6) ]
+                    ItemsControl [ ItemsSource = $Capabilities, ItemsPanel = @TemplateEditorListPanel, ItemTemplate = @TemplateEditorCapabilityRow, Margin = (0,0,0,16) ]
+
+                    // Placement.
+                    TextBlock [ Text = "Placement", Style = @UiLabel, Foreground = @Fg1, Margin = (0,0,0,6) ]
+                    StackPanel [ Orientation = Horizontal, Margin = (0,0,0,8) ] {
+                        StackPanel [ Orientation = Vertical, Margin = (0,0,16,0) ] {
+                            TextBlock [ Text = "Slots", Style = @UiCaption, Foreground = @Fg2, Margin = (0,0,0,4) ]
+                            TextBox [ UsesNativeInput = true, Text = $Slots, Width = 90 ]
+                        }
+                        StackPanel [ Orientation = Vertical, Margin = (0,0,16,0) ] {
+                            TextBlock [ Text = "CPU (optional)", Style = @UiCaption, Foreground = @Fg2, Margin = (0,0,0,4) ]
+                            TextBox [ UsesNativeInput = true, Text = $Cpu, Placeholder = "e.g. 500m", Width = 140 ]
+                        }
+                        StackPanel [ Orientation = Vertical ] {
+                            TextBlock [ Text = "Memory (optional)", Style = @UiCaption, Foreground = @Fg2, Margin = (0,0,0,4) ]
+                            TextBox [ UsesNativeInput = true, Text = $Memory, Placeholder = "e.g. 512Mi", Width = 140 ]
+                        }
+                    }
+                    StackPanel [ Orientation = Horizontal, Margin = (0,0,0,16) ] {
+                        Checkbox [ IsChecked = $Singleton, VerticalAlignment = Center, Margin = (0,0,8,0) ]
+                        TextBlock [ Text = "Singleton (at most one instance per target)", Foreground = @Fg0, VerticalAlignment = Center ]
+                    }
+
+                    // Governance.
+                    TextBlock [ Text = "Governance tier", Style = @UiCaption, Foreground = @Fg2, Margin = (0,0,0,4) ]
+                    ComboBox [ ItemsSource = $Tiers, SelectedItem = $SelectedTier, Width = 280 ]
+                }
+            }
+        }
+    }
+
+    // One editable payload component. The cell's DataContext is the EditableComponentRowViewModel.
+    DataTemplate x:key="TemplateEditorComponentRow" [ DataType = EditableComponentRowViewModel ] {
+        Border [ Fill = @Bg1, Stroke = Pen [ Brush = @Border ], Padding = (12,10,12,10), Margin = (0,0,0,8) ] {
+            DockPanel {
+                Button [ DockPanel.Dock = Right, Variant = Ghost, Command = $RemoveCommand, VerticalAlignment = Top ] {
+                    TextBlock [ Text = "Remove" ]
+                }
+                StackPanel [ Orientation = Vertical ] {
+                    StackPanel [ Orientation = Horizontal, Margin = (0,0,0,8) ] {
+                        StackPanel [ Orientation = Vertical, Margin = (0,0,16,0) ] {
+                            TextBlock [ Text = "Name", Style = @UiCaption, Foreground = @Fg2, Margin = (0,0,0,4) ]
+                            TextBox [ UsesNativeInput = true, Text = $Name, Placeholder = "e.g. web", Width = 200 ]
+                        }
+                        StackPanel [ Orientation = Vertical ] {
+                            TextBlock [ Text = "Chart", Style = @UiCaption, Foreground = @Fg2, Margin = (0,0,0,4) ]
+                            TextBox [ UsesNativeInput = true, Text = $Chart, Placeholder = "e.g. oci://ghcr.io/acme/charts/web", Width = 320 ]
+                        }
+                    }
+                    TextBlock [ Text = "Digest (optional)", Style = @UiCaption, Foreground = @Fg2, Margin = (0,0,0,4) ]
+                    TextBox [ UsesNativeInput = true, Text = $Digest, Placeholder = "sha256:..." ]
+                }
+            }
+        }
+    }
+
+    // One editable parameter. The cell's DataContext is the EditableParameterRowViewModel.
+    DataTemplate x:key="TemplateEditorParameterRow" [ DataType = EditableParameterRowViewModel ] {
+        Border [ Fill = @Bg1, Stroke = Pen [ Brush = @Border ], Padding = (12,10,12,10), Margin = (0,0,0,8) ] {
+            DockPanel {
+                Button [ DockPanel.Dock = Right, Variant = Ghost, Command = $RemoveCommand, VerticalAlignment = Top ] {
+                    TextBlock [ Text = "Remove" ]
+                }
+                StackPanel [ Orientation = Vertical ] {
+                    StackPanel [ Orientation = Horizontal, Margin = (0,0,0,8) ] {
+                        StackPanel [ Orientation = Vertical, Margin = (0,0,16,0) ] {
+                            TextBlock [ Text = "Name", Style = @UiCaption, Foreground = @Fg2, Margin = (0,0,0,4) ]
+                            TextBox [ UsesNativeInput = true, Text = $Name, Placeholder = "e.g. replicas", Width = 180 ]
+                        }
+                        StackPanel [ Orientation = Vertical, Margin = (0,0,16,0) ] {
+                            TextBlock [ Text = "Type", Style = @UiCaption, Foreground = @Fg2, Margin = (0,0,0,4) ]
+                            ComboBox [ ItemsSource = $Types, SelectedItem = $SelectedType, Width = 180 ]
+                        }
+                        StackPanel [ Orientation = Horizontal, VerticalAlignment = Bottom ] {
+                            Checkbox [ IsChecked = $Required, VerticalAlignment = Center, Margin = (0,0,8,0) ]
+                            TextBlock [ Text = "Required", Foreground = @Fg0, VerticalAlignment = Center ]
+                        }
+                    }
+                    StackPanel [ Orientation = Horizontal ] {
+                        StackPanel [ Orientation = Vertical, Margin = (0,0,16,0) ] {
+                            TextBlock [ Text = "Default (optional)", Style = @UiCaption, Foreground = @Fg2, Margin = (0,0,0,4) ]
+                            TextBox [ UsesNativeInput = true, Text = $Default, Width = 180 ]
+                        }
+                        StackPanel [ Orientation = Vertical ] {
+                            TextBlock [ Text = "Allowed values (enum, comma separated)", Style = @UiCaption, Foreground = @Fg2, Margin = (0,0,0,4) ]
+                            TextBox [ UsesNativeInput = true, Text = $Values, Placeholder = "e.g. small, medium, large", Width = 320 ]
+                        }
+                    }
+                    TextBlock [ Text = "Help (optional)", Style = @UiCaption, Foreground = @Fg2, Margin = (0,8,0,4) ]
+                    TextBox [ UsesNativeInput = true, Text = $Help ]
+                }
+            }
+        }
+    }
+
+    // One capability toggle. The cell's DataContext is the CapabilityToggleViewModel.
+    DataTemplate x:key="TemplateEditorCapabilityRow" [ DataType = CapabilityToggleViewModel ] {
+        StackPanel [ Orientation = Horizontal, Margin = (0,0,0,6) ] {
+            Checkbox [ IsChecked = $IsOn, VerticalAlignment = Center, Margin = (0,0,8,0) ]
+            StackPanel [ Orientation = Vertical ] {
+                TextBlock [ Text = $Label, Foreground = @Fg0 ]
+                TextBlock [ Text = $Hint, Style = @UiCaption, Foreground = @Fg2 ]
             }
         }
     }
