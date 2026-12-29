@@ -1,4 +1,4 @@
-import type { GovernanceTier, TemplateCapability, TemplateDto, TemplateSourceScope } from '../../portal-types.js'
+import type { GovernanceTier, TemplateCapability, TemplateDto, TemplateSourceKind, TemplateSourceScope } from '../../portal-types.js'
 
 // Shared presentation of a template's manifest values: the human labels the library's rows and the detail page both
 // show. Static-only; no instance state.
@@ -7,6 +7,9 @@ export class TemplateLabels
     private static readonly GlobalSourceLabel = 'Global · pragmatic'
     private static readonly OrgCatalogSourceLabel = 'Org catalog'
     private static readonly ConfiguredSourceLabel = 'Configured source'
+    private static readonly PredefinedSourceLabel = 'Predefined'
+    private static readonly OciKindLabel = 'OCI registry'
+    private static readonly DockerHubKindLabel = 'Docker Hub (images)'
     private static readonly AutonomousTierLabel = 'Autonomous'
     private static readonly SupervisedTierLabel = 'Supervised'
     private static readonly SingleComponentLabel = 'Single'
@@ -24,9 +27,17 @@ export class TemplateLabels
                 return TemplateLabels.GlobalSourceLabel
             case 'org-catalog':
                 return TemplateLabels.OrgCatalogSourceLabel
+            case 'predefined':
+                return configuredName !== undefined && configuredName.length > 0 ? configuredName : TemplateLabels.PredefinedSourceLabel
             default:
                 return configuredName !== undefined && configuredName.length > 0 ? configuredName : TemplateLabels.ConfiguredSourceLabel
         }
+    }
+
+    // The kind of a source: an OCI template registry, or the Docker Hub image catalog.
+    public static SourceKindLabel(kind: TemplateSourceKind): string
+    {
+        return kind === 'docker-hub' ? TemplateLabels.DockerHubKindLabel : TemplateLabels.OciKindLabel
     }
 
     public static TierLabel(tier: GovernanceTier): string

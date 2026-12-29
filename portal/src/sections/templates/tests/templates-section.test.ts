@@ -40,6 +40,7 @@ function builtInSources(): TemplateSourceDto[]
     return [
         { id: 'pragmatic', displayName: 'Pragmatic', kind: 'oci', endpoint: 'oci://ghcr.io/pragmatic/templates', enabled: true, scope: 'global', builtIn: true, templateCount: 1 },
         { id: 'org-catalog', displayName: 'Org catalog', kind: 'oci', endpoint: 'local', enabled: true, scope: 'org-catalog', builtIn: true, templateCount: 1 },
+        { id: 'docker-hub', displayName: 'Docker Hub', kind: 'docker-hub', endpoint: 'docker.io', enabled: true, scope: 'predefined', builtIn: true, templateCount: 0 },
     ]
 }
 
@@ -194,6 +195,13 @@ describe('Templates section', () =>
         assert.equal(editor.Parameters.Count, 0)
         // Every capability starts off.
         assert.deepEqual(editor.Capabilities.ToArray().map(c => c.IsOn), [false, false, false, false, false])
+        // The component Source combobox lists the enabled sources (not the org catalog) plus a Custom option.
+        const sourceIds = editor.Components.ToArray()[0].Sources.ToArray().map(o => o.Value.Id)
+        assert.ok(sourceIds.includes('pragmatic'))
+        assert.ok(sourceIds.includes('docker-hub'))
+        assert.ok(sourceIds.includes('acme-registry'))
+        assert.equal(sourceIds.includes('org-catalog'), false)
+        assert.ok(editor.Components.ToArray()[0].Sources.ToArray().some(o => o.Value.IsCustom))
     })
 
     it('the editor publishes a new multi-component template with parameters, capabilities and placement', async () =>
@@ -206,12 +214,16 @@ describe('Templates section', () =>
         editor.Description = 'An app and its database.'
         const first = editor.Components.ToArray()[0]
         first.Name = 'web'
-        first.Chart = 'oci://ghcr.io/acme/charts/web'
+        // Custom source: the reference passes through as a full chart reference.
+        first.SelectedSource = first.Sources.ToArray().find(o => o.Value.IsCustom)!
+        first.Reference = 'oci://ghcr.io/acme/charts/web'
         first.Digest = 'sha256:web'
         editor.AddComponentCommand.Execute()
         const second = editor.Components.ToArray()[1]
         second.Name = 'db'
-        second.Chart = 'oci://ghcr.io/acme/charts/db'
+        // Docker Hub source: the endpoint prefixes the image reference.
+        second.SelectedSource = second.Sources.ToArray().find(o => o.Value.Id === 'docker-hub')!
+        second.Reference = 'library/postgres:16'
         editor.AddParameterCommand.Execute()
         const param = editor.Parameters.ToArray()[0]
         param.Name = 'size'
@@ -230,7 +242,7 @@ describe('Templates section', () =>
         assert.ok(published !== undefined)
         assert.deepEqual(published.payload.components.map(c => [c.name, c.chart, c.digest]), [
             ['web', 'oci://ghcr.io/acme/charts/web', 'sha256:web'],
-            ['db', 'oci://ghcr.io/acme/charts/db', undefined],
+            ['db', 'docker.io/library/postgres:16', undefined],
         ])
         assert.deepEqual(published.parameters, [{ name: 'size', type: 'enum', required: true, values: ['small', 'large'] }])
         assert.deepEqual(published.capabilities, ['ingress', 'persistence'])
@@ -245,7 +257,7 @@ describe('Templates section', () =>
     {
         const fx = new TemplatesFixture()
         const editor = await fx.NewEditor()
-        // No id, version, display name or component chart yet.
+        // No id, version, display name or component reference yet.
         editor.SaveCommand.Execute()
         await Tick.Settle()
         assert.notEqual(editor.CommandErrorText, '')
@@ -256,7 +268,8 @@ describe('Templates section', () =>
         editor.Version = '1'
         const component = editor.Components.ToArray()[0]
         component.Name = 'x'
-        component.Chart = 'oci://ghcr.io/acme/charts/x'
+        component.SelectedSource = component.Sources.ToArray().find(o => o.Value.IsCustom)!
+        component.Reference = 'oci://ghcr.io/acme/charts/x'
         editor.AddParameterCommand.Execute()
         const param = editor.Parameters.ToArray()[0]
         param.Name = 'mode'
@@ -274,7 +287,10 @@ describe('Templates section', () =>
         assert.equal(editor.IsEdit, true)
         assert.equal(editor.IsIdEditable, false)
         assert.equal(editor.Id, 'acme-web')
-        assert.equal(editor.Components.ToArray()[0].Chart, 'oci://ghcr.io/acme/charts/web')
+        // No configured source endpoint prefixes this chart, so it prefills as a Custom full reference.
+        const component = editor.Components.ToArray()[0]
+        assert.equal(component.SelectedSource.Value.IsCustom, true)
+        assert.equal(component.Reference, 'oci://ghcr.io/acme/charts/web')
         assert.deepEqual(editor.Capabilities.ToArray().filter(c => c.IsOn).map(c => c.Capability), ['ingress'])
         editor.DisplayName = 'Acme Web 2'
         editor.Version = '1.1.0'
@@ -284,6 +300,8 @@ describe('Templates section', () =>
         const published = fx.Api.Templates.find(t => t.id === 'acme-web')
         assert.equal(published?.displayName, 'Acme Web 2')
         assert.equal(published?.version, '1.1.0')
+        // The chart is preserved through the Custom passthrough.
+        assert.equal(published?.payload.components[0].chart, 'oci://ghcr.io/acme/charts/web')
     })
 
     it('a read-only global template offers no Edit', async () =>
@@ -303,10 +321,15 @@ describe('Templates section', () =>
         assert.deepEqual(rows.map(r => [r.Id, r.ShowsActions]), [
             ['pragmatic', false],
             ['org-catalog', false],
+            ['docker-hub', false],
             ['acme-registry', true],
         ])
         // The credential is shown by reference name only.
         assert.equal(rows.find(r => r.Id === 'acme-registry')?.CredentialLabel, 'acme-pull')
+        // The predefined Docker Hub source is an image catalog, not a template registry.
+        const dockerHub = rows.find(r => r.Id === 'docker-hub')
+        assert.equal(dockerHub?.KindLabel, 'Docker Hub (images)')
+        assert.equal(dockerHub?.TemplateCountLabel, 'Image catalog')
     })
 
     it('a configured source can be disabled and removed', async () =>

@@ -10,32 +10,56 @@ import type {
     TemplateComponentDto,
     TemplateParameterDto,
     TemplateParameterKind,
+    TemplateSourceDto,
 } from '../../portal-types.js'
 import type { TemplatesSectionService } from './templates-section-service.js'
 
-// One editable payload component in the editor: its name, the chart it installs, and an optional digest to pin it.
+// One choice in a component's Source combobox: a real source (its endpoint composes the chart reference) or the
+// Custom option (the operator types a full reference that is used as-is).
+export interface ComponentSourceOption
+{
+    Id: string
+    Label: string
+    Endpoint: string
+    IsCustom: boolean
+    Placeholder: string
+}
+
+// One editable payload component in the editor: its name, the Source it comes from (a combobox), the image/chart
+// reference within that source, and an optional digest to pin it. The published chart is composed from the chosen
+// source's endpoint and the reference; the Custom option passes the reference through as a full chart reference.
 // Remove drops the row from the editor's component list (an editor always keeps at least one, enforced on save).
 export class EditableComponentRowViewModel extends Observable
 {
     private static readonly NameProperty = 'Name'
-    private static readonly ChartProperty = 'Chart'
+    private static readonly SelectedSourceProperty = 'SelectedSource'
+    private static readonly ReferenceProperty = 'Reference'
+    private static readonly ReferencePlaceholderProperty = 'ReferencePlaceholder'
     private static readonly DigestProperty = 'Digest'
     private static readonly NoText = ''
+    private static readonly PathSeparator = '/'
 
     private readonly removeCommand: RelayCommand
+    private readonly sources = new ObservableCollection<OptionViewModel<ComponentSourceOption>>()
     private name = EditableComponentRowViewModel.NoText
-    private chart = EditableComponentRowViewModel.NoText
+    private selectedSource: OptionViewModel<ComponentSourceOption>
+    private reference = EditableComponentRowViewModel.NoText
     private digest = EditableComponentRowViewModel.NoText
 
-    public constructor(remove: (row: EditableComponentRowViewModel) => void, initial?: TemplateComponentDto)
+    public constructor(remove: (row: EditableComponentRowViewModel) => void, options: readonly ComponentSourceOption[], initial?: TemplateComponentDto)
     {
         super()
         this.removeCommand = new RelayCommand(() => remove(this))
+        for (const option of options)
+        {
+            this.sources.Add(new OptionViewModel(option, option.Label))
+        }
+        this.selectedSource = this.sources.ToArray()[0]
         if (initial !== undefined)
         {
             this.name = initial.name
-            this.chart = initial.chart
             this.digest = initial.digest ?? EditableComponentRowViewModel.NoText
+            this.Decompose(initial.chart)
         }
     }
 
@@ -51,16 +75,40 @@ export class EditableComponentRowViewModel extends Observable
         this.RaisePropertyChanged(EditableComponentRowViewModel.NameProperty, old, value)
     }
 
-    public get Chart(): string
+    public get Sources(): ObservableCollection<OptionViewModel<ComponentSourceOption>>
     {
-        return this.chart
+        return this.sources
     }
 
-    public set Chart(value: string)
+    public get SelectedSource(): OptionViewModel<ComponentSourceOption>
     {
-        const old = this.chart
-        this.chart = value
-        this.RaisePropertyChanged(EditableComponentRowViewModel.ChartProperty, old, value)
+        return this.selectedSource
+    }
+
+    public set SelectedSource(value: OptionViewModel<ComponentSourceOption>)
+    {
+        const old = this.selectedSource
+        this.selectedSource = value
+        this.RaisePropertyChanged(EditableComponentRowViewModel.SelectedSourceProperty, old, value)
+        this.RaisePropertyChanged(EditableComponentRowViewModel.ReferencePlaceholderProperty, undefined, this.ReferencePlaceholder)
+    }
+
+    public get Reference(): string
+    {
+        return this.reference
+    }
+
+    public set Reference(value: string)
+    {
+        const old = this.reference
+        this.reference = value
+        this.RaisePropertyChanged(EditableComponentRowViewModel.ReferenceProperty, old, value)
+    }
+
+    // A hint that follows the chosen source (a Docker Hub image vs an OCI chart path vs a full custom reference).
+    public get ReferencePlaceholder(): string
+    {
+        return this.selectedSource?.Value.Placeholder ?? EditableComponentRowViewModel.NoText
     }
 
     public get Digest(): string
@@ -82,14 +130,54 @@ export class EditableComponentRowViewModel extends Observable
 
     public get IsComplete(): boolean
     {
-        return this.name.trim().length > 0 && this.chart.trim().length > 0
+        return this.name.trim().length > 0 && this.reference.trim().length > 0
     }
 
-    // The component this row publishes (digest only when the operator pinned one).
+    // The component this row publishes: the chart composed from the source + reference, digest only when pinned.
     public ToDto(): TemplateComponentDto
     {
         const digest = this.digest.trim()
-        return { name: this.name.trim(), chart: this.chart.trim(), ...(digest.length > 0 ? { digest } : {}) }
+        return { name: this.name.trim(), chart: this.Compose(), ...(digest.length > 0 ? { digest } : {}) }
+    }
+
+    // The full chart reference: the Custom option passes the reference through; a real source prefixes its endpoint.
+    private Compose(): string
+    {
+        const reference = this.reference.trim()
+        const option = this.selectedSource?.Value
+        if (option === undefined || option.IsCustom || option.Endpoint.length === 0)
+        {
+            return reference
+        }
+        const endpoint = option.Endpoint.replace(/\/+$/, '')
+        const within = reference.replace(/^\/+/, '')
+        return within.length > 0 ? endpoint + EditableComponentRowViewModel.PathSeparator + within : endpoint
+    }
+
+    // Prefills the Source + reference from an existing chart: the source whose endpoint prefixes the chart, else Custom.
+    private Decompose(chart: string): void
+    {
+        const options = this.sources.ToArray()
+        const match = options.find(option => !option.Value.IsCustom && option.Value.Endpoint.length > 0 && this.Under(chart, option.Value.Endpoint))
+        if (match !== undefined)
+        {
+            this.selectedSource = match
+            const endpoint = match.Value.Endpoint.replace(/\/+$/, '')
+            this.reference = chart === endpoint ? EditableComponentRowViewModel.NoText : chart.slice(endpoint.length).replace(/^\/+/, '')
+            return
+        }
+        const custom = options.find(option => option.Value.IsCustom)
+        if (custom !== undefined)
+        {
+            this.selectedSource = custom
+        }
+        this.reference = chart
+    }
+
+    private Under(chart: string, endpoint: string): boolean
+    {
+        const trimmed = endpoint.replace(/\/+$/, '')
+        return chart === trimmed || chart.startsWith(trimmed + EditableComponentRowViewModel.PathSeparator)
     }
 }
 
@@ -318,7 +406,13 @@ export class TemplateEditorPageViewModel extends PortalPageViewModel
     private static readonly VersionRequiredMessage = 'Give the template a version.'
     private static readonly DisplayNameRequiredMessage = 'Give the template a display name.'
     private static readonly ComponentRequiredMessage = 'Add at least one payload component.'
-    private static readonly ComponentIncompleteMessage = 'Every component needs a name and a chart.'
+    private static readonly ComponentIncompleteMessage = 'Every component needs a name and an image/chart reference.'
+    private static readonly OrgCatalogSourceId = 'org-catalog'
+    private static readonly DockerHubKind = 'docker-hub'
+    private static readonly CustomSourceLabel = 'Custom (full reference)'
+    private static readonly CustomPlaceholder = 'e.g. oci://ghcr.io/acme/charts/web or docker.io/library/nginx'
+    private static readonly DockerHubPlaceholder = 'e.g. library/nginx:latest'
+    private static readonly OciPlaceholder = 'e.g. charts/web'
     private static readonly ParameterNameMessage = 'Every parameter needs a name.'
     private static readonly EnumValuesMessage = 'An enum parameter needs at least one allowed value.'
     private static readonly SlotsMessage = 'Slots must be a whole number of 0 or more.'
@@ -334,6 +428,7 @@ export class TemplateEditorPageViewModel extends PortalPageViewModel
     private readonly removeComponent: (row: EditableComponentRowViewModel) => void
     private readonly removeParameter: (row: EditableParameterRowViewModel) => void
     private readonly editId: string | undefined
+    private componentSourceOptions: readonly ComponentSourceOption[]
     private id = TemplateEditorPageViewModel.NoText
     private version = TemplateEditorPageViewModel.NoText
     private displayName = TemplateEditorPageViewModel.NoText
@@ -348,6 +443,7 @@ export class TemplateEditorPageViewModel extends PortalPageViewModel
     {
         super(session)
         this.editId = editId
+        this.componentSourceOptions = [TemplateEditorPageViewModel.CustomOption()]
         this.removeComponent = (row): void => { this.components.Remove(row) }
         this.removeParameter = (row): void => { this.parameters.Remove(row) }
         const supervised = new OptionViewModel(TemplateEditorPageViewModel.SupervisedTier, TemplateEditorPageViewModel.SupervisedLabel)
@@ -359,10 +455,6 @@ export class TemplateEditorPageViewModel extends PortalPageViewModel
         this.addParameterCommand = new RelayCommand(() => this.AddParameter())
         this.saveCommand = this.MutatingCommand(() => this.Save())
         this.cancelCommand = new RelayCommand(() => this.section.Back())
-        if (editId === undefined)
-        {
-            this.AddComponent()
-        }
     }
 
     public get IsEdit(): boolean
@@ -535,15 +627,22 @@ export class TemplateEditorPageViewModel extends PortalPageViewModel
 
     protected override async LoadCore(): Promise<boolean>
     {
-        if (this.editId === undefined)
-        {
-            return true
-        }
         const generation = this.LoadGeneration
-        const template = await this.Session.Client.GetTemplate(this.editId)
+        const sources = await this.Session.Client.ListTemplateSources()
+        const template = this.editId !== undefined ? await this.Session.Client.GetTemplate(this.editId) : undefined
         if (generation !== this.LoadGeneration)
         {
             return false
+        }
+        this.componentSourceOptions = this.BuildComponentSourceOptions(sources)
+        if (template === undefined)
+        {
+            // New template: start with one empty component (keeping any the operator already added on a reload).
+            if (this.components.Count === 0)
+            {
+                this.AddComponent()
+            }
+            return true
         }
         this.id = template.id
         this.version = template.version
@@ -557,7 +656,7 @@ export class TemplateEditorPageViewModel extends PortalPageViewModel
         this.components.Clear()
         for (const component of template.payload.components)
         {
-            this.components.Add(new EditableComponentRowViewModel(this.removeComponent, component))
+            this.components.Add(new EditableComponentRowViewModel(this.removeComponent, this.componentSourceOptions, component))
         }
         if (this.components.Count === 0)
         {
@@ -577,6 +676,28 @@ export class TemplateEditorPageViewModel extends PortalPageViewModel
         return true
     }
 
+    // The component Source combobox options: each enabled source (except the org catalog, which is the publish
+    // destination, not a payload source), prefixing the reference with its endpoint, plus a Custom full-reference option.
+    private BuildComponentSourceOptions(sources: readonly TemplateSourceDto[]): readonly ComponentSourceOption[]
+    {
+        const real = sources
+            .filter(source => source.enabled && source.id !== TemplateEditorPageViewModel.OrgCatalogSourceId)
+            .map(source => (
+            {
+                Id: source.id,
+                Label: source.displayName,
+                Endpoint: source.endpoint,
+                IsCustom: false,
+                Placeholder: source.kind === TemplateEditorPageViewModel.DockerHubKind ? TemplateEditorPageViewModel.DockerHubPlaceholder : TemplateEditorPageViewModel.OciPlaceholder,
+            }))
+        return [...real, TemplateEditorPageViewModel.CustomOption()]
+    }
+
+    private static CustomOption(): ComponentSourceOption
+    {
+        return { Id: '', Label: TemplateEditorPageViewModel.CustomSourceLabel, Endpoint: '', IsCustom: true, Placeholder: TemplateEditorPageViewModel.CustomPlaceholder }
+    }
+
     private BuildCapabilities(): void
     {
         this.capabilities.Add(new CapabilityToggleViewModel('identity', 'Identity', 'A realm and sign-in for the instance.'))
@@ -588,7 +709,7 @@ export class TemplateEditorPageViewModel extends PortalPageViewModel
 
     private AddComponent(): void
     {
-        this.components.Add(new EditableComponentRowViewModel(this.removeComponent))
+        this.components.Add(new EditableComponentRowViewModel(this.removeComponent, this.componentSourceOptions))
     }
 
     private AddParameter(): void
