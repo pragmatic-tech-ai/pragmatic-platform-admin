@@ -5,7 +5,6 @@ import { PortalDates } from '../../portal-dates.js'
 import { PortalPageViewModel } from '../../shell/portal-page-view-model.js'
 import type { PortalSessionService } from '../../shell/portal-session-service.js'
 import type { TemplateDto } from '../../portal-types.js'
-import { NewTemplateDialogViewModel } from './new-template-dialog-view-model.js'
 import { TemplateLabels } from './template-labels.js'
 import type { TemplatesSectionService } from './templates-section-service.js'
 
@@ -95,7 +94,6 @@ export class TemplateRowViewModel extends Observable
 // the template's detail or deletes it (confirm by name).
 export class TemplatesPageViewModel extends PortalPageViewModel
 {
-    private static readonly NewTitle = 'New template'
     private static readonly DeleteTitle = 'Delete template'
     private static readonly AllSourcesValue = ''
     private static readonly AllSourcesLabel = 'All sources'
@@ -298,9 +296,10 @@ export class TemplatesPageViewModel extends PortalPageViewModel
         })
     }
 
+    // Opens the editor to author a new template (the MutatingCommand greys this for a read-only operator).
     private New(): Promise<void>
     {
-        return this.OpenCreate(this.section.Dialogs, dialogs => new NewTemplateDialogViewModel(this.Session, dialogs),
-            TemplatesPageViewModel.NewTitle, () => this.Refresh())
+        this.section.OpenNewTemplate()
+        return Promise.resolve()
     }
 }
