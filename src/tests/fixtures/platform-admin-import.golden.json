@@ -207,7 +207,9 @@
     "control_plane_intents": {},
     "service_account_issuers": {},
     "entitlements": {},
-    "tenant_entitlements": {}
+    "tenant_entitlements": {},
+    "hive_templates": {},
+    "template_sources": {}
   },
   "audit": [
     {

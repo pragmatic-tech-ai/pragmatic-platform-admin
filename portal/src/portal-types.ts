@@ -508,3 +508,101 @@ export type GroupApprovalDto = {
     ticketExpiresAt?: string
     link?: string
 }
+
+// --- Hive template library (templatized hives) ---
+
+/** Where a template or source sits: the shipped global source, the org's local catalog, or an admin-configured source. */
+export type TemplateSourceScope = 'global' | 'org-catalog' | 'configured'
+
+/** A template's default governance tier (folded with the target's object tags when an instance is deployed). */
+export type GovernanceTier = 'autonomous' | 'supervised'
+
+/** The type of a template parameter an instance fills. */
+export type TemplateParameterKind = 'string' | 'number' | 'boolean' | 'enum'
+
+/** One component of a template's payload (a chart, pinned by digest). A multi-component template has several. */
+export interface TemplateComponentDto
+{
+    name: string
+    chart: string
+    digest?: string
+}
+
+/** One typed parameter an instance fills at deploy time. */
+export interface TemplateParameterDto
+{
+    name: string
+    type: TemplateParameterKind
+    required: boolean
+    default?: string
+    values?: string[]
+    help?: string
+}
+
+/** A template's placement needs. */
+export interface TemplatePlacementDto
+{
+    slots: number
+    cpu?: string
+    memory?: string
+    singleton: boolean
+}
+
+/** A template as the catalog answers it: its manifest plus which source it came from and whether it is editable. */
+export interface TemplateDto
+{
+    id: string
+    version: string
+    displayName: string
+    description?: string
+    payload: { kind: 'helm'; components: TemplateComponentDto[] }
+    parameters: TemplateParameterDto[]
+    placement: TemplatePlacementDto
+    capabilities: TemplateCapability[]
+    governance: { defaultTier: GovernanceTier }
+    updatedAt: string
+    sourceId: string
+    scope: TemplateSourceScope
+    readOnly: boolean
+}
+
+/** A platform capability a template opts into. */
+export type TemplateCapability = 'identity' | 'ingress' | 'graph' | 'persistence' | 'egress'
+
+/** A template source as the catalog answers it. */
+export interface TemplateSourceDto
+{
+    id: string
+    displayName: string
+    kind: 'oci'
+    endpoint: string
+    credentialRef?: string
+    enabled: boolean
+    scope: TemplateSourceScope
+    builtIn: boolean
+    templateCount: number
+}
+
+/** The body of a publish-template request (POST /api/templates). */
+export interface PublishTemplateInput
+{
+    id: string
+    version: string
+    displayName: string
+    description?: string
+    payload: { kind: 'helm'; components: TemplateComponentDto[] }
+    parameters: TemplateParameterDto[]
+    placement: TemplatePlacementDto
+    capabilities: TemplateCapability[]
+    governance: { defaultTier: GovernanceTier }
+}
+
+/** The body of an add-source request (POST /api/template-sources). */
+export interface AddTemplateSourceInput
+{
+    id: string
+    displayName: string
+    endpoint: string
+    credentialRef?: string
+    enabled?: boolean
+}

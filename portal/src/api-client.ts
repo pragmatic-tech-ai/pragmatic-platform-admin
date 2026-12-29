@@ -1,7 +1,7 @@
 import { ApiError, AppSessionClient, type FetchFunction } from '@pragmatic-tech-ai/pragmatic-app-shell'
 import { BrowserEventSockets, type IEventSocket, type IEventSocketFactory } from './shell/event-sockets.js'
 import { PlatformShell } from './shell/platform-shell.js'
-import type { HostDto, HostCodeDto, StaffOperatorDto, ClientDto, CreatedTenantDto, EnvironmentDto, HiveDto, FleetHiveDto, ManifestDto, OperatorSummaryDto, GatingDto, SelectionDto, HiveRolloutDto, TenantDto, GraphDto, GraphLoadedDto, PromotionResultDto, ProvisionInputDto, ProvisionResultDto, PolicyDto, ActivityDto, ObservationDto, LedgerDto, HiveBootstrapDto, RolloutRegistrationDto, AgentInstallStatusDto, HiveDeleteOutcomeDto, OwnerPasswordResetDto, HiveConsoleSpecDto, ConsoleInstallStatusDto, ConsoleRemovalDto, InHiveOwnerPasswordDto, ReleaseRefreshDto, TenantEmailDomainsDto, ProvisionRollbackDto, IntentDto, AutomationActionDto, AutomationActionsDto, AutomationPolicyDto, ApprovalDto, ApprovalsDto, GroupApprovalDto, GroupApprovalsDto } from './portal-types.js'
+import type { HostDto, HostCodeDto, StaffOperatorDto, ClientDto, CreatedTenantDto, EnvironmentDto, HiveDto, FleetHiveDto, ManifestDto, OperatorSummaryDto, GatingDto, SelectionDto, HiveRolloutDto, TenantDto, GraphDto, GraphLoadedDto, PromotionResultDto, ProvisionInputDto, ProvisionResultDto, PolicyDto, ActivityDto, ObservationDto, LedgerDto, HiveBootstrapDto, RolloutRegistrationDto, AgentInstallStatusDto, HiveDeleteOutcomeDto, OwnerPasswordResetDto, HiveConsoleSpecDto, ConsoleInstallStatusDto, ConsoleRemovalDto, InHiveOwnerPasswordDto, ReleaseRefreshDto, TenantEmailDomainsDto, ProvisionRollbackDto, IntentDto, AutomationActionDto, AutomationActionsDto, AutomationPolicyDto, ApprovalDto, ApprovalsDto, GroupApprovalDto, GroupApprovalsDto, TemplateDto, TemplateSourceDto, PublishTemplateInput, AddTemplateSourceInput } from './portal-types.js'
 
 // The shell's error type: thrown for every non-2xx control-plane answer, its message the server's error text, its
 // Code the server's machine-readable code and its Body the whole error reply (a provision's rollback).
@@ -72,6 +72,10 @@ export class ControlPlaneClient extends AppSessionClient
     private static readonly ClientsRoute = '/api/clients'
     private static readonly TenantsRoute = '/api/tenants'
     private static readonly HivesRoute = '/api/hives'
+    private static readonly TemplatesRoute = '/api/templates'
+    private static readonly TemplateSourcesRoute = '/api/template-sources'
+    private static readonly EnabledSegment = 'enabled'
+    private static readonly EnabledKey = 'enabled'
     private static readonly ProvisionRoute = '/api/provision'
     private static readonly FleetRoute = '/api/fleet'
     private static readonly ManifestsRoute = '/api/manifests'
@@ -249,6 +253,49 @@ export class ControlPlaneClient extends AppSessionClient
     public async ListManifests(): Promise<ManifestDto[]>
     {
         return await this.Get<ManifestDto[]>(ControlPlaneClient.ManifestsRoute)
+    }
+
+    // --- Hive template library (templatized hives) ---
+
+    public async ListTemplates(): Promise<TemplateDto[]>
+    {
+        return await this.Get<TemplateDto[]>(ControlPlaneClient.TemplatesRoute)
+    }
+
+    public async GetTemplate(id: string): Promise<TemplateDto>
+    {
+        return await this.Get<TemplateDto>(this.ItemRoute(ControlPlaneClient.TemplatesRoute, id))
+    }
+
+    public async PublishTemplate(input: PublishTemplateInput): Promise<TemplateDto>
+    {
+        return await this.Post<TemplateDto>(ControlPlaneClient.TemplatesRoute, input)
+    }
+
+    public async DeleteTemplate(id: string): Promise<void>
+    {
+        await this.Delete<unknown>(this.ItemRoute(ControlPlaneClient.TemplatesRoute, id))
+    }
+
+    public async ListTemplateSources(): Promise<TemplateSourceDto[]>
+    {
+        return await this.Get<TemplateSourceDto[]>(ControlPlaneClient.TemplateSourcesRoute)
+    }
+
+    public async AddTemplateSource(input: AddTemplateSourceInput): Promise<TemplateSourceDto>
+    {
+        return await this.Post<TemplateSourceDto>(ControlPlaneClient.TemplateSourcesRoute, input)
+    }
+
+    public async RemoveTemplateSource(id: string): Promise<void>
+    {
+        await this.Delete<unknown>(this.ItemRoute(ControlPlaneClient.TemplateSourcesRoute, id))
+    }
+
+    public async SetTemplateSourceEnabled(id: string, enabled: boolean): Promise<TemplateSourceDto>
+    {
+        const route = this.ItemRoute(ControlPlaneClient.TemplateSourcesRoute, id) + ControlPlaneClient.PathSeparator + ControlPlaneClient.EnabledSegment
+        return await this.Post<TemplateSourceDto>(route, { [ControlPlaneClient.EnabledKey]: enabled })
     }
 
     public async ListOperators(): Promise<OperatorSummaryDto[]>
