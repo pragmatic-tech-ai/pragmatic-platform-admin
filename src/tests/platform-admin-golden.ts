@@ -70,6 +70,10 @@ export class PlatformAdminGolden
      *  version-driven content digest moved): no settings changed.
      *  Re-pinned at 0.1.66 for the version bump alone (the multi-component template editor in the Hive Templates
      *  library — a portal-only change, no control-plane routes or descriptor settings; the descriptor ToJson is
-     *  version-only, so only the version-driven content digest moved): no settings changed. */
-    public static readonly Digest = 'sha256:ddcc6dbde6ad27b25be0999f972e4006501062f6b4c1b2be259feb4e0982b7e7'
+     *  version-only, so only the version-driven content digest moved): no settings changed.
+     *  Re-pinned at 0.1.67 for the version bump alone (the Docker Hub predefined source + the editor's component
+     *  source picker — a computed built-in source plus a portal-only editor change, no control-plane routes or
+     *  descriptor settings; the descriptor ToJson is version-only, so only the version-driven content digest
+     *  moved): no settings changed. */
+    public static readonly Digest = 'sha256:eacb3e8831f96a7dcea988b6140d873698f6646971bf516ef67840bafbd733e7'
 }
