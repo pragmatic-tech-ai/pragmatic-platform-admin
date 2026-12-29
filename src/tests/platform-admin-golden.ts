@@ -67,6 +67,9 @@ export class PlatformAdminGolden
      *  change, so the descriptor ToJson (and its content digest) moved.
      *  Re-pinned at 0.1.65 for the version bump alone (the Hive Templates Library: new internal catalog/source routes and
      *  a DB-backed library option, no descriptor settings; the descriptor ToJson is version-only, so only the
-     *  version-driven content digest moved): no settings changed. */
-    public static readonly Digest = 'sha256:cad476242aafd896f726d2da1cb8aa513cc62dc65e3033912e7766e4dced840f'
+     *  version-driven content digest moved): no settings changed.
+     *  Re-pinned at 0.1.66 for the version bump alone (the multi-component template editor in the Hive Templates
+     *  library — a portal-only change, no control-plane routes or descriptor settings; the descriptor ToJson is
+     *  version-only, so only the version-driven content digest moved): no settings changed. */
+    public static readonly Digest = 'sha256:ddcc6dbde6ad27b25be0999f972e4006501062f6b4c1b2be259feb4e0982b7e7'
 }
