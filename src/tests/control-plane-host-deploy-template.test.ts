@@ -1,0 +1,195 @@
+import { TestEntitlements } from './test-entitlements.js'
+import { strict as assert } from 'node:assert'
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs'
+import { request } from 'node:http'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, it } from 'node:test'
+import { ObjectTag, ObjectKind, ObjectImpact, AutomationCeiling } from '@pragmatic-tech-ai/pragmatic-app-host'
+import { HiveLevel } from '@pragmatic-tech-ai/pragmatic-hive-protocol'
+import { FakeHiveAgent } from '@pragmatic-tech-ai/pragmatic-hive-protocol/testing'
+import { HiveLevel as CustomerHiveLevel } from '@pragmatic-tech-ai/pragmatic-customer-api-contract'
+import { FakeProvisioning } from './fake-provisioning.js'
+import { RolloutFixture } from './rollout-fixture.js'
+import { HostSessions } from './host-sessions.js'
+import { ControlPlaneHost } from '../control-plane-host.js'
+import { HiveTemplateLibrary, HiveTemplateCatalog, TemplateSourceRegistry, GovernanceTier, TemplatePayloadKind, TemplateParameterType, TemplateCapability, type HiveTemplateRecord, type TemplateSourceRecord } from '../hive-template-library.js'
+import { MemoryRecordMap, type IEnvironmentService, type IGraphService } from '../tenant-plane/index.js'
+import { OperatorRole, type IOperatorIdentity, type OperatorPrincipal, type OperatorSummary } from '../operator-identity.js'
+import { HiveChannelWorld } from '../hive-channel/tests/hive-channel-world.js'
+import { OperatorIntentRoutes } from '../intents/operator-intent-routes.js'
+import { RolloutIntents } from '../intents/rollout-intents.js'
+import { PlatformHiveOrchestratorFactory } from '../platform-hive-orchestrator-factory.js'
+
+type Reply = { status: number; body: string }
+
+/** A minimal operator identity: every request runs as one operator.full human session (ceilings do not gate a human). */
+class Operator implements IOperatorIdentity
+{
+    public static readonly Token = 'valid-token'
+    public static readonly Email = 'op@example.com'
+
+    public static Principal(): OperatorPrincipal
+    {
+        return { email: Operator.Email, principalId: 'p1', role: OperatorRole.Full }
+    }
+
+    public async Verify(): Promise<OperatorPrincipal | null> { return null }
+    public async PrincipalOf(principalId: string): Promise<OperatorPrincipal | null> { return { email: Operator.Email, principalId, role: OperatorRole.Full } }
+    public async ListOperators(): Promise<readonly OperatorSummary[]> { return [] }
+    public async SetOperatorRole(): Promise<void> {}
+    public async ChangeOwnPassword(): Promise<boolean> { return false }
+    public async ResetOperatorPassword(): Promise<string> { return '' }
+    public async SetOperatorDisabled(): Promise<void> {}
+    public async RevokeOperatorSessions(): Promise<void> {}
+    public async CreateOperator(): Promise<void> {}
+}
+
+class Harness
+{
+    public static Send(host: ControlPlaneHost, method: string, path: string, body?: unknown): Promise<Reply>
+    {
+        const headers: Record<string, string> = { 'content-type': 'application/json', cookie: 'cp_session=' + Operator.Token }
+        const addr = host.Address()
+        return new Promise((resolve, reject) =>
+        {
+            const req = request({ host: addr.address, port: addr.port, method, path, headers }, res =>
+            {
+                const chunks: Buffer[] = []
+                res.on('data', c => chunks.push(c as Buffer))
+                res.on('end', () => resolve({ status: res.statusCode ?? 0, body: Buffer.concat(chunks).toString('utf8') }))
+            })
+            req.on('error', reject)
+            req.end(body === undefined ? undefined : JSON.stringify(body))
+        })
+    }
+}
+
+/** A minimal non-engine template an operator has published into the org catalog, tier Supervised. */
+function CustomTemplate(tier: GovernanceTier): HiveTemplateRecord
+{
+    return {
+        id: 'acme-web', version: '1.0.0', displayName: 'Acme web', description: 'a plain web app',
+        payload: { kind: TemplatePayloadKind.Helm, components: [{ name: 'web', chart: 'oci://ghcr.io/acme/charts/web' }] },
+        parameters: [{ name: 'host', type: TemplateParameterType.String, required: true, help: 'the host' }],
+        placement: { slots: 1, singleton: false },
+        capabilities: [TemplateCapability.Ingress],
+        governance: { defaultTier: tier },
+        updatedAt: '1970-01-01T00:00:00.000Z',
+    }
+}
+
+describe('ControlPlaneHost platform.hive.deploy-template (templatized hives, phase 3a)', () =>
+{
+    const EnvName = 'graph-demo'
+    const EnginePath = (hiveId: string) => `/api/hives/${hiveId}/deploy-template`
+    let host: ControlPlaneHost
+    let parent: string
+    let world: HiveChannelWorld
+    let hiveId: string
+    let library: HiveTemplateLibrary
+
+    beforeEach(async () =>
+    {
+        parent = mkdtempSync(join(tmpdir(), 'cp-deploy-template-'))
+        const root = join(parent, 'static')
+        mkdirSync(root)
+        writeFileSync(join(root, 'index.html'), '<h1>portal</h1>')
+        world = await HiveChannelWorld.Create()
+        const agent = new FakeHiveAgent(world.Channel, world.Clock, world.TrustRoot.PublicKey)
+        await agent.Enrol(await world.IssueCode(HiveChannelWorld.TenantA, CustomerHiveLevel.Enrolled), HiveChannelWorld.TenantA, HiveLevel.Enrolled)
+        hiveId = agent.Self.Id
+        // TenantA ('acme') is the disposable test tenant that owns the enrolled hive.
+        await world.Directory.SetTenantTags(HiveChannelWorld.TenantA, [ObjectTag.Temporary, ObjectTag.Teardown])
+        const factory = new PlatformHiveOrchestratorFactory(undefined, parent)
+        const deployments = await RolloutFixture.Create(parent, world.Directory, factory, new RolloutIntents(world.Publisher, world.Intents))
+        const sessions = await HostSessions.With(Operator.Token, Operator.Principal())
+        library = new HiveTemplateLibrary(new HiveTemplateCatalog(new MemoryRecordMap<HiveTemplateRecord>()), new TemplateSourceRegistry(new MemoryRecordMap<TemplateSourceRecord>()))
+        await library.Load()
+        host = new ControlPlaneHost({
+            Service: {} as IEnvironmentService, Graphs: {} as IGraphService, PortalRoot: root, Operator: new Operator(), Sessions: sessions.Sessions,
+            Directory: world.Directory, Entitlements: TestEntitlements.Gate(world.Directory), Deployments: deployments,
+            Provisioning: new FakeProvisioning(world.Directory).AsService(), Observations: RolloutFixture.Observations(parent),
+            Intents: new OperatorIntentRoutes(world.Publisher, world.Intents, deployments), Templates: library,
+        })
+        await host.Listen(0, '127.0.0.1')
+    })
+
+    afterEach(async () =>
+    {
+        await host.Close()
+        rmSync(parent, { recursive: true, force: true })
+    })
+
+    it('deploys the pragmatic-env template onto a hive by publishing a create-environment intent (env-create parity), and dedupes a repeat', async () =>
+    {
+        const r = await Harness.Send(host, 'POST', EnginePath(hiveId), { templateId: 'pragmatic-env', environment: EnvName })
+        assert.equal(r.status, 201, r.body)
+        const parsed = JSON.parse(r.body) as { hiveId: string; templateId: string; environment: string; intentId: string }
+        assert.equal(parsed.hiveId, hiveId)
+        assert.equal(parsed.templateId, 'pragmatic-env')
+        assert.equal(parsed.environment, EnvName)
+        assert.ok(parsed.intentId.length > 0, 'an intent id is returned')
+        // The hive now holds exactly one signed create-environment intent for a DEVELOPMENT environment of that name —
+        // identical to what platform.environment.create would have published.
+        const open = world.Intents.ForHive(hiveId)
+        assert.equal(open.length, 1)
+        assert.equal(open[0]?.action.Kind, 'create-environment')
+        assert.equal(open[0]?.action.Environment, EnvName)
+        assert.equal(open[0]?.action.Purpose, 'development')
+        // A repeat answers the same open intent (idempotent), publishing nothing new.
+        const again = await Harness.Send(host, 'POST', EnginePath(hiveId), { templateId: 'pragmatic-env', environment: EnvName })
+        assert.equal(again.status, 201, again.body)
+        assert.equal((JSON.parse(again.body) as { intentId: string }).intentId, parsed.intentId)
+        assert.equal(world.Intents.ForHive(hiveId).length, 1)
+    })
+
+    it('honours an explicit runtime purpose and rejects a missing or empty environment (400), publishing nothing for the bad bodies', async () =>
+    {
+        const rt = await Harness.Send(host, 'POST', EnginePath(hiveId), { templateId: 'pragmatic-env', environment: 'rt-env', purpose: 'runtime' })
+        assert.equal(rt.status, 201, rt.body)
+        assert.equal(world.Intents.ForHive(hiveId)[0]?.action.Purpose, 'runtime')
+        for (const body of [{ templateId: 'pragmatic-env' }, { templateId: 'pragmatic-env', environment: '' }])
+        {
+            assert.equal((await Harness.Send(host, 'POST', EnginePath(hiveId), body)).status, 400, JSON.stringify(body))
+        }
+        assert.equal(world.Intents.ForHive(hiveId).length, 1)
+    })
+
+    it('refuses a non-engine template (501) and publishes nothing — the placement/agent slices land that', async () =>
+    {
+        await library.PublishTemplate(CustomTemplate(GovernanceTier.Supervised))
+        const r = await Harness.Send(host, 'POST', EnginePath(hiveId), { templateId: 'acme-web', environment: EnvName })
+        assert.equal(r.status, 501, r.body)
+        assert.equal((JSON.parse(r.body) as { code: string }).code, 'template-not-deployable')
+        assert.equal(world.Intents.ForHive(hiveId).length, 0)
+    })
+
+    it('404s an unknown template, a missing templateId is 400, and an unknown hive is 404', async () =>
+    {
+        assert.equal((await Harness.Send(host, 'POST', EnginePath(hiveId), { templateId: 'ghost', environment: EnvName })).status, 404)
+        assert.equal((await Harness.Send(host, 'POST', EnginePath(hiveId), { environment: EnvName })).status, 400)
+        assert.equal((await Harness.Send(host, 'POST', EnginePath('no-such-hive'), { templateId: 'pragmatic-env', environment: EnvName })).status, 404)
+    })
+
+    it('governs the deploy by the template tier folded with the target hive tags: Supervised base + hiveMutate, Autonomous variant for an autonomous-tier template only', async () =>
+    {
+        await library.PublishTemplate(CustomTemplate(GovernanceTier.Supervised))
+        const route = host.Routes().Match('POST', EnginePath('h1')).Route
+        assert.ok(route !== undefined, 'the deploy-template route is declared')
+        // Base ceiling is the fail-closed floor; the target hive's tags fold in via hiveMutate.
+        assert.equal(route.Ceiling, AutomationCeiling.Supervised)
+        assert.deepEqual(route.TagGovernance, { Kind: ObjectKind.Hive, Param: 'id', Impact: ObjectImpact.Mutate })
+        // One Autonomous variant: it applies to an autonomous-tier template (pragmatic-env), not to a supervised-tier one
+        // (acme-web) nor to an unknown id — so only an autonomous-tier template can ever reach Autonomous, and then only
+        // when the target hive's tags also allow it (the gate folds Min).
+        const variants = route.Definition.Variants ?? []
+        assert.equal(variants.length, 1)
+        assert.equal(variants[0]?.Ceiling, AutomationCeiling.Autonomous)
+        const probe = (templateId: unknown) => ({ Params: new Map<string, string>(), Body: templateId === undefined ? {} : { templateId } })
+        assert.equal(variants[0]?.Applies(probe('pragmatic-env')), true)
+        assert.equal(variants[0]?.Applies(probe('acme-web')), false)
+        assert.equal(variants[0]?.Applies(probe('ghost')), false)
+        assert.equal(variants[0]?.Applies(probe(undefined)), false)
+    })
+})

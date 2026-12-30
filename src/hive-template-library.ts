@@ -185,6 +185,9 @@ export class HiveTemplateLibrary
 {
     /** The built-in global source: the shipped, upstream catalog (read-only). */
     public static readonly GlobalSourceId = 'pragmatic'
+    /** The first catalog entry: the pragmatic engine environment. Every environment is an instance of this template, and
+     *  `platform.hive.deploy-template` of this id is the generalised form of `platform.environment.create`. */
+    public static readonly PragmaticEnvTemplateId = 'pragmatic-env'
     /** The built-in local source: the org's own authored catalog. */
     public static readonly OrgCatalogSourceId = 'org-catalog'
     /** A predefined source: the Docker Hub public image catalog (built in, always on, not removable). */
@@ -337,7 +340,7 @@ export class HiveTemplateLibrary
     {
         return [
             {
-                id: 'pragmatic-env',
+                id: HiveTemplateLibrary.PragmaticEnvTemplateId,
                 version: '1.0.0',
                 displayName: 'Pragmatic environment',
                 description: 'A TODL + graph environment — the pragmatic engine. The first catalog entry; every environment is an instance of this template.',
@@ -349,7 +352,10 @@ export class HiveTemplateLibrary
                 ],
                 placement: { slots: 1, singleton: false },
                 capabilities: [TemplateCapability.Identity, TemplateCapability.Ingress, TemplateCapability.Graph, TemplateCapability.Persistence],
-                governance: { defaultTier: GovernanceTier.Supervised },
+                // Autonomous is the code-ceiling equivalent, not "always autonomous": the deploy's effective ceiling is this
+                // tier folded (Min) with the TARGET hive's object tags, so deploying the engine reproduces today's
+                // env-create exactly — autonomous onto a disposable hive, supervised onto an untagged/production one.
+                governance: { defaultTier: GovernanceTier.Autonomous },
                 updatedAt: '1970-01-01T00:00:00.000Z',
             },
         ]
