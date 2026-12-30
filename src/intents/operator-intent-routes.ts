@@ -1,5 +1,5 @@
 import { AutomationCeiling, HttpMethod, JsonApi, RouteAuth, type RequestContext, type RouteTable } from '@pragmatic-tech-ai/pragmatic-app-host'
-import { CreateEnvironment, CreateGraph, EnvironmentPurpose, IntentActions, ProtocolDecodeError } from '@pragmatic-tech-ai/pragmatic-hive-protocol'
+import { CreateEnvironment, CreateGraph, DeployComponent, DeployParameter, DeployTemplate, EnvironmentPurpose, IntentActions, ProtocolDecodeError } from '@pragmatic-tech-ai/pragmatic-hive-protocol'
 import { OperatorRoleClaims } from '../operator-sessions.js'
 import type { IntentOutbox } from './intent-outbox.js'
 import { IntentPublisher, IntentRefusal, IntentRefusedError } from './intent-publisher.js'
@@ -20,6 +20,23 @@ export type OperatorIntentDto = {
     supersededBy: string | null
     reissues: string | null
     publishedBy: string
+}
+
+/** One component of a deploy-template intent as the caller resolves it from the template payload (a chart, optionally
+ *  pinned by digest). Mapped to the protocol's DeployComponent, which bounds and validates each field. */
+export interface DeployComponentSpec
+{
+    name: string
+    chart: string
+    digest?: string
+}
+
+/** One resolved deploy-template parameter value (name and its string value), already validated against the template's
+ *  parameter schema by the caller. Mapped to the protocol's DeployParameter. */
+export interface DeployParameterSpec
+{
+    name: string
+    value: string
 }
 
 /** Moves a hive's release selection (PlatformDeploymentRegistry.SelectTarget: for a hive managed by pulls, its intents). */
@@ -107,6 +124,43 @@ export class OperatorIntentRoutes
         return this.publisher.ForHive(hiveId, async () =>
             this.publisher.OpenCreateGraphOf(hiveId, environment, name, description)
             ?? await this.publisher.PublishInTurn(hiveId, action, publishedBy))
+    }
+
+    /**
+     * Publishes a deploy-template intent on the hive, for the operator / automation deploy-template action: the hive's
+     * AGENT installs each component's chart (with the parameters as values) into `environment` — a deploy-template is
+     * never forwarded to the console. `components` come straight from the resolved template payload; `parameters` are the
+     * schema-validated values the caller has already resolved. Throws IntentRefusedError on refusal; the caller maps it.
+     */
+    public RequestDeployTemplate(hiveId: string, template: string, environment: string, components: readonly DeployComponentSpec[], parameters: readonly DeployParameterSpec[], publishedBy: string): Promise<IntentRecord>
+    {
+        const action = OperatorIntentRoutes.DeployTemplateAction(template, environment, components, parameters)
+        return this.publisher.ForHive(hiveId, () => this.publisher.PublishInTurn(hiveId, action, publishedBy))
+    }
+
+    /** The deploy-template action, its closed shape validated here (component names, chart refs, parameter names and
+     *  values all within the protocol's bounds) so a malformed one is refused Malformed before it is signed, never left
+     *  stuck as an intent the hive's agent cannot parse. */
+    private static DeployTemplateAction(template: string, environment: string, components: readonly DeployComponentSpec[], parameters: readonly DeployParameterSpec[]): DeployTemplate
+    {
+        const action = new DeployTemplate(
+            template,
+            environment,
+            components.map(component => new DeployComponent(component.name, component.chart, component.digest ?? null)),
+            parameters.map(parameter => new DeployParameter(parameter.name, parameter.value)))
+        try
+        {
+            IntentActions.Parse(action.ToJson(), OperatorIntentRoutes.ActionPath)
+        }
+        catch (error)
+        {
+            if (error instanceof ProtocolDecodeError)
+            {
+                throw new IntentRefusedError(IntentRefusal.Malformed)
+            }
+            throw error
+        }
+        return action
     }
 
     /** The create-graph action, its own closed shape validated here (name a label, description within length) so a

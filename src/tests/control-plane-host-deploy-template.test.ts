@@ -79,6 +79,28 @@ function CustomTemplate(tier: GovernanceTier): HiveTemplateRecord
     }
 }
 
+/** A multi-component template with a varied parameter schema: a required enum, a defaulted number, an optional boolean,
+ *  and a digest-pinned component — enough to exercise default-fill, enum membership and per-type value encoding. */
+function RichTemplate(): HiveTemplateRecord
+{
+    return {
+        id: 'acme-svc', version: '1.0.0', displayName: 'Acme svc',
+        payload: { kind: TemplatePayloadKind.Helm, components: [
+            { name: 'svc', chart: 'docker.io/acme/svc', digest: 'sha256:' + 'a'.repeat(64) },
+            { name: 'cache', chart: 'oci://ghcr.io/acme/charts/cache' },
+        ] },
+        parameters: [
+            { name: 'tier', type: TemplateParameterType.Enum, required: true, values: ['free', 'pro'], help: 'service tier' },
+            { name: 'replicas', type: TemplateParameterType.Number, required: false, default: '1', help: 'replica count' },
+            { name: 'tls', type: TemplateParameterType.Boolean, required: false, help: 'terminate TLS' },
+        ],
+        placement: { slots: 1, singleton: false },
+        capabilities: [TemplateCapability.Ingress],
+        governance: { defaultTier: GovernanceTier.Supervised },
+        updatedAt: '1970-01-01T00:00:00.000Z',
+    }
+}
+
 describe('ControlPlaneHost platform.hive.deploy-template (templatized hives, phase 3a)', () =>
 {
     const EnvName = 'graph-demo'
@@ -156,13 +178,61 @@ describe('ControlPlaneHost platform.hive.deploy-template (templatized hives, pha
         assert.equal(world.Intents.ForHive(hiveId).length, 1)
     })
 
-    it('refuses a non-engine template (501) and publishes nothing — the placement/agent slices land that', async () =>
+    it('deploys a non-engine template by publishing a deploy-template intent the agent installs (components + validated parameters)', async () =>
     {
         await library.PublishTemplate(CustomTemplate(GovernanceTier.Supervised))
-        const r = await Harness.Send(host, 'POST', EnginePath(hiveId), { templateId: 'acme-web', environment: EnvName })
-        assert.equal(r.status, 501, r.body)
-        assert.equal((JSON.parse(r.body) as { code: string }).code, 'template-not-deployable')
-        assert.equal(world.Intents.ForHive(hiveId).length, 0)
+        const r = await Harness.Send(host, 'POST', EnginePath(hiveId), { templateId: 'acme-web', environment: EnvName, parameters: { host: 'acme.example.com' } })
+        assert.equal(r.status, 201, r.body)
+        const parsed = JSON.parse(r.body) as { hiveId: string; templateId: string; environment: string; intentId: string }
+        assert.equal(parsed.templateId, 'acme-web')
+        assert.ok(parsed.intentId.length > 0, 'an intent id is returned')
+        const open = world.Intents.ForHive(hiveId)
+        assert.equal(open.length, 1)
+        assert.equal(open[0]?.action.Kind, 'deploy-template')
+        assert.equal(open[0]?.action.Template, 'acme-web')
+        assert.equal(open[0]?.action.Environment, EnvName)
+        // Components come straight from the payload (a chart with no digest carries null), parameters are the validated values.
+        assert.deepEqual(open[0]?.action.Components, [{ Name: 'web', Chart: 'oci://ghcr.io/acme/charts/web', Digest: null }])
+        assert.deepEqual(open[0]?.action.Parameters, [{ Name: 'host', Value: 'acme.example.com' }])
+    })
+
+    it('fills defaults and encodes each parameter by its declared type for a multi-component template', async () =>
+    {
+        await library.PublishTemplate(RichTemplate())
+        const r = await Harness.Send(host, 'POST', EnginePath(hiveId), { templateId: 'acme-svc', environment: EnvName, parameters: { tier: 'pro', tls: true } })
+        assert.equal(r.status, 201, r.body)
+        const open = world.Intents.ForHive(hiveId)
+        assert.equal(open.length, 1)
+        assert.deepEqual(open[0]?.action.Components, [
+            { Name: 'svc', Chart: 'docker.io/acme/svc', Digest: 'sha256:' + 'a'.repeat(64) },
+            { Name: 'cache', Chart: 'oci://ghcr.io/acme/charts/cache', Digest: null },
+        ])
+        // `replicas` fills from its default; `tier` and `tls` encode to their wire strings; an unsupplied optional is omitted.
+        assert.deepEqual(open[0]?.action.Parameters, [
+            { Name: 'tier', Value: 'pro' },
+            { Name: 'replicas', Value: '1' },
+            { Name: 'tls', Value: 'true' },
+        ])
+    })
+
+    it('refuses a deploy with a bad parameter body (400) and publishes nothing: missing required, unknown name, or a value of the wrong type', async () =>
+    {
+        await library.PublishTemplate(CustomTemplate(GovernanceTier.Supervised))
+        await library.PublishTemplate(RichTemplate())
+        const bad: unknown[] = [
+            { templateId: 'acme-web', environment: EnvName },                                   // host is required, no default
+            { templateId: 'acme-web', environment: EnvName, parameters: { host: 123 } },          // host must be a string
+            { templateId: 'acme-web', environment: EnvName, parameters: { host: 'h', extra: 1 } },// unknown parameter
+            { templateId: 'acme-web', environment: EnvName, parameters: [] },                      // parameters must be an object
+            { templateId: 'acme-svc', environment: EnvName, parameters: { tier: 'enterprise' } },  // not an enum member
+            { templateId: 'acme-svc', environment: EnvName, parameters: { tier: 'free', replicas: 'two' } }, // number expected
+            { templateId: 'acme-svc', environment: EnvName, parameters: { tier: 'free', tls: 'yes' } },      // boolean expected
+        ]
+        for (const body of bad)
+        {
+            assert.equal((await Harness.Send(host, 'POST', EnginePath(hiveId), body)).status, 400, JSON.stringify(body))
+        }
+        assert.equal(world.Intents.ForHive(hiveId).length, 0, 'nothing was published for any bad body')
     })
 
     it('404s an unknown template, a missing templateId is 400, and an unknown hive is 404', async () =>

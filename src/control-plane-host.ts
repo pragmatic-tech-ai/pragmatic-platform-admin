@@ -506,8 +506,8 @@ export class ControlPlaneHost
     // body naming no known template (which the handler then refuses) — and hiveMutate folds the target tags onto it. An
     // autonomous-tier template takes the distinct Autonomous variant id below, which the SAME hiveMutate fold then clamps,
     // so deploying the engine reproduces env-create exactly: autonomous onto a disposable hive, supervised onto an
-    // untagged/production one. This slice carves the pragmatic-env environment for parity; non-engine templates are
-    // refused (501) until the placement/agent slices land.
+    // untagged/production one. The engine template carves its environment via the env-create parity path; every other
+    // template publishes a deploy-template intent whose components the hive's agent installs.
     private static readonly ActionHiveDeployTemplate = 'platform.hive.deploy-template'
     private static readonly ActionHiveDeployTemplateAutonomous = 'platform.hive.deploy-template-autonomous'
     private static readonly TenantPolicyArea = 'platform.tenant-policy.'
@@ -711,11 +711,14 @@ export class ControlPlaneHost
     private static readonly TemplateRequiredMessage = 'templateId (string) is required'
     private static readonly UnknownTemplateMessage = 'no such template in the catalog'
     private static readonly DeployHiveNotFoundMessage = 'no such hive'
-    private static readonly TemplateNotDeployableMessage = 'deploying this template is not yet supported — only the pragmatic-env template deploys in this release'
-    private static readonly TemplateNotDeployableCode = 'template-not-deployable'
+    private static readonly ParametersObjectMessage = 'parameters must be a JSON object of parameter values'
+    private static readonly UnknownParameterMessage = 'no such parameter in the template schema: '
+    private static readonly MissingParameterMessage = 'a required parameter has no value: '
+    private static readonly InvalidParameterMessage = 'parameter value does not match its declared type: '
     private static readonly BodyFieldEnvironment = 'environment'
     private static readonly BodyFieldPurpose = 'purpose'
     private static readonly BodyFieldTemplate = 'templateId'
+    private static readonly BodyFieldParameters = 'parameters'
     private static readonly BodyFieldName = 'name'
     private static readonly BodyFieldDescription = 'description'
     private static readonly GraphAuditSeparator = '/'
@@ -742,7 +745,6 @@ export class ControlPlaneHost
     private static readonly StatusForbidden = 403
     private static readonly StatusNotFound = 404
     private static readonly StatusConflict = 409
-    private static readonly StatusNotImplemented = 501
     private static readonly StatusTooManyRequests = 429
     private static readonly StatusInternal = 500
     private static readonly StatusBadGateway = 502
@@ -3760,9 +3762,9 @@ export class ControlPlaneHost
      *  phase 3a). The generalised form of env-create: it resolves the template named in the body and, for `pragmatic-env`,
      *  carves the runtime environment exactly as HandleCreateEnvironment does (one signed CreateEnvironment intent the hive
      *  applies). The gate has already folded the template's defaultTier with the hive's object tags (the deploy variant +
-     *  hiveMutate), so the handler just does the work. A non-engine template is refused (501) until the placement/agent
-     *  slices generalise the chart deploy; a body naming no known template never reaches here (the base None ceiling
-     *  refuses it at the gate). */
+     *  hiveMutate), so the handler just does the work. Every other template resolves its parameter schema against the body
+     *  and publishes a deploy-template intent (components from the payload, validated parameter values) that the hive's
+     *  agent installs. A body naming no known template is refused 404, a missing environment or bad parameter 400. */
     private async HandleDeployTemplate(templates: HiveTemplateLibrary, intents: OperatorIntentRoutes, ctx: RequestContext): Promise<void>
     {
         const C = ControlPlaneHost
@@ -3789,23 +3791,34 @@ export class ControlPlaneHost
             ctx.WriteJson(C.StatusNotFound, { error: C.UnknownTemplateMessage })
             return
         }
-        // Parity slice: only the engine environment deploys end to end; the placement/agent slices generalise the rest.
-        if (template.id !== HiveTemplateLibrary.PragmaticEnvTemplateId)
-        {
-            ctx.WriteJson(C.StatusNotImplemented, { error: C.TemplateNotDeployableMessage, code: C.TemplateNotDeployableCode })
-            return
-        }
         if (!C.NonEmpty(body[C.BodyFieldEnvironment]))
         {
             ctx.WriteJson(C.StatusBadRequest, { error: C.EnvironmentRequiredMessage })
             return
         }
         const environment = body[C.BodyFieldEnvironment] as string
-        const purpose = typeof body[C.BodyFieldPurpose] === 'string' ? body[C.BodyFieldPurpose] as string : undefined
+        const engine = template.id === HiveTemplateLibrary.PragmaticEnvTemplateId
+        // A non-engine template fills its parameter schema from the body; resolve + validate before anything is published,
+        // so a bad value is refused 400 rather than signed into an intent the hive's agent cannot satisfy.
+        let parameters: readonly { name: string, value: string }[] = []
+        if (!engine)
+        {
+            const resolved = C.ResolveTemplateParameters(template, body[C.BodyFieldParameters])
+            if ('error' in resolved)
+            {
+                ctx.WriteJson(C.StatusBadRequest, { error: resolved.error })
+                return
+            }
+            parameters = resolved.parameters
+        }
         const publishedBy = C.PublishedByPrefix + OperatorRoleClaims.PrincipalOf(ctx.RequireSession()).email
         try
         {
-            const record = await intents.RequestEnvironment(hive.id, environment, purpose, publishedBy)
+            // The engine template keeps the env-create parity path (one create-environment intent the console carves);
+            // every other template publishes a deploy-template intent whose components the hive's agent installs.
+            const record = engine
+                ? await intents.RequestEnvironment(hive.id, environment, typeof body[C.BodyFieldPurpose] === 'string' ? body[C.BodyFieldPurpose] as string : undefined, publishedBy)
+                : await intents.RequestDeployTemplate(hive.id, template.id, environment, template.payload.components.map(component => ({ name: component.name, chart: component.chart, digest: component.digest })), parameters, publishedBy)
             ctx.NoteAudit(environment)
             ctx.WriteJson(C.StatusCreated, { hiveId: hive.id, templateId: template.id, environment, intentId: record.id })
         }
@@ -3817,6 +3830,74 @@ export class ControlPlaneHost
                 return
             }
             throw error
+        }
+    }
+
+    /**
+     * Resolves a template's declared parameters against the `parameters` object of a deploy body: every required
+     * parameter must have a value (supplied or a declared default), every supplied value must match its declared type
+     * (and, for an enum, be one of its values), and no unsupplied parameter name is accepted (a typo is refused, not
+     * silently dropped). Returns the resolved name/value pairs (each value as the string the protocol carries), or a
+     * single `{ error }` describing the first problem. A template with no parameters and no body object resolves to none.
+     */
+    private static ResolveTemplateParameters(template: HiveTemplateRecord, raw: unknown): { parameters: { name: string, value: string }[] } | { error: string }
+    {
+        const C = ControlPlaneHost
+        if (raw !== undefined && (typeof raw !== 'object' || raw === null || Array.isArray(raw)))
+        {
+            return { error: C.ParametersObjectMessage }
+        }
+        const supplied = (raw ?? {}) as Record<string, unknown>
+        const declared = new Set(template.parameters.map(parameter => parameter.name))
+        for (const name of Object.keys(supplied))
+        {
+            if (!declared.has(name))
+            {
+                return { error: C.UnknownParameterMessage + name }
+            }
+        }
+        const parameters: { name: string, value: string }[] = []
+        for (const parameter of template.parameters)
+        {
+            const value = supplied[parameter.name]
+            if (value === undefined)
+            {
+                if (parameter.default !== undefined)
+                {
+                    parameters.push({ name: parameter.name, value: parameter.default })
+                }
+                else if (parameter.required)
+                {
+                    return { error: C.MissingParameterMessage + parameter.name }
+                }
+                continue
+            }
+            const encoded = C.EncodeParameterValue(parameter, value)
+            if (encoded === undefined)
+            {
+                return { error: C.InvalidParameterMessage + parameter.name }
+            }
+            parameters.push({ name: parameter.name, value: encoded })
+        }
+        return { parameters }
+    }
+
+    /** The wire string for a supplied parameter value, when it matches the parameter's declared type (and, for an enum,
+     *  is one of its values); undefined when it does not. Numbers must be finite; booleans and strings pass through. */
+    private static EncodeParameterValue(parameter: TemplateParameter, value: unknown): string | undefined
+    {
+        switch (parameter.type)
+        {
+            case TemplateParameterType.String:
+                return typeof value === 'string' ? value : undefined
+            case TemplateParameterType.Number:
+                return typeof value === 'number' && Number.isFinite(value) ? String(value) : undefined
+            case TemplateParameterType.Boolean:
+                return typeof value === 'boolean' ? String(value) : undefined
+            case TemplateParameterType.Enum:
+                return typeof value === 'string' && (parameter.values ?? []).includes(value) ? value : undefined
+            default:
+                return undefined
         }
     }
 

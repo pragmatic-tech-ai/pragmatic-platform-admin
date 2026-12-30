@@ -25,6 +25,16 @@ describe('IntentPublisher.AcceptsAction', () =>
         }
     })
 
+    it('an enrolled Hosted hive accepts a deploy-template action (the agent pulls and installs it, as it pulls create-environment)', () =>
+    {
+        assert.equal(IntentPublisher.AcceptsAction(Hosted, Action(IntentActionKind.DeployTemplate)), true)
+    })
+
+    it('a push-installed Hosted hive (no key) refuses a deploy-template action, like an environment one', () =>
+    {
+        assert.equal(IntentPublisher.AcceptsAction(PushInstalledHosted, Action(IntentActionKind.DeployTemplate)), false)
+    })
+
     it('an enrolled Hosted hive refuses a component or repair action (those reach a Hosted hive by push)', () =>
     {
         assert.equal(IntentPublisher.AcceptsAction(Hosted, Action(IntentActionKind.ComponentAtVersion)), false)
