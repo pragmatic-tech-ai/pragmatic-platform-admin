@@ -78,6 +78,11 @@ export class PlatformAdminGolden
      *  Re-pinned at 0.1.68 for the version bump alone (phase 3 W2: emit deploy-template intents for non-engine
      *  templates and the generalised platform.hive.deploy-template action — new action routes and handler-side
      *  logic only, no descriptor settings; the descriptor ToJson is version-only, so only the version-driven
-     *  content digest moved): no settings changed. */
-    public static readonly Digest = 'sha256:c5f1d35c0c3c1717f5bef252338d697bf95a26ad5e43540266251cce05e6f379'
+     *  content digest moved): no settings changed.
+     *  Re-pinned at 0.1.69 for the version bump alone (#89: disposable deploys run autonomously — deploy-template is now
+     *  an Autonomous-ceiling action folded with the target hive's tags; the governed catalogue read platform.templates.list;
+     *  and a built-in global proof-app template — new action routes/handler logic plus catalogue metadata only, none of it
+     *  part of the signed descriptor, so the descriptor ToJson is version-only and only the version-driven content digest
+     *  moved): no settings changed. */
+    public static readonly Digest = 'sha256:167e652b843cd82194c46f047e9492c74ef72ebd0b583631a968f74c85fd9a0c'
 }
