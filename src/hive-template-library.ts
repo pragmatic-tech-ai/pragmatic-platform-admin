@@ -188,6 +188,10 @@ export class HiveTemplateLibrary
     /** The first catalog entry: the pragmatic engine environment. Every environment is an instance of this template, and
      *  `platform.hive.deploy-template` of this id is the generalised form of `platform.environment.create`. */
     public static readonly PragmaticEnvTemplateId = 'pragmatic-env'
+    /** A shipped, capability-light non-engine template: a single public image with only the ingress capability. The
+     *  proof that the template path deploys ANY workload, and the live target an agent deploys onto a disposable hive to
+     *  verify the generalised deploy end to end (it is NOT the engine, so it exercises the agent's generic install path). */
+    public static readonly ProofAppTemplateId = 'proof-app'
     /** The built-in local source: the org's own authored catalog. */
     public static readonly OrgCatalogSourceId = 'org-catalog'
     /** A predefined source: the Docker Hub public image catalog (built in, always on, not removable). */
@@ -332,9 +336,15 @@ export class HiveTemplateLibrary
     }
 
     /**
-     * The shipped global templates. For now this is the single `pragmatic-env` entry — the pragmatic environment as a
-     * template, the first catalog entry — declaring the full capability set. A later release grows this set / resolves it
-     * from the release manifest; it is read-only to the operator either way.
+     * The shipped global templates: the `pragmatic-env` engine entry (every environment is an instance of it) plus the
+     * capability-light `proof-app` — a non-engine proof that the template path deploys any workload. Both are read-only to
+     * the operator; a later release grows this set / resolves it from the release manifest.
+     *
+     * `governance.defaultTier` is the template's DECLARED governance tier (catalogue metadata the console shows). It does
+     * NOT drive the deploy ceiling: `platform.hive.deploy-template` is an Autonomous-ceiling action folded (Min) with the
+     * TARGET hive's object tags, so EVERY template deploys autonomously onto a disposable hive and supervised onto an
+     * untagged/production one — exactly as `platform.environment.create` does. The tier is informational until a later
+     * slice gives it a per-target role.
      */
     public static GlobalTemplates(): readonly HiveTemplateRecord[]
     {
@@ -352,10 +362,21 @@ export class HiveTemplateLibrary
                 ],
                 placement: { slots: 1, singleton: false },
                 capabilities: [TemplateCapability.Identity, TemplateCapability.Ingress, TemplateCapability.Graph, TemplateCapability.Persistence],
-                // Autonomous is the code-ceiling equivalent, not "always autonomous": the deploy's effective ceiling is this
-                // tier folded (Min) with the TARGET hive's object tags, so deploying the engine reproduces today's
-                // env-create exactly — autonomous onto a disposable hive, supervised onto an untagged/production one.
                 governance: { defaultTier: GovernanceTier.Autonomous },
+                updatedAt: '1970-01-01T00:00:00.000Z',
+            },
+            {
+                id: HiveTemplateLibrary.ProofAppTemplateId,
+                version: '1.0.0',
+                displayName: 'Proof app',
+                description: 'A capability-light single-image web app — the non-engine proof that the template path deploys any workload. The target an agent deploys onto a disposable hive to verify the generalised deploy end to end.',
+                payload: { kind: TemplatePayloadKind.Helm, components: [{ name: 'app', chart: 'docker.io/library/nginx' }] },
+                parameters: [],
+                placement: { slots: 1, singleton: false },
+                capabilities: [TemplateCapability.Ingress],
+                // Declared Supervised — yet it still deploys autonomously onto a DISPOSABLE hive, because the deploy ceiling
+                // follows the target's tags, not this tier. That is exactly the disposable-autonomy the proof demonstrates.
+                governance: { defaultTier: GovernanceTier.Supervised },
                 updatedAt: '1970-01-01T00:00:00.000Z',
             },
         ]

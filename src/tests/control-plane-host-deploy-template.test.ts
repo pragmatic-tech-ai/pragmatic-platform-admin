@@ -242,24 +242,45 @@ describe('ControlPlaneHost platform.hive.deploy-template (templatized hives, pha
         assert.equal((await Harness.Send(host, 'POST', EnginePath('no-such-hive'), { templateId: 'pragmatic-env', environment: EnvName })).status, 404)
     })
 
-    it('governs the deploy by the template tier folded with the target hive tags: Supervised base + hiveMutate, Autonomous variant for an autonomous-tier template only', async () =>
+    it('governs the deploy by the TARGET hive tags, not the template tier: Autonomous ceiling + hiveMutate, no variant (disposable autonomous, production supervised — exactly like env-create)', async () =>
     {
-        await library.PublishTemplate(CustomTemplate(GovernanceTier.Supervised))
         const route = host.Routes().Match('POST', EnginePath('h1')).Route
         assert.ok(route !== undefined, 'the deploy-template route is declared')
-        // Base ceiling is the fail-closed floor; the target hive's tags fold in via hiveMutate.
-        assert.equal(route.Ceiling, AutomationCeiling.Supervised)
+        // Code ceiling Autonomous; the target hive's tags fold it (Min) via hiveMutate — Autonomous onto a disposable
+        // hive, Supervised onto an untagged/production one. No tier-keyed variant: the target's disposability governs, so
+        // even a Supervised-tier template (proof-app) deploys autonomously onto a disposable hive.
+        assert.equal(route.Ceiling, AutomationCeiling.Autonomous)
         assert.deepEqual(route.TagGovernance, { Kind: ObjectKind.Hive, Param: 'id', Impact: ObjectImpact.Mutate })
-        // One Autonomous variant: it applies to an autonomous-tier template (pragmatic-env), not to a supervised-tier one
-        // (acme-web) nor to an unknown id — so only an autonomous-tier template can ever reach Autonomous, and then only
-        // when the target hive's tags also allow it (the gate folds Min).
-        const variants = route.Definition.Variants ?? []
-        assert.equal(variants.length, 1)
-        assert.equal(variants[0]?.Ceiling, AutomationCeiling.Autonomous)
-        const probe = (templateId: unknown) => ({ Params: new Map<string, string>(), Body: templateId === undefined ? {} : { templateId } })
-        assert.equal(variants[0]?.Applies(probe('pragmatic-env')), true)
-        assert.equal(variants[0]?.Applies(probe('acme-web')), false)
-        assert.equal(variants[0]?.Applies(probe('ghost')), false)
-        assert.equal(variants[0]?.Applies(probe(undefined)), false)
+        assert.equal((route.Definition.Variants ?? []).length, 0, 'no tier-keyed variant — the target tags alone govern')
+    })
+
+    it('ships a capability-light non-engine proof template (proof-app) that an agent deploys onto a disposable hive — a single image, no parameters', async () =>
+    {
+        // proof-app is a built-in GLOBAL template, present without any publish (authoring stays operator.full/None).
+        const listed = library.ListTemplates().find(t => t.id === 'proof-app')
+        assert.ok(listed !== undefined, 'proof-app is in the catalogue')
+        assert.equal(listed?.readOnly, true, 'it is read-only (shipped, not org-authored)')
+        assert.deepEqual(listed?.payload.components, [{ name: 'app', chart: 'docker.io/library/nginx' }])
+        // Deploying it emits one deploy-template intent: its single image component, no parameters.
+        const r = await Harness.Send(host, 'POST', EnginePath(hiveId), { templateId: 'proof-app', environment: EnvName })
+        assert.equal(r.status, 201, r.body)
+        const open = world.Intents.ForHive(hiveId)
+        assert.equal(open.length, 1)
+        assert.equal(open[0]?.action.Kind, 'deploy-template')
+        assert.equal(open[0]?.action.Template, 'proof-app')
+        assert.deepEqual(open[0]?.action.Components, [{ Name: 'app', Chart: 'docker.io/library/nginx', Digest: null }])
+        assert.deepEqual(open[0]?.action.Parameters, [])
+    })
+
+    it('exposes a governed, agent-callable catalogue list (platform.templates.list, Autonomous) so an agent can discover a deployable template', async () =>
+    {
+        const route = host.Routes().Match('POST', '/api/templates/catalogue').Route
+        assert.ok(route !== undefined, 'the catalogue list action route is declared')
+        assert.equal(route.ActionId, 'platform.templates.list')
+        assert.equal(route.Ceiling, AutomationCeiling.Autonomous)
+        const r = await Harness.Send(host, 'POST', '/api/templates/catalogue', {})
+        assert.equal(r.status, 200, r.body)
+        const ids = (JSON.parse(r.body) as { id: string }[]).map(t => t.id)
+        assert.ok(ids.includes('pragmatic-env') && ids.includes('proof-app'), 'the catalogue lists the shipped templates')
     })
 })
