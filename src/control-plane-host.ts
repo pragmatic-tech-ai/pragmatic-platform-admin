@@ -389,6 +389,7 @@ export class ControlPlaneHost
     private static readonly PathSeparator = '/'
     // Hive template library (templatized hives): the catalog and its sources.
     private static readonly TemplatesPath = '/api/templates'
+    private static readonly TemplatesCataloguePath = '/api/templates/catalogue'
     private static readonly TemplateSourcesPath = '/api/template-sources'
     private static readonly TemplateSourceEnabledSuffix = '/enabled'
     private static readonly EnabledField = 'enabled'
@@ -496,20 +497,19 @@ export class ControlPlaneHost
     // onto a hive is a separate, object-tag-governed action and is not part of this library.
     private static readonly ActionTemplatesPublish = 'platform.templates.publish'
     private static readonly ActionTemplatesDelete = 'platform.templates.delete'
+    private static readonly ActionTemplatesList = 'platform.templates.list'
     private static readonly ActionTemplateSourcesAdd = 'platform.template-sources.add'
     private static readonly ActionTemplateSourcesRemove = 'platform.template-sources.remove'
     private static readonly ActionTemplateSourcesSetEnabled = 'platform.template-sources.set-enabled'
-    // Deploy an INSTANCE of a template onto a hive (templatized hives, phase 3a). The generalised form of
+    // Deploy an INSTANCE of a template onto a hive (templatized hives). The generalised form of
     // platform.environment.create: it supersedes it as the one deploy action, with env-create becoming a thin wrapper that
-    // deploys the `pragmatic-env` template. The effective ceiling is the template's defaultTier folded (Min) with the
-    // target hive's object tags. The base id is Supervised — the fail-closed floor for a supervised-tier template or a
-    // body naming no known template (which the handler then refuses) — and hiveMutate folds the target tags onto it. An
-    // autonomous-tier template takes the distinct Autonomous variant id below, which the SAME hiveMutate fold then clamps,
-    // so deploying the engine reproduces env-create exactly: autonomous onto a disposable hive, supervised onto an
-    // untagged/production one. The engine template carves its environment via the env-create parity path; every other
-    // template publishes a deploy-template intent whose components the hive's agent installs.
+    // deploys the `pragmatic-env` template. Code ceiling Autonomous, folded (Min) with the target hive's object tags via
+    // hiveMutate — Autonomous onto a disposable hive, Supervised onto an untagged/production one — exactly as env-create
+    // is. The ceiling follows the TARGET's disposability, not the template's declared tier, so every template deploys
+    // autonomously onto disposable infrastructure (an agent runs it unattended) and supervised onto production. The
+    // engine template carves its environment via the env-create parity path; every other template publishes a
+    // deploy-template intent whose components the hive's agent installs.
     private static readonly ActionHiveDeployTemplate = 'platform.hive.deploy-template'
-    private static readonly ActionHiveDeployTemplateAutonomous = 'platform.hive.deploy-template-autonomous'
     private static readonly TenantPolicyArea = 'platform.tenant-policy.'
     private static readonly HivePolicyArea = 'platform.hive-policy.'
     private static readonly PolicyVerbSetChannels = 'set-channels'
@@ -958,6 +958,10 @@ export class ControlPlaneHost
         {
             read(C.TemplatesPath, ctx => ctx.WriteJson(C.StatusOk, templates.ListTemplates()))
             read(C.TemplatesPath + C.ItemSuffix, ctx => this.HandleGetTemplate(templates, ctx))
+            // Governed, agent-callable catalogue read (Autonomous): the same template list the console read serves, over the
+            // automation catalogue so a least-privilege agent can discover a deployable template (e.g. the proof-app) before
+            // it calls platform.hive.deploy-template — read-only, no mutation, authoring stays operator.full + None.
+            write(HttpMethod.Post, C.TemplatesCataloguePath, C.ActionTemplatesList, AutomationCeiling.Autonomous, ctx => ctx.WriteJson(C.StatusOk, templates.ListTemplates()))
             write(HttpMethod.Post, C.TemplatesPath, C.ActionTemplatesPublish, AutomationCeiling.None, ctx => this.HandlePublishTemplate(templates, ctx))
             write(HttpMethod.Delete, C.TemplatesPath + C.ItemSuffix, C.ActionTemplatesDelete, AutomationCeiling.None, ctx => this.HandleDeleteTemplate(templates, ctx))
             read(C.TemplateSourcesPath, ctx => ctx.WriteJson(C.StatusOk, templates.ListSources()))
@@ -1129,14 +1133,16 @@ export class ControlPlaneHost
         if (envIntents !== undefined)
         {
             write(HttpMethod.Post, C.TenantEnvironmentPath, C.ActionEnvironmentCreate, AutomationCeiling.Autonomous, ctx => this.HandleCreateEnvironment(envIntents, ctx), undefined, undefined, tenantMutate)
-            // Deploy a template instance onto a hive (templatized hives, phase 3a): the generalised deploy. Base ceiling
-            // Supervised (the fail-closed floor for a supervised-tier or unknown template); an autonomous-tier template
-            // takes the Autonomous variant, and hiveMutate folds either with the target hive's tags — so deploying
-            // pragmatic-env reproduces env-create exactly (autonomous onto a disposable hive, supervised onto an
-            // untagged/production one). Mounted only when BOTH the template library and the intent routes are wired.
+            // Deploy a template instance onto a hive (templatized hives): the generalised deploy. Code ceiling Autonomous,
+            // folded by hiveMutate with the target hive's tags — Autonomous onto a disposable hive, Supervised onto an
+            // untagged/production one — exactly like platform.environment.create above. The ceiling follows the TARGET's
+            // disposability, NOT the template's declared tier, so EVERY template (the engine or a plain app) deploys
+            // autonomously onto disposable infrastructure and supervised onto production. The handler validates the body
+            // (unknown template 404, bad parameter 400), so no fail-closed floor is needed. Mounted only when BOTH the
+            // template library and the intent routes are wired.
             if (templates !== undefined)
             {
-                write(HttpMethod.Post, C.HiveDeployTemplatePath, C.ActionHiveDeployTemplate, AutomationCeiling.Supervised, ctx => this.HandleDeployTemplate(templates, envIntents, ctx), undefined, undefined, hiveMutate, C.DeployTemplateVariants(templates))
+                write(HttpMethod.Post, C.HiveDeployTemplatePath, C.ActionHiveDeployTemplate, AutomationCeiling.Autonomous, ctx => this.HandleDeployTemplate(templates, envIntents, ctx), undefined, undefined, hiveMutate)
             }
             // Create a graph in one of the tenant's environments, the same governed way: a hosted hive's environments and
             // their graphs live on its own in-cluster console (the platform plane is never their Owner — a graph-create
@@ -1233,26 +1239,6 @@ export class ControlPlaneHost
      *  lets the target decide (disposable → autonomous, untagged/production → supervised); a supervised-tier or unknown
      *  template matches no variant and stays at the Supervised base (the fail-closed floor). The tier is the deploy's
      *  code-ceiling equivalent, not "always autonomous". */
-    private static DeployTemplateVariants(templates: HiveTemplateLibrary): readonly ActionVariant[]
-    {
-        const C = ControlPlaneHost
-        return [
-            { ActionId: C.ActionHiveDeployTemplateAutonomous, Ceiling: AutomationCeiling.Autonomous, Applies: (probe: ActionProbe) => C.DeployTemplateTier(templates, probe) === GovernanceTier.Autonomous },
-        ]
-    }
-
-    /** The default governance tier of the template a deploy-template probe names, or undefined when the body carries no
-     *  string templateId or the catalog holds no such template. */
-    private static DeployTemplateTier(templates: HiveTemplateLibrary, probe: ActionProbe): GovernanceTier | undefined
-    {
-        const id = probe.Body?.[ControlPlaneHost.BodyFieldTemplate]
-        if (typeof id !== 'string')
-        {
-            return undefined
-        }
-        return templates.GetTemplate(id)?.governance.defaultTier
-    }
-
     /** The object tags named by a request's `tags` field: an array in which every entry is a known ObjectTag, with no
      *  contradictory production + temporary/teardown combination, deduplicated. undefined when the field is absent, not an
      *  array, holds an unknown value, or combines production with a test tag. An empty array is a valid (untag) request. */
@@ -3761,10 +3747,11 @@ export class ControlPlaneHost
     /** POST /api/hives/:id/deploy-template — deploy an instance of a catalog template onto the hive (templatized hives,
      *  phase 3a). The generalised form of env-create: it resolves the template named in the body and, for `pragmatic-env`,
      *  carves the runtime environment exactly as HandleCreateEnvironment does (one signed CreateEnvironment intent the hive
-     *  applies). The gate has already folded the template's defaultTier with the hive's object tags (the deploy variant +
-     *  hiveMutate), so the handler just does the work. Every other template resolves its parameter schema against the body
-     *  and publishes a deploy-template intent (components from the payload, validated parameter values) that the hive's
-     *  agent installs. A body naming no known template is refused 404, a missing environment or bad parameter 400. */
+     *  applies). The gate has already folded the action's Autonomous ceiling with the hive's object tags (hiveMutate —
+     *  Autonomous onto a disposable hive, Supervised onto an untagged/production one), so the handler just does the work.
+     *  Every other template resolves its parameter schema against the body and publishes a deploy-template intent
+     *  (components from the payload, validated parameter values) that the hive's agent installs. A body naming no known
+     *  template is refused 404, a missing environment or bad parameter 400. */
     private async HandleDeployTemplate(templates: HiveTemplateLibrary, intents: OperatorIntentRoutes, ctx: RequestContext): Promise<void>
     {
         const C = ControlPlaneHost
