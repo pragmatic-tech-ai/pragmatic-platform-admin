@@ -18,10 +18,10 @@ export interface IReleaseCatalogueRecords
 }
 
 /**
- * The release the platform offers a tenant (C5.1): the one its install command names (the newest verified release
- * the tenant's release policy admits, PlatformDeploymentRegistry.InstallReleaseFor), with the digest of the engine
- * chart its signed descriptor carries. None while that release carries no chart (a release before schema 3): the
- * placement waits for one.
+ * The release the platform offers a tenant (C5.1): the one its install command names (the newest verified release the
+ * tenant is cleared for — pinned to the gating allowlist when the tenant has gates, else policy-only,
+ * PlatformDeploymentRegistry.InstallReleaseFor), with the digest of the engine chart its signed descriptor carries.
+ * None while that release carries no chart (a release before schema 3): the placement waits for one.
  */
 export class CatalogueOfferedReleases implements IOfferedReleases
 {
