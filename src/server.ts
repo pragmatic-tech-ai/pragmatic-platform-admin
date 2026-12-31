@@ -6,6 +6,9 @@ import { LedgerTenantClient } from './customer/ledger-tenant-client.js'
 import { HiveDnsPublisher } from './dns/hive-dns-publisher.js'
 import { HiveDnsSettings } from './dns/hive-dns-settings.js'
 import { DnsChallenges } from './dns/dns-challenge-handler.js'
+import { CapabilityReconcilerRegistry } from './capabilities/capability-reconciler.js'
+import { IngressDnsReconciler } from './capabilities/reconcilers/ingress-dns-reconciler.js'
+import { CapabilityReconcileLoop } from './capabilities/capability-reconcile-loop.js'
 import { RegistryAuthorizer } from './registry/registry-authorizer.js'
 import { RegistryOperatorRoutes } from './registry/registry-operator-routes.js'
 import { existsSync, mkdirSync, readFileSync } from 'node:fs'
@@ -426,6 +429,14 @@ export class ControlPlaneServer
         }
         const hiveDns = hiveDnsSettings === undefined || dnsApi === undefined ? undefined : new HiveDnsPublisher(dnsApi, hiveDnsSettings.RelayAddress, directory, hostedPlacements)
         const dnsChallenges = dnsApi === undefined ? undefined : new DnsChallenges(dnsApi, directory)
+        // The capability reconcile loop (north-star phase 1b): the generalised periodic driver over the capability
+        // reconciler registry. The hive-DNS publisher is folded in as the Ingress reconciler, so the loop (not the
+        // publisher's own timer) runs its periodic pass; the publisher's fast on-change path stays wired through the
+        // hive channel below. Future kinds (persistence, identity) join by registering here — one driver, no per-
+        // capability timers. The registry is held even when empty (no DNS configured) for the operations surface; the
+        // loop is only started when something is registered.
+        const capabilityReconcilers = new CapabilityReconcilerRegistry(hiveDns === undefined ? [] : [new IngressDnsReconciler(hiveDns)])
+        const capabilityReconcileLoop = new CapabilityReconcileLoop(capabilityReconcilers)
         const exchange = internalSettings === undefined ? undefined : await HiveChannel.Compose({
             Session: database.Session, Hives: directory, Intents: intents, Sequences: intentSequences, Codes: codes, Observations: observations, Keys: keys, KeyRef: signing.PlatformSigner.KeyRef, ChannelUrl: agentChannelUrl,
             Hosts: hostChannel, Issuers: issuers, Names: hiveNames, ...(hiveDns === undefined ? {} : { Dns: hiveDns }), ...(dnsChallenges === undefined ? {} : { Challenges: dnsChallenges }), RegistryGrants: true, ParentLinks: new PlatformParentLinks(directory, sealed),
@@ -493,10 +504,17 @@ export class ControlPlaneServer
             releases.Poll.Start()
             ControlPlaneServer.StopOnShutdown(releases.Poll)
         }
-        hiveDns?.Start()
+        // The hive-DNS periodic pass runs through the capability reconcile loop now; the publisher is no longer
+        // self-driven (its `Start()` is not called), but its on-change `Changed()` path stays live via the hive
+        // channel, and `Stop()` is still called on exit to cancel any pending on-change reconcile.
+        if (capabilityReconcilers.All().length > 0)
+        {
+            capabilityReconcileLoop.Start()
+        }
         dnsChallenges?.Start()
         process.once(ControlPlaneServer.ExitEvent, () =>
         {
+            capabilityReconcileLoop.Stop()
             hiveDns?.Stop()
             dnsChallenges?.Stop()
         })
