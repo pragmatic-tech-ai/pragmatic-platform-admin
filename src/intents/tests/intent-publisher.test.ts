@@ -30,6 +30,11 @@ describe('IntentPublisher.AcceptsAction', () =>
         assert.equal(IntentPublisher.AcceptsAction(Hosted, Action(IntentActionKind.DeployTemplate)), true)
     })
 
+    it('an enrolled Hosted hive accepts an undeploy-template action (the agent pulls and uninstalls it, the mirror of deploy-template)', () =>
+    {
+        assert.equal(IntentPublisher.AcceptsAction(Hosted, Action(IntentActionKind.UndeployTemplate)), true)
+    })
+
     it('a push-installed Hosted hive (no key) refuses a deploy-template action, like an environment one', () =>
     {
         assert.equal(IntentPublisher.AcceptsAction(PushInstalledHosted, Action(IntentActionKind.DeployTemplate)), false)
