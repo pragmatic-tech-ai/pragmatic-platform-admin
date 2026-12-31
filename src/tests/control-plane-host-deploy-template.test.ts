@@ -101,6 +101,21 @@ function RichTemplate(): HiveTemplateRecord
     }
 }
 
+/** A non-engine-id template that nonetheless DECLARES an in-engine-carve capability (Identity) — proof the
+ *  carve-vs-install fork is driven by a template's declared capabilities, not a hardcoded 'pragmatic-env' id. */
+function CarveTemplate(): HiveTemplateRecord
+{
+    return {
+        id: 'acme-realm', version: '1.0.0', displayName: 'Acme realm', description: 'a template needing the in-engine carve',
+        payload: { kind: TemplatePayloadKind.Helm, components: [{ name: 'realm', chart: 'oci://ghcr.io/acme/charts/realm' }] },
+        parameters: [],
+        placement: { slots: 1, singleton: false },
+        capabilities: [TemplateCapability.Identity, TemplateCapability.Ingress],
+        governance: { defaultTier: GovernanceTier.Autonomous },
+        updatedAt: '1970-01-01T00:00:00.000Z',
+    }
+}
+
 describe('ControlPlaneHost platform.hive.deploy-template (templatized hives, phase 3a)', () =>
 {
     const EnvName = 'graph-demo'
@@ -254,6 +269,19 @@ describe('ControlPlaneHost platform.hive.deploy-template (templatized hives, pha
         assert.equal((route.Definition.Variants ?? []).length, 0, 'no tier-keyed variant — the target tags alone govern')
     })
 
+    it('routes by declared capabilities, not template id — a non-engine template declaring a carve capability (identity) takes the console-carve path', async () =>
+    {
+        await library.PublishTemplate(CarveTemplate())
+        const r = await Harness.Send(host, 'POST', EnginePath(hiveId), { templateId: 'acme-realm', environment: EnvName })
+        assert.equal(r.status, 201, r.body)
+        // Despite a non-engine id, it carves inside the engine (a create-environment intent) exactly as pragmatic-env
+        // does — NOT a deploy-template install — because it declares the Identity (in-engine) capability.
+        const open = world.Intents.ForHive(hiveId)
+        assert.equal(open.length, 1)
+        assert.equal(open[0]?.action.Kind, 'create-environment')
+        assert.equal(open[0]?.action.Environment, EnvName)
+    })
+
     it('ships a capability-light non-engine proof template (proof-app) that an agent deploys onto a disposable hive — a single image, no parameters', async () =>
     {
         // proof-app is a built-in GLOBAL template, present without any publish (authoring stays operator.full/None).
@@ -353,6 +381,14 @@ describe('ControlPlaneHost platform.instance.delete (templatized hives, phase 3d
         assert.equal(open.length, 1)
         assert.equal(open[0]?.action.Kind, 'undeploy-template')
         assert.deepEqual(open[0]?.action.Components, ['svc', 'cache'])
+    })
+
+    it('refuses a non-engine template that declares a carve capability with 409 too — capability-driven, not id-bound', async () =>
+    {
+        await library.PublishTemplate(CarveTemplate())
+        const r = await Harness.Send(host, 'POST', DeletePath(hiveId), { templateId: 'acme-realm', environment: EnvName })
+        assert.equal(r.status, 409, r.body)
+        assert.equal(world.Intents.ForHive(hiveId).length, 0, 'nothing was published for a carve template')
     })
 
     it('refuses the engine template with 409 (torn down through the tenant/hive teardown cascade, not undeploy-template), publishing nothing', async () =>

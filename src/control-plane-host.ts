@@ -74,7 +74,7 @@ import { RouteGroupDispatcher } from './automation/route-group-dispatcher.js'
 import { InMemoryGroupApprovalRepository, type IGroupApprovalRepository } from './automation/group-approval-repository.js'
 import { ControlPlaneUpgrades } from './control-plane/control-plane-upgrades.js'
 import type { IEdgeRelayDiagnosticsReader } from './edge-relay-diagnostics-client.js'
-import { HiveTemplateLibrary, TemplateLibraryConflictError, TemplateCapability, GovernanceTier, TemplatePayloadKind, TemplateParameterType, TemplateSourceKind, type HiveTemplateRecord, type TemplateComponent, type TemplateParameter, type TemplatePlacement, type TemplateSourceRecord } from './hive-template-library.js'
+import { TemplateLibraryConflictError, TemplateCapability, GovernanceTier, TemplatePayloadKind, TemplateParameterType, TemplateSourceKind, type HiveTemplateLibrary, type HiveTemplateRecord, type TemplateComponent, type TemplateParameter, type TemplatePlacement, type TemplateSourceRecord } from './hive-template-library.js'
 import { ControlPlaneUpgradeRefusedError, type ControlPlaneUpgradeIntent } from './control-plane/control-plane-upgrade-intent.js'
 
 export type { EnvironmentDto }
@@ -3796,11 +3796,11 @@ export class ControlPlaneHost
             return
         }
         const environment = body[C.BodyFieldEnvironment] as string
-        const engine = template.id === HiveTemplateLibrary.PragmaticEnvTemplateId
-        // A non-engine template fills its parameter schema from the body; resolve + validate before anything is published,
+        const carve = C.RequiresConsoleCarve(template)
+        // A workload (non-carve) template fills its parameter schema from the body; resolve + validate before anything is published,
         // so a bad value is refused 400 rather than signed into an intent the hive's agent cannot satisfy.
         let parameters: readonly { name: string, value: string }[] = []
-        if (!engine)
+        if (!carve)
         {
             const resolved = C.ResolveTemplateParameters(template, body[C.BodyFieldParameters])
             if ('error' in resolved)
@@ -3813,9 +3813,9 @@ export class ControlPlaneHost
         const publishedBy = C.PublishedByPrefix + OperatorRoleClaims.PrincipalOf(ctx.RequireSession()).email
         try
         {
-            // The engine template keeps the env-create parity path (one create-environment intent the console carves);
+            // A carve template keeps the env-create parity path (one create-environment intent the console carves);
             // every other template publishes a deploy-template intent whose components the hive's agent installs.
-            const record = engine
+            const record = carve
                 ? await intents.RequestEnvironment(hive.id, environment, typeof body[C.BodyFieldPurpose] === 'string' ? body[C.BodyFieldPurpose] as string : undefined, publishedBy)
                 : await intents.RequestDeployTemplate(hive.id, template.id, environment, template.payload.components.map(component => ({ name: component.name, chart: component.chart, digest: component.digest })), parameters, publishedBy)
             ctx.NoteAudit(environment)
@@ -3873,7 +3873,7 @@ export class ControlPlaneHost
             return
         }
         const environment = body[C.BodyFieldEnvironment] as string
-        if (template.id === HiveTemplateLibrary.PragmaticEnvTemplateId)
+        if (C.RequiresConsoleCarve(template))
         {
             ctx.WriteJson(C.StatusConflict, { error: C.EngineUndeployMessage })
             return
@@ -3896,6 +3896,24 @@ export class ControlPlaneHost
             throw error
         }
     }
+
+    /**
+     * Whether a template's instance is carved inside the running engine (its identity realm, graph and persistence
+     * procured in the in-cluster console) rather than installed as a workload by the hive's agent. Capability-driven:
+     * it keys on the template's DECLARED capabilities, not a hardcoded template id. A template declaring any
+     * in-engine-carve capability (Identity / Graph / Persistence) takes the carve path; one declaring only external
+     * seams (Ingress / Egress) or none is a plain Helm install. `pragmatic-env` declares all four so it carves exactly
+     * as before, and `proof-app` declares only Ingress so it installs — behaviour unchanged, the fork no longer id-bound.
+     */
+    private static RequiresConsoleCarve(template: HiveTemplateRecord): boolean
+    {
+        return template.capabilities.some(capability => ControlPlaneHost.ConsoleCarveCapabilities.has(capability))
+    }
+
+    /** The capabilities a template can only get by being carved inside the running engine (vs. installed as a
+     *  workload): the in-cluster identity realm, the graph, and the environment's persistence. Ingress and Egress are
+     *  satisfied outside the engine, so they do not force the carve path. */
+    private static readonly ConsoleCarveCapabilities: ReadonlySet<TemplateCapability> = new Set([TemplateCapability.Identity, TemplateCapability.Graph, TemplateCapability.Persistence])
 
     /**
      * Resolves a template's declared parameters against the `parameters` object of a deploy body: every required
