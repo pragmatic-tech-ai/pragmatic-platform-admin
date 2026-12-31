@@ -87,6 +87,10 @@ export class PlatformAdminGolden
      *  Re-pinned at 0.1.70 for the version bump alone (#90: placement/enrolment honours the version-gating allowlist —
      *  InstallReleaseFor pins a gated tenant to its allowlist instead of serving the newest policy-admitted release;
      *  release-selection logic only, not part of the signed descriptor, so the descriptor ToJson is version-only and only
-     *  the version-driven content digest moved): no settings changed. */
-    public static readonly Digest = 'sha256:79becfcf40601ecb0bace1b5c5c0402cf0e5d8e49f02dc1fba57389c0cf41536'
+     *  the version-driven content digest moved): no settings changed.
+     *  Re-pinned at 0.1.71 for the version bump alone (#91: platform.instance.delete — the undeploy-template consumer
+     *  that publishes an undeploy-template intent when an instance is deleted; a new action route and handler-side logic
+     *  only, not part of the signed descriptor, so the descriptor ToJson is version-only and only the version-driven
+     *  content digest moved): no settings changed. */
+    public static readonly Digest = 'sha256:3851245e4b20c50784e2fe95c86983acf47260fcff849ae104f9692513830503'
 }
