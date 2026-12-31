@@ -83,6 +83,10 @@ export class PlatformAdminGolden
      *  an Autonomous-ceiling action folded with the target hive's tags; the governed catalogue read platform.templates.list;
      *  and a built-in global proof-app template — new action routes/handler logic plus catalogue metadata only, none of it
      *  part of the signed descriptor, so the descriptor ToJson is version-only and only the version-driven content digest
-     *  moved): no settings changed. */
-    public static readonly Digest = 'sha256:167e652b843cd82194c46f047e9492c74ef72ebd0b583631a968f74c85fd9a0c'
+     *  moved): no settings changed.
+     *  Re-pinned at 0.1.70 for the version bump alone (#90: placement/enrolment honours the version-gating allowlist —
+     *  InstallReleaseFor pins a gated tenant to its allowlist instead of serving the newest policy-admitted release;
+     *  release-selection logic only, not part of the signed descriptor, so the descriptor ToJson is version-only and only
+     *  the version-driven content digest moved): no settings changed. */
+    public static readonly Digest = 'sha256:79becfcf40601ecb0bace1b5c5c0402cf0e5d8e49f02dc1fba57389c0cf41536'
 }
