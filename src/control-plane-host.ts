@@ -75,6 +75,7 @@ import { InMemoryGroupApprovalRepository, type IGroupApprovalRepository } from '
 import { ControlPlaneUpgrades } from './control-plane/control-plane-upgrades.js'
 import type { IEdgeRelayDiagnosticsReader } from './edge-relay-diagnostics-client.js'
 import { TemplateLibraryConflictError, TemplateCapability, GovernanceTier, TemplatePayloadKind, TemplateParameterType, TemplateSourceKind, type HiveTemplateLibrary, type HiveTemplateRecord, type TemplateComponent, type TemplateParameter, type TemplatePlacement, type TemplateSourceRecord } from './hive-template-library.js'
+import { type ICapabilityReconcileStatusSource } from './capabilities/capability-reconcile-loop.js'
 import { ControlPlaneUpgradeRefusedError, type ControlPlaneUpgradeIntent } from './control-plane/control-plane-upgrade-intent.js'
 
 export type { EnvironmentDto }
@@ -283,6 +284,8 @@ export interface ControlPlaneHostOptions
      *  the platform-admins-only rule); without it those routes are absent. Needs no external config (its stores are the
      *  console's own database), so it is always provided in production. */
     Templates?: HiveTemplateLibrary
+    /** The capability reconcile loop's status, read at GET /api/capabilities/status (any operator). Absent → no route. */
+    Capabilities?: ICapabilityReconcileStatusSource
 }
 
 /**
@@ -388,6 +391,7 @@ export class ControlPlaneHost
     private static readonly ItemSuffix = '/:id'
     private static readonly PathSeparator = '/'
     // Hive template library (templatized hives): the catalog and its sources.
+    private static readonly CapabilitiesStatusPath = '/api/capabilities/status'
     private static readonly TemplatesPath = '/api/templates'
     private static readonly TemplatesCataloguePath = '/api/templates/catalogue'
     private static readonly TemplateSourcesPath = '/api/template-sources'
@@ -948,6 +952,14 @@ export class ControlPlaneHost
             // Governed, agent-callable status read (Autonomous): the same per-component status the console read serves, over
             // the automation catalogue so a least-privilege agent can diagnose a roll without any raw secret or internal API.
             write(HttpMethod.Post, C.ControlPlaneOrderStatusPath, C.ActionControlPlaneOrderStatus, AutomationCeiling.Autonomous, ctx => ctx.WriteJson(C.StatusOk, controlPlane.ComponentStatuses()))
+        }
+        // The capability reconcile loop's operations surface: the last reconcile pass per registered reconciler (kind,
+        // when, its counts, and whether the pass itself errored). Ungoverned read, open to any operator; mounted only
+        // when the loop is wired. Read-only — reconcilers run on the loop's own cadence, not on this request.
+        const capabilities = this.options.Capabilities
+        if (capabilities !== undefined)
+        {
+            read(C.CapabilitiesStatusPath, ctx => ctx.WriteJson(C.StatusOk, capabilities.Status()))
         }
         // The governed read of the edge's relay flight recorder: mounted only when the edge-diagnostics reader is
         // configured (PRAGMATIC_ADMIN_EDGE_URL set). An operator GET for the console, and the agent-callable Autonomous

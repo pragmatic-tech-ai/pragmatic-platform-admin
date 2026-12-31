@@ -8,7 +8,10 @@ import { CapabilityReconcileLoop } from '../capability-reconcile-loop.js'
 class CountingReconciler implements ICapabilityReconciler
 {
     public Calls = 0
-    public constructor(public readonly Kind: CapabilityKind, private readonly fail = false)
+    public constructor(
+        public readonly Kind: CapabilityKind,
+        private readonly fail = false,
+        private readonly counts: CapabilityReconciliation = { Created: 0, Updated: 0, Deleted: 0, Failed: 0 })
     {
     }
 
@@ -19,7 +22,7 @@ class CountingReconciler implements ICapabilityReconciler
         {
             throw new Error('boom')
         }
-        return { Created: 0, Updated: 0, Deleted: 0, Failed: 0 }
+        return this.counts
     }
 }
 
@@ -72,5 +75,51 @@ describe('CapabilityReconcileLoop', () =>
         await tick()
         loop.Stop()
         assert.equal(ingress.Calls, 1)
+    })
+
+    it('Status is empty before the first pass', () =>
+    {
+        const loop = new CapabilityReconcileLoop(new CapabilityReconcilerRegistry([new CountingReconciler(CapabilityKind.Ingress)]), 60_000, () => {})
+        assert.deepEqual(loop.Status(), [])
+    })
+
+    it('Status records each reconciler in order with its counts and a timestamp', async () =>
+    {
+        const ingress = new CountingReconciler(CapabilityKind.Ingress, false, { Created: 1, Updated: 2, Deleted: 0, Failed: 0 })
+        const persistence = new CountingReconciler(CapabilityKind.Persistence, false, { Created: 0, Updated: 0, Deleted: 3, Failed: 0 })
+        const loop = new CapabilityReconcileLoop(new CapabilityReconcilerRegistry([ingress, persistence]), 60_000, () => {})
+        await loop.ReconcileAll()
+        const status = loop.Status()
+        assert.equal(status.length, 2)
+        assert.equal(status[0].Kind, CapabilityKind.Ingress)
+        assert.equal(status[0].Errored, false)
+        assert.deepEqual(status[0].Reconciliation, { Created: 1, Updated: 2, Deleted: 0, Failed: 0 })
+        assert.ok(!Number.isNaN(Date.parse(status[0].At)))
+        assert.equal(status[1].Kind, CapabilityKind.Persistence)
+        assert.deepEqual(status[1].Reconciliation, { Created: 0, Updated: 0, Deleted: 3, Failed: 0 })
+    })
+
+    it('Status marks a reconciler whose pass threw as errored with no counts', async () =>
+    {
+        const failing = new CountingReconciler(CapabilityKind.Ingress, true)
+        const ok = new CountingReconciler(CapabilityKind.Persistence)
+        const loop = new CapabilityReconcileLoop(new CapabilityReconcilerRegistry([failing, ok]), 60_000, () => {})
+        await loop.ReconcileAll()
+        const status = loop.Status()
+        assert.equal(status[0].Errored, true)
+        assert.equal(status[0].Reconciliation, undefined)
+        assert.equal(status[1].Errored, false)
+    })
+
+    it('a later pass replaces the status of the earlier one', async () =>
+    {
+        const ingress = new CountingReconciler(CapabilityKind.Ingress)
+        const loop = new CapabilityReconcileLoop(new CapabilityReconcilerRegistry([ingress]), 60_000, () => {})
+        await loop.ReconcileAll()
+        const first = loop.Status()
+        await loop.ReconcileAll()
+        const second = loop.Status()
+        assert.equal(second.length, 1)
+        assert.notEqual(second, first)
     })
 })

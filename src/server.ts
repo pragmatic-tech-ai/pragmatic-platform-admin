@@ -494,6 +494,7 @@ export class ControlPlaneServer
             ControlPlane: controlPlane,
             EdgeRelayDiagnostics: edgeRelayDiagnostics,
             Templates: templateLibrary,
+            Capabilities: capabilityReconcileLoop,
         })
         const port = ControlPlaneServer.ResolvePort(process.env[ControlPlaneServer.PortEnvVar])
         // The channel URL derived above points hive bundles at the edge; the console answers the edge over the internal API.
