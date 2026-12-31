@@ -395,6 +395,8 @@ export class ControlPlaneHost
     private static readonly EnabledField = 'enabled'
     // Deploy a template instance onto a hive (the hive id is the governance target).
     private static readonly HiveDeployTemplatePath = '/api/hives/:id/deploy-template'
+    // Undeploy a template instance from a hive (delete the workload; the hive id is the governance target).
+    private static readonly HiveUndeployTemplatePath = '/api/hives/:id/undeploy-template'
     private static readonly HiveHealthPath = '/api/hives/:id/health'
     private static readonly HiveObservationsPath = '/api/hives/:id/observations'
     private static readonly HiveLedgerPath = '/api/hives/:id/ledger'
@@ -510,6 +512,11 @@ export class ControlPlaneHost
     // engine template carves its environment via the env-create parity path; every other template publishes a
     // deploy-template intent whose components the hive's agent installs.
     private static readonly ActionHiveDeployTemplate = 'platform.hive.deploy-template'
+    // Delete a deployed template instance from a hive: the hive's agent uninstalls the template's components from the
+    // environment (the mirror of deploy-template). TagGovernance(Delete) on the hive — autonomous on disposable
+    // infrastructure, supervised on production. The engine template's environment is not a set of installed charts, so
+    // its teardown stays the tenant/hive teardown cascade, not this action.
+    private static readonly ActionInstanceDelete = 'platform.instance.delete'
     private static readonly TenantPolicyArea = 'platform.tenant-policy.'
     private static readonly HivePolicyArea = 'platform.hive-policy.'
     private static readonly PolicyVerbSetChannels = 'set-channels'
@@ -711,6 +718,7 @@ export class ControlPlaneHost
     private static readonly TemplateRequiredMessage = 'templateId (string) is required'
     private static readonly UnknownTemplateMessage = 'no such template in the catalog'
     private static readonly DeployHiveNotFoundMessage = 'no such hive'
+    private static readonly EngineUndeployMessage = 'the engine template is torn down through tenant/hive teardown, not undeploy-template'
     private static readonly ParametersObjectMessage = 'parameters must be a JSON object of parameter values'
     private static readonly UnknownParameterMessage = 'no such parameter in the template schema: '
     private static readonly MissingParameterMessage = 'a required parameter has no value: '
@@ -1143,6 +1151,10 @@ export class ControlPlaneHost
             if (templates !== undefined)
             {
                 write(HttpMethod.Post, C.HiveDeployTemplatePath, C.ActionHiveDeployTemplate, AutomationCeiling.Autonomous, ctx => this.HandleDeployTemplate(templates, envIntents, ctx), undefined, undefined, hiveMutate)
+                // Delete a deployed template instance (undeploy its components). TagGovernance(Delete) on the hive: an
+                // agent tears a workload off a disposable hive autonomously, a production one is supervised. The engine
+                // template is refused 409 (torn down through the tenant/hive teardown cascade, not this action).
+                write(HttpMethod.Post, C.HiveUndeployTemplatePath, C.ActionInstanceDelete, AutomationCeiling.Autonomous, ctx => this.HandleDeleteInstance(templates, envIntents, ctx), undefined, undefined, hiveDelete)
             }
             // Create a graph in one of the tenant's environments, the same governed way: a hosted hive's environments and
             // their graphs live on its own in-cluster console (the platform plane is never their Owner — a graph-create
@@ -3806,6 +3818,71 @@ export class ControlPlaneHost
             const record = engine
                 ? await intents.RequestEnvironment(hive.id, environment, typeof body[C.BodyFieldPurpose] === 'string' ? body[C.BodyFieldPurpose] as string : undefined, publishedBy)
                 : await intents.RequestDeployTemplate(hive.id, template.id, environment, template.payload.components.map(component => ({ name: component.name, chart: component.chart, digest: component.digest })), parameters, publishedBy)
+            ctx.NoteAudit(environment)
+            ctx.WriteJson(C.StatusCreated, { hiveId: hive.id, templateId: template.id, environment, intentId: record.id })
+        }
+        catch (error)
+        {
+            if (error instanceof IntentRefusedError)
+            {
+                ctx.WriteJson(error.Status, { error: error.message, code: error.Code })
+                return
+            }
+            throw error
+        }
+    }
+
+    /**
+     * Deletes a deployed template instance from a hive, for the operator / automation instance-delete action (POST
+     * `/api/hives/:id/undeploy-template` `{ templateId, environment }`). Resolves the template, then publishes an
+     * undeploy-template intent naming the template's component names in `environment` — the hive's agent uninstalls
+     * each one (the mirror of HandleDeployTemplate). The engine template (`pragmatic-env`) is refused 409: its
+     * environment is carved inside the running engine, not a set of installed charts, so it is torn down through the
+     * tenant/hive teardown cascade, not this action. A body naming no known template is refused 404, a missing
+     * templateId or environment 400.
+     */
+    private async HandleDeleteInstance(templates: HiveTemplateLibrary, intents: OperatorIntentRoutes, ctx: RequestContext): Promise<void>
+    {
+        const C = ControlPlaneHost
+        const hiveId = ctx.Param(C.IdParam)
+        const hive = this.options.Directory.GetHive(hiveId)
+        if (hive === undefined)
+        {
+            ctx.WriteJson(C.StatusNotFound, { error: C.DeployHiveNotFoundMessage })
+            return
+        }
+        const body = await this.ReadJsonObject(ctx)
+        if (body === undefined)
+        {
+            return
+        }
+        if (!C.NonEmpty(body[C.BodyFieldTemplate]))
+        {
+            ctx.WriteJson(C.StatusBadRequest, { error: C.TemplateRequiredMessage })
+            return
+        }
+        const template = templates.GetTemplate(body[C.BodyFieldTemplate] as string)
+        if (template === undefined)
+        {
+            ctx.WriteJson(C.StatusNotFound, { error: C.UnknownTemplateMessage })
+            return
+        }
+        if (!C.NonEmpty(body[C.BodyFieldEnvironment]))
+        {
+            ctx.WriteJson(C.StatusBadRequest, { error: C.EnvironmentRequiredMessage })
+            return
+        }
+        const environment = body[C.BodyFieldEnvironment] as string
+        if (template.id === HiveTemplateLibrary.PragmaticEnvTemplateId)
+        {
+            ctx.WriteJson(C.StatusConflict, { error: C.EngineUndeployMessage })
+            return
+        }
+        const components = template.payload.components.map(component => component.name)
+        const publishedBy = C.PublishedByPrefix + OperatorRoleClaims.PrincipalOf(ctx.RequireSession()).email
+        try
+        {
+            const record = await intents.RequestUndeployTemplate(hive.id, environment, components, publishedBy)
             ctx.NoteAudit(environment)
             ctx.WriteJson(C.StatusCreated, { hiveId: hive.id, templateId: template.id, environment, intentId: record.id })
         }
