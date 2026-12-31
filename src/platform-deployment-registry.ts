@@ -422,18 +422,29 @@ export class PlatformDeploymentRegistry
     }
 
     /**
-     * The platform release a customer installs the engine at for the tenant: the newest verified release of the catalogue
-     * that the tenant's release policy admits (not withdrawn, no hold, an allowed channel, at or above the floor). Gating is
-     * not asked: it governs what the platform rolls a hive to, while this only names the chart version the customer starts
-     * from. Undefined while the catalogue holds no such release.
+     * The platform release a customer installs the engine at for the tenant — the version placement/enrolment names: the
+     * newest verified catalogue release the tenant is cleared for. A tenant WITH gating rows is pinned to its allowlist
+     * (the newest release that is both gated for the tenant AND admitted by the release policy — not withdrawn, no hold, an
+     * allowed channel, at or above the floor), so placement honours an exact gate the same way the roll-target path does.
+     * A tenant with NO gating rows falls back to policy-only (the newest policy-admitted release), the prior behaviour.
+     * Undefined while the catalogue holds no such release.
      */
     public InstallReleaseFor(tenantId: string): string | undefined
     {
+        const pinned = this.TenantHasGating(tenantId)
+        const admits = (manifest: ManifestRecord): boolean =>
+            (pinned ? this.BlockReasonFor(tenantId, undefined, manifest) : this.PolicyBlockFor(tenantId, undefined, manifest)) === undefined
         const admitted = this.manifests.List()
-            .filter(m => m.release?.state === ReleaseState.Verified && this.PolicyBlockFor(tenantId, undefined, m) === undefined)
+            .filter(m => m.release?.state === ReleaseState.Verified && admits(m))
             .map(m => m.id)
             .sort((a, b) => VersionOrder.Compare(a, b))
         return admitted.at(-1)
+    }
+
+    /** Whether the tenant holds any gating allowlist row — an exact per-version pin that placement must honour. */
+    private TenantHasGating(tenantId: string): boolean
+    {
+        return this.gating.List().some(gate => gate.tenantId === tenantId)
     }
 
     /** The release-policy rules alone (withdrawn, hold, channels, floor), in that order. */

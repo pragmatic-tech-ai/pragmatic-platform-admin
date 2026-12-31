@@ -1136,7 +1136,7 @@ test('hive policy: the tenant offered list ignores hive policies', async () =>
     })
 })
 
-test('InstallReleaseFor: the newest verified release the tenant policy admits, gating not asked', async () =>
+test('InstallReleaseFor: an un-gated tenant takes the newest verified release its policy admits', async () =>
 {
     await Fx.Run(async reg =>
     {
@@ -1150,6 +1150,32 @@ test('InstallReleaseFor: the newest verified release the tenant policy admits, g
         assert.equal(reg.InstallReleaseFor(Fx.TenantA), Fx.V1)
         await reg.SetHold(Fx.TenantA, ReleaseFx.WithdrawReason, ReleaseFx.Actor)
         assert.equal(reg.InstallReleaseFor(Fx.TenantA), undefined)
+        assert.equal(reg.InstallReleaseFor(Fx.TenantB), Fx.V1)
+    })
+})
+
+test('InstallReleaseFor: a gated tenant is pinned to its allowlist, not the newest policy-admitted release', async () =>
+{
+    await Fx.Run(async reg =>
+    {
+        await reg.ImportRelease(ReleaseFx.Verified(Fx.V1))
+        await reg.ImportRelease(ReleaseFx.Verified(Fx.V2))
+        await reg.ImportRelease(ReleaseFx.Verified(Fx.V3))
+        // TenantA pinned to V1 + V2: a newer un-gated V3 must not be offered.
+        await reg.Gate(Fx.TenantA, Fx.V1)
+        await reg.Gate(Fx.TenantA, Fx.V2)
+        assert.equal(reg.InstallReleaseFor(Fx.TenantA), Fx.V2)
+        // Policy floor still composes with the gate: floor at V2 leaves V2 the newest gated+admitted.
+        await reg.SetMinVersion(Fx.TenantA, Fx.V2)
+        assert.equal(reg.InstallReleaseFor(Fx.TenantA), Fx.V2)
+        // Gate V3 too and it becomes the pin's newest.
+        await reg.Gate(Fx.TenantA, Fx.V3)
+        assert.equal(reg.InstallReleaseFor(Fx.TenantA), Fx.V3)
+        // A withdrawal of the newest gated version falls back to the next gated one.
+        await reg.SetWithdrawn(Fx.V3, true, ReleaseFx.WithdrawReason, ReleaseFx.Actor)
+        assert.equal(reg.InstallReleaseFor(Fx.TenantA), Fx.V2)
+        // TenantB, gated only to V1, is pinned there even though V2/V3 are newer.
+        await reg.Gate(Fx.TenantB, Fx.V1)
         assert.equal(reg.InstallReleaseFor(Fx.TenantB), Fx.V1)
     })
 })
