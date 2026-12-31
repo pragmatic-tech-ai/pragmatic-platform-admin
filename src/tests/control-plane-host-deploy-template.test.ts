@@ -284,3 +284,103 @@ describe('ControlPlaneHost platform.hive.deploy-template (templatized hives, pha
         assert.ok(ids.includes('pragmatic-env') && ids.includes('proof-app'), 'the catalogue lists the shipped templates')
     })
 })
+
+describe('ControlPlaneHost platform.instance.delete (templatized hives, phase 3d)', () =>
+{
+    const EnvName = 'graph-demo'
+    const DeletePath = (hiveId: string) => `/api/hives/${hiveId}/undeploy-template`
+    let host: ControlPlaneHost
+    let parent: string
+    let world: HiveChannelWorld
+    let hiveId: string
+    let library: HiveTemplateLibrary
+
+    beforeEach(async () =>
+    {
+        parent = mkdtempSync(join(tmpdir(), 'cp-undeploy-template-'))
+        const root = join(parent, 'static')
+        mkdirSync(root)
+        writeFileSync(join(root, 'index.html'), '<h1>portal</h1>')
+        world = await HiveChannelWorld.Create()
+        const agent = new FakeHiveAgent(world.Channel, world.Clock, world.TrustRoot.PublicKey)
+        await agent.Enrol(await world.IssueCode(HiveChannelWorld.TenantA, CustomerHiveLevel.Enrolled), HiveChannelWorld.TenantA, HiveLevel.Enrolled)
+        hiveId = agent.Self.Id
+        await world.Directory.SetTenantTags(HiveChannelWorld.TenantA, [ObjectTag.Temporary, ObjectTag.Teardown])
+        const factory = new PlatformHiveOrchestratorFactory(undefined, parent)
+        const deployments = await RolloutFixture.Create(parent, world.Directory, factory, new RolloutIntents(world.Publisher, world.Intents))
+        const sessions = await HostSessions.With(Operator.Token, Operator.Principal())
+        library = new HiveTemplateLibrary(new HiveTemplateCatalog(new MemoryRecordMap<HiveTemplateRecord>()), new TemplateSourceRegistry(new MemoryRecordMap<TemplateSourceRecord>()))
+        await library.Load()
+        host = new ControlPlaneHost({
+            Service: {} as IEnvironmentService, Graphs: {} as IGraphService, PortalRoot: root, Operator: new Operator(), Sessions: sessions.Sessions,
+            Directory: world.Directory, Entitlements: TestEntitlements.Gate(world.Directory), Deployments: deployments,
+            Provisioning: new FakeProvisioning(world.Directory).AsService(), Observations: RolloutFixture.Observations(parent),
+            Intents: new OperatorIntentRoutes(world.Publisher, world.Intents, deployments), Templates: library,
+        })
+        await host.Listen(0, '127.0.0.1')
+    })
+
+    afterEach(async () =>
+    {
+        await host.Close()
+        rmSync(parent, { recursive: true, force: true })
+    })
+
+    it('deletes a non-engine instance by publishing an undeploy-template intent naming the template components in the environment', async () =>
+    {
+        await library.PublishTemplate(CustomTemplate(GovernanceTier.Supervised))
+        const r = await Harness.Send(host, 'POST', DeletePath(hiveId), { templateId: 'acme-web', environment: EnvName })
+        assert.equal(r.status, 201, r.body)
+        const parsed = JSON.parse(r.body) as { hiveId: string; templateId: string; environment: string; intentId: string }
+        assert.equal(parsed.hiveId, hiveId)
+        assert.equal(parsed.templateId, 'acme-web')
+        assert.equal(parsed.environment, EnvName)
+        assert.ok(parsed.intentId.length > 0, 'an intent id is returned')
+        const open = world.Intents.ForHive(hiveId)
+        assert.equal(open.length, 1)
+        assert.equal(open[0]?.action.Kind, 'undeploy-template')
+        assert.equal(open[0]?.action.Environment, EnvName)
+        // Components are the template payload's component NAMES (strings), not chart refs — the agent uninstalls each release.
+        assert.deepEqual(open[0]?.action.Components, ['web'])
+    })
+
+    it('names every component of a multi-component template', async () =>
+    {
+        await library.PublishTemplate(RichTemplate())
+        const r = await Harness.Send(host, 'POST', DeletePath(hiveId), { templateId: 'acme-svc', environment: EnvName })
+        assert.equal(r.status, 201, r.body)
+        const open = world.Intents.ForHive(hiveId)
+        assert.equal(open.length, 1)
+        assert.equal(open[0]?.action.Kind, 'undeploy-template')
+        assert.deepEqual(open[0]?.action.Components, ['svc', 'cache'])
+    })
+
+    it('refuses the engine template with 409 (torn down through the tenant/hive teardown cascade, not undeploy-template), publishing nothing', async () =>
+    {
+        const r = await Harness.Send(host, 'POST', DeletePath(hiveId), { templateId: 'pragmatic-env', environment: EnvName })
+        assert.equal(r.status, 409, r.body)
+        assert.equal(world.Intents.ForHive(hiveId).length, 0, 'nothing was published for the engine template')
+    })
+
+    it('404s an unknown template, a missing templateId is 400, a missing environment is 400, and an unknown hive is 404', async () =>
+    {
+        await library.PublishTemplate(CustomTemplate(GovernanceTier.Supervised))
+        assert.equal((await Harness.Send(host, 'POST', DeletePath(hiveId), { templateId: 'ghost', environment: EnvName })).status, 404)
+        assert.equal((await Harness.Send(host, 'POST', DeletePath(hiveId), { environment: EnvName })).status, 400)
+        assert.equal((await Harness.Send(host, 'POST', DeletePath(hiveId), { templateId: 'acme-web' })).status, 400)
+        assert.equal((await Harness.Send(host, 'POST', DeletePath('no-such-hive'), { templateId: 'acme-web', environment: EnvName })).status, 404)
+        assert.equal(world.Intents.ForHive(hiveId).length, 0, 'nothing was published for any bad body')
+    })
+
+    it('governs the delete by the TARGET hive tags: Autonomous ceiling + hiveDelete, no variant (disposable autonomous, production supervised)', async () =>
+    {
+        const route = host.Routes().Match('POST', DeletePath('h1')).Route
+        assert.ok(route !== undefined, 'the undeploy-template route is declared')
+        assert.equal(route.ActionId, 'platform.instance.delete')
+        // Code ceiling Autonomous; the target hive's tags fold it (Min) via hiveDelete — an agent tears a workload off a
+        // disposable hive autonomously, a production (untagged) one is supervised. No tier-keyed variant.
+        assert.equal(route.Ceiling, AutomationCeiling.Autonomous)
+        assert.deepEqual(route.TagGovernance, { Kind: ObjectKind.Hive, Param: 'id', Impact: ObjectImpact.Delete })
+        assert.equal((route.Definition.Variants ?? []).length, 0, 'no tier-keyed variant — the target tags alone govern')
+    })
+})

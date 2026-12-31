@@ -94,13 +94,13 @@ export class IntentPublisher
      *  graphs), though its components reach it by push. */
     private static readonly EnvironmentKinds: ReadonlySet<IntentActionKind> = new Set([IntentActionKind.CreateEnvironment, IntentActionKind.UpdateEnvironment, IntentActionKind.DeleteEnvironment, IntentActionKind.CreateGraph])
     /**
-     * The kinds a hive pulls over the intent channel: the console-owned environment kinds, plus `deploy-template`. A
-     * deploy-template intent is NOT console-owned — the hive AGENT applies it itself (ConsoleIntentCall.Forwards leaves it
-     * to the agent, never the in-cluster console) — but it must still reach a Hosted hive placed on our machines, which
-     * pulls its intents exactly as it pulls create-environment. So it shares the environment kinds' reach
-     * (TakesEnvironmentIntents), not the narrower TakesIntents of Enrolled/Delegated-only kinds.
+     * The kinds a hive pulls over the intent channel: the console-owned environment kinds, plus `deploy-template` and
+     * its inverse `undeploy-template`. A (un)deploy-template intent is NOT console-owned — the hive AGENT applies it
+     * itself (ConsoleIntentCall.Forwards leaves it to the agent, never the in-cluster console) — but it must still reach
+     * a Hosted hive placed on our machines, which pulls its intents exactly as it pulls create-environment. So it shares
+     * the environment kinds' reach (TakesEnvironmentIntents), not the narrower TakesIntents of Enrolled/Delegated-only kinds.
      */
-    private static readonly PulledKinds: ReadonlySet<IntentActionKind> = new Set([...IntentPublisher.EnvironmentKinds, IntentActionKind.DeployTemplate])
+    private static readonly PulledKinds: ReadonlySet<IntentActionKind> = new Set([...IntentPublisher.EnvironmentKinds, IntentActionKind.DeployTemplate, IntentActionKind.UndeployTemplate])
     /** One queue per hive: every check-then-publish of a hive runs alone (with the sequence table's conditional write). */
     private readonly queues = new Map<string, Promise<unknown>>()
 
@@ -120,9 +120,9 @@ export class IntentPublisher
 
     /**
      * Whether `hive` may be published this intent. A pulled kind — an environment intent (create/update/delete-environment
-     * or create-graph) or a deploy-template — reaches every hive that TakesEnvironmentIntents: Enrolled or Delegated hives,
+     * or create-graph) or a (un)deploy-template — reaches every hive that TakesEnvironmentIntents: Enrolled or Delegated hives,
      * and enrolled Hosted hives, whose agent pulls the channel (forwarding environment kinds to the in-cluster console it
-     * owns, applying deploy-template itself). Any other kind reaches only a hive that TakesIntents, so a Hosted hive's
+     * owns, applying (un)deploy-template itself). Any other kind reaches only a hive that TakesIntents, so a Hosted hive's
      * components, repairs and rotations stay on push (HiveReach), never published here.
      */
     public static AcceptsAction(hive: PlatformHiveRecord, action: IntentAction): boolean

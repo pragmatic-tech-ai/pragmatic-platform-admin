@@ -1,5 +1,5 @@
 import { AutomationCeiling, HttpMethod, JsonApi, RouteAuth, type RequestContext, type RouteTable } from '@pragmatic-tech-ai/pragmatic-app-host'
-import { CreateEnvironment, CreateGraph, DeployComponent, DeployParameter, DeployTemplate, EnvironmentPurpose, IntentActions, ProtocolDecodeError } from '@pragmatic-tech-ai/pragmatic-hive-protocol'
+import { CreateEnvironment, CreateGraph, DeployComponent, DeployParameter, DeployTemplate, EnvironmentPurpose, IntentActions, ProtocolDecodeError, UndeployTemplate } from '@pragmatic-tech-ai/pragmatic-hive-protocol'
 import { OperatorRoleClaims } from '../operator-sessions.js'
 import type { IntentOutbox } from './intent-outbox.js'
 import { IntentPublisher, IntentRefusal, IntentRefusedError } from './intent-publisher.js'
@@ -136,6 +136,39 @@ export class OperatorIntentRoutes
     {
         const action = OperatorIntentRoutes.DeployTemplateAction(template, environment, components, parameters)
         return this.publisher.ForHive(hiveId, () => this.publisher.PublishInTurn(hiveId, action, publishedBy))
+    }
+
+    /**
+     * Publishes an undeploy-template intent on the hive, for the operator / automation instance-delete action: the
+     * hive's AGENT uninstalls each of the template's `components` from `environment` — an undeploy-template is never
+     * forwarded to the console, the mirror of deploy-template. `components` are the component names of the resolved
+     * template payload. Throws IntentRefusedError on refusal; the caller maps it.
+     */
+    public RequestUndeployTemplate(hiveId: string, environment: string, components: readonly string[], publishedBy: string): Promise<IntentRecord>
+    {
+        const action = OperatorIntentRoutes.UndeployTemplateAction(environment, components)
+        return this.publisher.ForHive(hiveId, () => this.publisher.PublishInTurn(hiveId, action, publishedBy))
+    }
+
+    /** The undeploy-template action, its closed shape validated here (a non-empty, unique list of component labels in
+     *  `environment`) so a malformed one is refused Malformed before it is signed, never left stuck as an intent the
+     *  hive's agent cannot parse. */
+    private static UndeployTemplateAction(environment: string, components: readonly string[]): UndeployTemplate
+    {
+        const action = new UndeployTemplate(environment, [...components])
+        try
+        {
+            IntentActions.Parse(action.ToJson(), OperatorIntentRoutes.ActionPath)
+        }
+        catch (error)
+        {
+            if (error instanceof ProtocolDecodeError)
+            {
+                throw new IntentRefusedError(IntentRefusal.Malformed)
+            }
+            throw error
+        }
+        return action
     }
 
     /** The deploy-template action, its closed shape validated here (component names, chart refs, parameter names and
